@@ -18,6 +18,7 @@ import { NeedsSignInError } from './sync/scheduler'
 const OUTLOOK_URL = 'https://outlook.cloud.microsoft/calendar/'
 const LOGIN_HOSTS = new Set(['login.microsoftonline.com', 'login.microsoft.com', 'login.live.com'])
 const RENEW_TIMEOUT = 60_000
+const RENEW_RETRY_TIMEOUT = 15_000
 // Outlook renews its own token only when less than 5 minutes are left; before that it hands back the same one.
 const RENEW_BEFORE = 4 * 60_000
 
@@ -281,25 +282,59 @@ export async function withOutlook<T>(
     getToken: () => outlookToken(partition)
   }
   const current = tokens.get(partition)
-  if (!current || current.exp - Date.now() < RENEW_BEFORE) await renewOutlookToken(partition, account.email)
+  if (!current || current.exp - Date.now() < RENEW_BEFORE) await renewOutlookToken(partition, account)
   try {
     return await fn(deps, partition)
   } catch (error) {
     if (!(error instanceof OutlookAuthError)) throw error
     tokens.delete(partition)
-    await renewOutlookToken(partition, account.email)
+    await renewOutlookToken(partition, account)
     return await fn(deps, partition)
   }
 }
 
+class OutlookRenewalTimeout extends Error {}
+
+// Keep the last timeout and its outcome for each account, even after sync recovers.
+function logRenewal(accountId: number, at: string, outcome: string): Promise<void> {
+  return writeFile(join(app.getPath('userData'), `outlook-renewal-${accountId}.log`), `${at} ${outcome}\n`).catch(() => {})
+}
+
 // Loads Outlook hidden and waits for a newer token. Call it late (see RENEW_BEFORE).
-function renewOutlookToken(partition: string, upn: string): Promise<OutlookToken> {
+async function renewOutlookToken(partition: string, account: Pick<Account, 'id' | 'email'>): Promise<OutlookToken> {
   const old = tokens.get(partition)
-  return openOutlook(partition, {
-    show: false,
-    timeout: RENEW_TIMEOUT,
-    accept: (token) => token.upn === upn && (!old || token.exp > old.exp)
-  })
+  const load = (timeout: number): Promise<OutlookToken> =>
+    openOutlook(partition, {
+      show: false,
+      timeout,
+      accept: (token) => token.upn === account.email && (!old || token.exp > old.exp)
+    })
+  try {
+    return await load(RENEW_TIMEOUT)
+  } catch (error) {
+    const at = new Date().toISOString()
+    if (error instanceof NeedsSignInError) {
+      await logRenewal(account.id, at, 'Timed out on the Microsoft sign-in page')
+      throw error
+    }
+    if (!(error instanceof OutlookRenewalTimeout)) throw error
+
+    // Keep this retry short so the other accounts can sync soon.
+    try {
+      const token = await load(RENEW_RETRY_TIMEOUT)
+      await logRenewal(account.id, at, 'Outlook timed out. Retry renewed access')
+      return token
+    } catch (retryError) {
+      await logRenewal(
+        account.id,
+        at,
+        retryError instanceof NeedsSignInError
+          ? 'Outlook timed out. Retry timed out on the Microsoft sign-in page'
+          : 'Outlook timed out. Retry did not renew access'
+      )
+      throw retryError
+    }
+  }
 }
 
 function openOutlook(
@@ -373,7 +408,11 @@ function openOutlook(
     if (options.timeout) {
       timer = setTimeout(() => {
         const host = URL.parse(window.webContents.getURL())?.hostname ?? ''
-        finish(LOGIN_HOSTS.has(host) ? new NeedsSignInError('Microsoft sign-in needed') : new Error('Outlook did not respond'))
+        finish(
+          LOGIN_HOSTS.has(host)
+            ? new NeedsSignInError('Microsoft sign-in needed')
+            : new OutlookRenewalTimeout('Outlook did not respond')
+        )
       }, options.timeout)
     }
     void window.loadURL(OUTLOOK_URL)

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeTheme, Notification, safeStorage } from 'electron'
+import { app, BrowserWindow, Menu, nativeTheme, safeStorage } from 'electron'
 import { join } from 'node:path'
 // Unpacked: an outside Node runs it, and it cannot read inside app.asar.
 import cli from '../../resources/busy-peasy.mjs?asset&asarUnpack'
@@ -21,6 +21,7 @@ import {
 } from './outlook-session'
 import { startReminders } from './reminders'
 import { appUrl, handleAppProtocol, hardenApp, registerAppScheme } from './security'
+import { handleSignInNotices, showSignInNotice } from './sign-in-notice'
 import { createSyncScheduler, type SyncScheduler } from './sync/scheduler'
 import { createTray, enableStartAtLoginOnce, HIDDEN_ARG } from './tray'
 import { checkForUpdates, downloadedUpdate, installUpdate, startUpdates } from './updater'
@@ -249,13 +250,7 @@ if (!app.requestSingleInstanceLock()) {
       // Missing a meeting is worse than a popup: the first time, bring the app up and say so. Repeats are only a toast.
       onNeedsSignIn: (account, first) => {
         if (first) showMainWindow()
-        if (!Notification.isSupported()) return
-        // The same id (the toast's Tag) replaces the account's older toast, also one from an earlier app run.
-        new Notification({
-          id: `sign-in-${account.id}`,
-          title: 'Sign in again to keep your calendar up to date',
-          body: `${account.email} is signed out. Its events and reminders may be out of date until you sign in.`
-        }).show()
+        showSignInNotice(account)
       }
     })
     const api = createApi(db, scheduler, reminders, showSignedOut, showEvent, {
@@ -283,12 +278,9 @@ if (!app.requestSingleInstanceLock()) {
     app.on('quit', () => agent?.stop())
     reminders.check()
     createMainWindow(!process.argv.includes(HIDDEN_ARG))
-    // Every toast is a sign-in notice. This also gets clicks from the Notification Center and from an earlier app run,
-    // but not which toast it was: with one signed-out account start its sign-in, else the banner lets the user pick.
-    Notification.handleActivation(() => {
-      const signedOut = listAccounts(db).filter((a) => a.status === 'needs-sign-in')
-      if (signedOut.length === 1) signInAgain(signedOut[0].id)
-      else showMainWindow()
+    // Windows can launch the app from a notification. Wait for the page to listen for sign-in requests.
+    mainWindow?.webContents.once('did-finish-load', () => {
+      handleSignInNotices(() => listAccounts(db), signInAgain, showMainWindow)
     })
     lastFocusSync = Date.now()
     void scheduler.syncNow()

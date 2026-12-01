@@ -109,6 +109,12 @@ The installed app ignores `--remote-debugging-port`, so no other program can tak
 tests, use a dev run: `pnpm dev --remoteDebuggingPort 9222`, then `playwriter session new --direct <webSocketDebuggerUrl>`
 (from `http://127.0.0.1:9222/json/version`).
 
+### Outlook sign-in
+
+If Outlook needs you to sign in again, click **Sign in** on its Windows notification. Busy Peasy keeps the most
+recent background renewal timeout and its outcome in `%APPDATA%\busy-peasy\outlook-renewal-<account id>.log`.
+The log contains a UTC time and a short message.
+
 ### Release
 
 Bump `version` in `package.json`, push, then run the **Release** workflow in GitHub Actions. It publishes the Windows

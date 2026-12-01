@@ -275,8 +275,14 @@
   // An old tray item or toast for an account that is signed in again does nothing.
   $effect(() => {
     return window.api.onSignIn((accountId) => {
-      const account = signedOut.find((a) => a.id === accountId)
-      if (account) signInAgain(account)
+      // The notification may have started the app before the account list loaded.
+      void window.api
+        .listAccounts()
+        .then((fresh) => {
+          const account = fresh.find((a) => a.id === accountId && a.status === 'needs-sign-in')
+          if (account && !signIn.outlookOpen && !signIn.googleAttempt) signInAgain(account)
+        })
+        .catch(() => {})
     })
   })
 
