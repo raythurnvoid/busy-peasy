@@ -408,8 +408,9 @@ function openOutlook(
     if (options.timeout) {
       timer = setTimeout(() => {
         const host = URL.parse(window.webContents.getURL())?.hostname ?? ''
+        // A redirect can still be loading when the timer runs.
         finish(
-          LOGIN_HOSTS.has(host)
+          LOGIN_HOSTS.has(host) && !window.webContents.isLoadingMainFrame()
             ? new NeedsSignInError('Microsoft sign-in needed')
             : new OutlookRenewalTimeout('Outlook did not respond')
         )

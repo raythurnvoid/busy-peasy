@@ -21,6 +21,7 @@ import {
 } from './outlook-session'
 import { startReminders } from './reminders'
 import { appUrl, handleAppProtocol, hardenApp, registerAppScheme } from './security'
+import { installSkill } from './skill'
 import { handleSignInNotices, showSignInNotice } from './sign-in-notice'
 import { createSyncScheduler, type SyncScheduler } from './sync/scheduler'
 import { createTray, enableStartAtLoginOnce, HIDDEN_ARG } from './tray'
@@ -276,6 +277,14 @@ if (!app.requestSingleInstanceLock()) {
     })
     exposeToUiAutomation()
     app.on('quit', () => agent?.stop())
+    // Not in dev runs: their CLI is the repo copy, and the installed app owns the skill.
+    if (app.isPackaged) {
+      try {
+        installSkill(app.getPath('home'), cli)
+      } catch (error) {
+        console.warn('Agent skill not written:', error)
+      }
+    }
     reminders.check()
     createMainWindow(!process.argv.includes(HIDDEN_ARG))
     // Windows can launch the app from a notification. Wait for the page to listen for sign-in requests.

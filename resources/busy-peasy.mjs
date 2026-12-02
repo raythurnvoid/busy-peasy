@@ -311,9 +311,11 @@ async function mcp() {
             capabilities: { tools: {} },
             serverInfo: { name: 'busy-peasy', version: '1.0.0' },
             instructions:
-              'Busy Peasy is the user\'s local calendar (Microsoft 365 and Google). Times are epoch ms; events also have ' +
-              'startLocal and endLocal. Use listCalendars and listEvents to read the schedule. snapshot, click, fill and ' +
-              'press use the app window like a screen reader user.'
+              'Busy Peasy is the user\'s local calendar app: it syncs all their Microsoft 365 and Google calendar ' +
+              'accounts. Use these tools for every calendar task (read the schedule, find free time, create, move or ' +
+              'delete events, invite people, answer invites, connect an account), not a browser on Google Calendar or ' +
+              'Outlook. Times are epoch ms; events also have startLocal and endLocal. Use listCalendars and listEvents ' +
+              'to read the schedule. snapshot, click, fill and press use the app window like a screen reader user.'
           }
         })
       } else if (method === 'ping') out({ id, result: {} })

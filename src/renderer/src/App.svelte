@@ -1059,7 +1059,7 @@
           <path fill-rule="evenodd" d="M186 176H838A100 100 0 0 1 938 276V838A100 100 0 0 1 838 938H186A100 100 0 0 1 86 838V276A100 100 0 0 1 186 176ZM184 296H840A36 36 0 0 1 876 332V752A36 36 0 0 1 840 788H184A36 36 0 0 1 148 752V332A36 36 0 0 1 184 296Z"/>
           <rect x="282" y="86" width="84" height="180" rx="42" />
           <rect x="658" y="86" width="84" height="180" rx="42" />
-          <text x="512" y="661" text-anchor="middle" font-weight="700" font-size="340" letter-spacing="13.6">XII</text>
+          <text x="512" y="661" text-anchor="middle" font-weight="700" font-size="340" letter-spacing="13.6" fill="var(--accent)">XII</text>
           <text x="512" y="892.4" text-anchor="middle" font-weight="700" font-size="84" letter-spacing="10.08" fill="var(--stone-1)">B·P</text>
         </svg>
         Busy Peasy

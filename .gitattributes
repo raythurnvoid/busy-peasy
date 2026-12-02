@@ -1,3 +1,6 @@
 *.png filter=lfs diff=lfs merge=lfs -text
 *.ico filter=lfs diff=lfs merge=lfs -text
 *.icns filter=lfs diff=lfs merge=lfs -text
+# The app writes this text as the agent skill (src/main/skill.ts). Same bytes on every checkout, also on the Windows
+# release runner.
+src/main/agent-skill.md text eol=lf

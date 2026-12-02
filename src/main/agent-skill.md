@@ -1,0 +1,69 @@
+---
+name: busy-peasy
+description: Read and change the user's calendars (Google and Microsoft 365, all accounts) through Busy Peasy, the user's local calendar app, with its MCP tools (mcp__busy-peasy__*) or its CLI. Use for EVERY calendar task - what is on my calendar, find free time, add, move, rename or delete an event or meeting, invite people, accept or decline an invite, set reminders, check another account's meetings, connect a new calendar account. Never use a browser, Playwright, Playwriter or computer use on Google Calendar, Outlook or Teams for these.
+---
+
+<!-- Busy Peasy writes this file at every start, so edits here are lost. Remove the app to remove it. -->
+
+# Busy Peasy: the user's calendar
+
+Busy Peasy is a Windows app on this PC. It syncs every calendar account the user has (Google and Microsoft 365) and
+gives agents a local API. Every calendar action goes through it.
+
+## Rules
+
+- Use Busy Peasy for every calendar read or change. Do not open Google Calendar, Outlook on the web or Teams in a
+  browser, and do not use Playwright, Playwriter or computer use for calendar work.
+- Never click, type in or send keys to the Busy Peasy window with outside tools, and never read its token files. Use
+  the tools below.
+- Do not sign in to accounts yourself. `addAccount` starts the sign-in; the user finishes it.
+- Before you create, change or delete an event that has guests, say what you will do. Guests get emails (`notify`).
+- Show times to the user in their time zone. `listEvents` gives `startLocal` and `endLocal`.
+
+## How to call it
+
+1. **MCP tools** (best): `mcp__busy-peasy__listEvents`, `mcp__busy-peasy__createEvent`, and so on. Each tool has its
+   own description and params.
+2. **CLI**, when the MCP tools are not loaded. It needs Node.
+   - Windows: `node "{{cli}}" <method> '<json params>' --agent="<your name>"`
+   - WSL: the same with Windows Node, `node.exe`. A Linux `node` cannot reach the app.
+   - `help` lists every method with its params. Run it first if you are not sure.
+   - Use your product name as `--agent` (for example `--agent="Claude Code"` or `--agent=Codex`), so the user allows
+     you once and you keep that access.
+
+If the MCP tools are missing and the user wants them, register the server once for all projects (then restart the
+agent):
+
+```bash
+claude mcp add --scope user busy-peasy -- node "{{cli}}" mcp --agent="Claude Code"
+codex mcp add busy-peasy -- node "{{cli}}" mcp --agent=Codex
+```
+
+If the app is closed, the first call starts it in the tray.
+
+## Main methods
+
+| Task | Method |
+| --- | --- |
+| Accounts and calendars | `listAccounts`, `listCalendars` (use a calendar with `canEdit` to create) |
+| Read the schedule | `listEvents {start, end}` (ISO local times like `2026-11-19T00:00` or epoch ms) |
+| Find an event | `searchEvents {text}`, then `getEventDetails {eventId}` |
+| Create | `createEvent {input: {calendarId, title, start, end, ...}, notify?}` |
+| Change or move | `updateEvent {eventId, patch, notify?, scope?}` |
+| Delete | `deleteEvent {eventId, notify?, scope?}` |
+| Answer an invite | `respondEvent {eventId, answer: "accepted" \| "tentative" \| "declined"}` |
+| Guest emails | `listPeople {accountId}` |
+| Fresh data now | `syncNow` |
+| Connect an account | `addAccount {provider: "google" \| "outlook"}`, then tell the user to finish the sign-in |
+
+`scope` is for repeating events. Read the tool description before you use it.
+
+## Errors
+
+- The first call shows a prompt in Busy Peasy. Let the pending call wait for the user's answer.
+- **"not running, or its agent access is off"**: check that Busy Peasy is running. If the user turned agent access off,
+  respect that choice.
+- When you try to edit with Read only access, Busy Peasy asks for Full access in its window. If the user keeps Read
+  only or has limited all agents to Read only, report that the edit was blocked.
+- **409, asking**: a prompt is open for another agent. Window commands wait until the user answers it; reads still
+  work.

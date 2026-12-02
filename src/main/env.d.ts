@@ -7,3 +7,9 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+// Vite puts the file's text in the build.
+declare module '*?raw' {
+  const text: string
+  export default text
+}

@@ -31,7 +31,10 @@ const windows: FakeWindow[] = []
 class FakeWindow extends EventEmitter {
   url = 'https://outlook.cloud.microsoft/calendar/'
   destroyed = false
-  webContents = Object.assign(new EventEmitter(), { getURL: () => this.url })
+  webContents = Object.assign(new EventEmitter(), {
+    getURL: () => this.url,
+    isLoadingMainFrame: vi.fn(() => false)
+  })
   loadURL = vi.fn().mockResolvedValue(undefined)
 
   constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
@@ -103,6 +106,18 @@ describe('Outlook renewal', () => {
       expect.stringMatching(/outlook-renewal-1\.log$/),
       expect.stringMatching(/^\d{4}-.*Z Outlook timed out\. Retry renewed access\n$/)
     )
+  })
+
+  it('retries when the Microsoft sign-in page is still loading at timeout', async () => {
+    const { db, account } = setup()
+    const run = vi.fn(async () => 'synced')
+    const result = withOutlook(db, account, run).catch((error: Error) => error.message)
+    windows[0].url = 'https://login.microsoftonline.com/'
+    windows[0].webContents.isLoadingMainFrame.mockReturnValue(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(windows).toHaveLength(2)
+    sendToken()
+    expect(await result).toBe('synced')
   })
 
   it.each([false, true])(

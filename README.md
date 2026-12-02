@@ -95,6 +95,19 @@ codex mcp add busy-peasy -- node C:/path/to/busy-peasy.mjs mcp
 The MCP server keeps the last tool list (`agent-methods.json`), so the tools stay listed while the app is closed. If the
 app is closed, the first call starts the installed app in the tray.
 
+Agent skill: so agents use Busy Peasy for calendar work instead of a browser, the installed app writes a `busy-peasy`
+skill at every start (text: `src/main/agent-skill.md`, with the CLI path of this install). It goes to
+`~\.claude\skills` for Claude Code and `~\.agents\skills` for Codex and other agents, only when that agent's folder
+exists (`.claude`, or `.agents` / `.codex`). A `busy-peasy` skill you wrote yourself (without the "Busy Peasy writes
+this file" line) stays as it is. Uninstalling the app removes the skill (`build/installer.nsh`); an update does not. Dev
+runs do not write it. WSL agents read their own home, so link the Windows copy there once:
+
+```bash
+mkdir -p ~/.agents/skills ~/.claude/skills
+ln -s /mnt/c/Users/<you>/.agents/skills/busy-peasy ~/.agents/skills/busy-peasy
+ln -s /mnt/c/Users/<you>/.agents/skills/busy-peasy ~/.claude/skills/busy-peasy
+```
+
 From a script: `import { call } from './busy-peasy.mjs'`, then `await call('listEvents', { start, end })`. Plain HTTP
 also works: first `POST <url>/v1/register` with `Authorization: Bearer <token from agent-api.json>` and
 `{"name":"My script"}`. It returns the agent's own token. After you allow the agent, `POST <url>/v1/<method>` with
