@@ -180,7 +180,6 @@
           ? rangeTitle(startOfDay(anchor), addDays(range.start, range.days - 1))
           : formats.month.format(anchor)
   )
-  const signedOut = $derived(accounts.filter((a) => a.status === 'needs-sign-in'))
   // New events go to calendars the user can write to and can see.
   const writable = $derived(calendars.filter((c) => c.canEdit && c.visible))
   // Day, week and month show no events on days outside the synced dates, so a note says why.
@@ -266,7 +265,7 @@
     })
   })
 
-  // The banner, the tray and the toast share the same retry.
+  // The color menu, the tray and the toast share the same retry.
   function signInAgain(account: Account): void {
     if (signIn.busy) return
     void (account.provider === 'outlook' ? signInOutlook(account.id) : signInGoogle())
@@ -1110,20 +1109,6 @@
   </aside>
 
   <main class="card pz-panel">
-    {#each signedOut as account (account.id)}
-      <div class="banner" role="alert">
-        <span>
-          <strong>{account.email}</strong> is signed out. Its events and reminders may be out of date until you sign in.
-        </span>
-        <button
-          class="pill-btn"
-          disabled={signIn.busy}
-          onclick={() => signInAgain(account)}
-        >
-          {signIn.outlookOpen && account.provider === 'outlook' ? 'Start over' : 'Sign in'}
-        </button>
-      </div>
-    {/each}
     <!-- Always here, so a screen reader reads the text when it comes. -->
     <div class="note-bar" role="status">{#if outside && synced}Only events from {syncedText(synced)} are synced. Days outside these dates show no events.{/if}</div>
     <div class="sr-only" role="status">{#if colorSaved}Event saved{/if}</div>
@@ -1630,20 +1615,6 @@
     margin: 0 1rem 1rem 0;
     min-height: 0;
     overflow: hidden;
-  }
-
-  .banner {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    padding: 0.75rem 1rem 0.75rem 1.5rem;
-    border-bottom: 1px solid color-mix(in oklab, var(--danger) 30%, var(--line));
-    background: var(--danger-wash);
-    color: var(--danger);
-  }
-
-  .banner span {
-    flex: 1;
   }
 
   .note-bar {

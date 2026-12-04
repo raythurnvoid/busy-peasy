@@ -1,4 +1,4 @@
-// Sign-in state shared by the sidebar and the "sign in again" banner.
+// Sign-in state shared by the sidebar and the other "sign in again" buttons.
 export const signIn = $state({ outlookOpen: false, googleAttempt: null as Promise<void> | null, busy: false, error: '' })
 
 // Electron prefixes errors from main with "Error invoking remote method 'api': Error: ".

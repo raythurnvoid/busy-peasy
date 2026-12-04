@@ -31,7 +31,7 @@
 
   function statusText(account: Account): string {
     if (account.status === 'syncing') return 'Syncing…'
-    if (account.status === 'needs-sign-in') return 'Sign-in needed'
+    if (account.status === 'needs-sign-in') return 'Signed out'
     if (account.status === 'error') return 'Sync failed'
     if (!account.lastSyncAt) return ''
     return (stale(account) ? 'Not synced since ' : 'Synced ') + formats.time.format(account.lastSyncAt)
@@ -47,13 +47,18 @@
   <MiniMonth selected={anchor} {weekStart} {onpick} />
 
   {#each accounts as account (account.id)}
-    <section class="account" aria-label="{PROVIDER_NAMES[account.provider]} account {account.email}">
+    <!-- A signed-out account is a red box, so it stands out without a banner over the calendar. -->
+    <section class="account" class:out={account.status === 'needs-sign-in'} aria-label="{PROVIDER_NAMES[account.provider]} account {account.email}">
       <div class="account-head">
         <div class="email" title={account.email}>{account.email}</div>
         <div class="status" class:warn={account.status === 'needs-sign-in' || account.status === 'error' || stale(account)} title={account.lastError ?? ''}>
+          {#if account.status === 'needs-sign-in'}
+            <svg class="warn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z" /></svg>
+          {/if}
           {PROVIDER_NAMES[account.provider]} · {statusText(account)}
         </div>
         {#if account.status === 'needs-sign-in'}
+          <div class="status warn">Its events may be out of date.</div>
           <button
             class="pill-btn small"
             disabled={signIn.busy || signIn.outlookOpen}
@@ -123,6 +128,27 @@
 
   .account {
     margin-bottom: 1rem;
+  }
+
+  .account.out {
+    margin-inline: -0.5rem;
+    padding: 0.5rem;
+    border: 1px solid color-mix(in oklab, var(--danger) 35%, var(--line));
+    border-radius: var(--radius);
+    background: var(--danger-wash);
+  }
+
+  /* Its calendars may be out of date. */
+  .out .calendar {
+    opacity: 0.6;
+  }
+
+  .warn-icon {
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-right: 0.25rem;
+    vertical-align: -2px;
+    fill: currentColor;
   }
 
   .account-head {

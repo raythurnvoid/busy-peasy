@@ -116,7 +116,7 @@ function showMainWindow(): void {
   mainWindow.focus()
 }
 
-// The tray and the toast start the same sign-in as the banner. The page runs it, so it shows "Start over" and errors.
+// The tray and the toast start the same sign-in as the sidebar. The page runs it, so it shows "Start over" and errors.
 function signInAgain(accountId: number): void {
   showMainWindow()
   mainWindow?.webContents.send('sign-in', accountId)
