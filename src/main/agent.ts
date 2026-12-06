@@ -5,8 +5,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import type { Api, CalendarEvent } from '../shared/api'
+import type { Api, CalendarEvent, Range } from '../shared/api'
 import { ASKING, baseName, type AgentAccess, type ApprovalAnswer, type ApprovalRequest } from '../shared/approval'
+import { parseGuests } from '../shared/events'
+import { findFreeSlots } from './free-slots'
 
 // The local agent API: agents and scripts use the calendar and the app's screen over HTTP on 127.0.0.1. The CLI and MCP
 // server in resources/busy-peasy.mjs read the address and the register token from agent-api.json. The register token
@@ -193,6 +195,12 @@ function methods(o: AgentOptions): Record<string, Method> {
     about: 'Repeating events: "event" (default), "following" (this and later) or "series" (all).',
     optional: true
   }
+  const emails: Param = { type: 'string', about: 'Emails, separated by commas.' }
+  const emailList = (text: unknown): string[] => {
+    const { emails, invalid } = parseGuests(typeof text === 'string' ? text : '')
+    if (invalid.length > 0 || emails.length === 0) throw new Error('Invalid arguments')
+    return emails
+  }
   const event = (eventId: unknown): CalendarEvent => {
     const found = Number.isSafeInteger(eventId) ? o.getEvent(eventId as number) : null
     if (!found) throw new Error('No event with this id.')
@@ -235,6 +243,41 @@ function methods(o: AgentOptions): Record<string, Method> {
       params: { accountId: id('Account id.') },
       write: false,
       run: (b) => api.listPeople(b.accountId as number)
+    },
+    getFreeBusy: {
+      about:
+        'When colleagues are busy (no titles) and their working hours, read now from a Microsoft 365 account. ' +
+        'At most 20 people and 62 days.',
+      params: { accountId: id('Microsoft 365 account id.'), emails, start: { type: TIME, about: TIME_ABOUT }, end: { type: TIME, about: TIME_ABOUT } },
+      write: false,
+      run: (b) => api.getFreeBusy(b.accountId as number, emailList(b.emails), { start: time(b.start), end: time(b.end) } as never)
+    },
+    findFreeSlots: {
+      about:
+        'Start times (on the hour or half hour) when the account\'s user and the people are all free and inside their ' +
+        'working hours, from getFreeBusy. people: each one\'s working hours and time zone, or why Outlook could not ' +
+        'read them (left out of the check). Without working hours: Monday to Friday, 09:00 to 17:00 on this PC. 100 at most.',
+      params: {
+        accountId: id('Microsoft 365 account id.'),
+        emails,
+        start: { type: TIME, about: TIME_ABOUT },
+        end: { type: TIME, about: TIME_ABOUT },
+        minutes: { type: 'integer', about: 'Length of the meeting. Default 30.', optional: true }
+      },
+      write: false,
+      run: async (b) => {
+        const minutes = b.minutes ?? 30
+        if (!Number.isSafeInteger(minutes) || (minutes as number) < 5 || (minutes as number) > 480) throw new Error('Invalid arguments')
+        const own = (await api.listAccounts()).find((a) => a.id === b.accountId)?.email
+        const list = emailList(b.emails)
+        if (own && !list.some((email) => email.toLowerCase() === own.toLowerCase())) list.unshift(own)
+        const range = { start: time(b.start), end: time(b.end) } as Range
+        const people = await api.getFreeBusy(b.accountId as number, list, range)
+        return {
+          slots: findFreeSlots(people, range, minutes as number, Intl.DateTimeFormat().resolvedOptions().timeZone),
+          people: people.map(({ email, workingHours, error }) => ({ email, workingHours, error }))
+        }
+      }
     },
     listReminders: { about: 'Reminders showing now.', params: {}, write: false, run: () => api.listReminders() },
     getSettings: { about: 'The app settings.', params: {}, write: false, run: () => api.getSettings() },

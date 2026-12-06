@@ -192,6 +192,18 @@ export interface Range {
   end: number
 }
 
+// One person's calendar as Outlook shares it with colleagues: only when they are busy, no titles.
+export interface FreeBusy {
+  email: string
+  // Earliest first. status: Outlook's, like "busy", "tentative" or "oof" (out of office). Free time is not listed.
+  busy: { start: number; end: number; status: string }[]
+  // From the person's Outlook settings. days: 0 = Sunday ... 6 = Saturday. start, end: "09:00" in timeZone (IANA).
+  // null: Outlook did not share them.
+  workingHours: { days: number[]; start: string; end: string; timeZone: string } | null
+  // Why Outlook could not read this person, for example someone outside the organization. null: no error.
+  error: string | null
+}
+
 export interface SearchResult {
   // By start. At most 200, the ones closest to now.
   events: CalendarEvent[]
@@ -271,6 +283,8 @@ export interface Api {
   getSeries(eventId: number): Promise<Series | null>
   // People seen in the account's events, newest first, without the user. The guest field suggests them.
   listPeople(accountId: number): Promise<Pick<Guest, 'email' | 'name'>[]>
+  // When other people are busy, read now from a Microsoft 365 account. Read only: no event is opened or changed.
+  getFreeBusy(accountId: number, emails: string[], range: Range): Promise<FreeBusy[]>
   setCalendarVisible(calendarId: number, visible: boolean): Promise<void>
   // With an account id: sign that account in again.
   addOutlookAccount(accountId?: number): Promise<void>

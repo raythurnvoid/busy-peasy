@@ -32,7 +32,8 @@ describe('outlookRequest', () => {
       new Response(null, { status: 204 }),
       new Response('{"value":[]}'),
       new Response(null, { status: 202 }),
-      new Response(null, { status: 202 })
+      new Response(null, { status: 202 }),
+      new Response('{"value":[]}')
     ])
     await outlookRequest(d, OUTLOOK_BASE + 'calendars/AQ_1-x/calendarview?$deltatoken=abc')
     await outlookRequest(d, OUTLOOK_BASE + 'events/AQ_1/instances?startDateTime=a')
@@ -40,7 +41,8 @@ describe('outlookRequest', () => {
     await outlookRequest(d, OUTLOOK_BASE + 'MasterCategories')
     await outlookRequest(d, OUTLOOK_BASE + 'events/AQ_1/accept', { method: 'POST' })
     await outlookRequest(d, OUTLOOK_BASE + 'events/AQ_1/tentativelyaccept', { method: 'POST' })
-    expect(d.urls).toHaveLength(6)
+    await outlookRequest(d, OUTLOOK_BASE + 'calendar/getschedule', { method: 'POST' })
+    expect(d.urls).toHaveLength(7)
   })
 
   it('waits for Retry-After on 429, then succeeds', async () => {

@@ -4,9 +4,10 @@
 export const OUTLOOK_BASE = 'https://outlook.office.com/api/beta/me/'
 
 // calendars, calendars/{id}, calendars/{id}/calendarview, calendars/{id}/events, events/{id}, events/{id}/instances,
-// events/{id}/accept, events/{id}/tentativelyaccept, events/{id}/decline, MasterCategories (the category colors)
+// events/{id}/accept, events/{id}/tentativelyaccept, events/{id}/decline, MasterCategories (the category colors),
+// calendar/getschedule (other people's free/busy)
 const ALLOWED_PATH =
-  /^(calendars(\/[^/]+(\/(calendarview|events))?)?|events(\/[^/]+(\/(instances|accept|tentativelyaccept|decline))?)?|MasterCategories)$/
+  /^(calendar\/getschedule|calendars(\/[^/]+(\/(calendarview|events))?)?|events(\/[^/]+(\/(instances|accept|tentativelyaccept|decline))?)?|MasterCategories)$/
 
 export interface OutlookToken {
   raw: string

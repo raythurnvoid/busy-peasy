@@ -22,7 +22,15 @@ import { getSettings, saveSettings } from './db/settings'
 import { createEvent, deleteEvent, getSeries, respondEvent, updateEvent } from './event-writes'
 import { addGoogle, forgetGoogle } from './google-session'
 import { notifyDataChanged } from './ipc'
-import { askToSavePassword, forgetOutlookSession, newOutlookPartition, readOutlookPassword, signInOutlook } from './outlook-session'
+import {
+  askToSavePassword,
+  forgetOutlookSession,
+  newOutlookPartition,
+  readOutlookPassword,
+  signInOutlook,
+  withOutlook
+} from './outlook-session'
+import { getOutlookSchedule } from './providers/outlook/schedule'
 import { OWN_KEYS, type EventChange } from './providers/write'
 import type { ReminderScheduler } from './reminders'
 import { openExternal } from './security'
@@ -48,6 +56,9 @@ const MONTHLY = ['day', 'weekday', 'last']
 const SCOPES = ['event', 'following', 'series']
 // A series write waits this long at most for the sync that brings its new rows.
 const SERIES_WAIT_MS = 20_000
+// Free/busy: people and days in one read. Microsoft Graph takes at most 62 days.
+const MAX_SCHEDULES = 20
+const MAX_SCHEDULE_RANGE = 62 * 24 * 3600_000
 
 // The renderer is trusted less than main: check every argument before it reaches the DB or a provider.
 function check(ok: boolean): void {
@@ -197,6 +208,17 @@ export function createApi(
       const account = getAccount(db, accountId)
       check(account !== null)
       return listPeople(db, accountId, account!.email)
+    },
+    getFreeBusy: async (accountId, emails, range) => {
+      check(Number.isSafeInteger(accountId) && Array.isArray(emails) && emails.length >= 1 && emails.length <= MAX_SCHEDULES)
+      check(emails.every((email) => typeof email === 'string' && isEmail(email)))
+      checkOnce(emails)
+      check(Number.isSafeInteger(range?.start) && Number.isSafeInteger(range?.end))
+      check(range.end > range.start && range.end - range.start <= MAX_SCHEDULE_RANGE)
+      const account = getAccount(db, accountId)
+      check(account !== null)
+      if (account!.provider !== 'outlook') throw new Error('Free/busy needs a Microsoft 365 account.')
+      return withOutlook(db, account!, (deps) => getOutlookSchedule(deps, emails, range.start, range.end))
     },
     setCalendarVisible: async (calendarId, visible) => {
       check(Number.isSafeInteger(calendarId) && typeof visible === 'boolean')

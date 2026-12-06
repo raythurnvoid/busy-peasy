@@ -53,6 +53,7 @@ If the app is closed, the first call starts it in the tray.
 | Delete | `deleteEvent {eventId, notify?, scope?}` |
 | Answer an invite | `respondEvent {eventId, answer: "accepted" \| "tentative" \| "declined"}` |
 | Guest emails | `listPeople {accountId}` |
+| Colleagues' free time | `findFreeSlots {accountId, emails, start, end, minutes?}` or `getFreeBusy` (Microsoft 365 only) |
 | Fresh data now | `syncNow` |
 | Connect an account | `addAccount {provider: "google" \| "outlook"}`, then tell the user to finish the sign-in |
 
