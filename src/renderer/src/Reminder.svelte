@@ -14,9 +14,11 @@
   let focusCard = params.has('focus')
   const MAX_ROWS = 3
 
-  let reminders: Reminders = $state({ headsUp: [], alerts: [], stale: [] })
+  let reminders: Reminders = $state({ headsUp: [], alerts: [] })
   let now = $state(Date.now())
   const list = $derived(kind === 'alert' ? reminders.alerts : reminders.headsUp)
+  // Only the accounts of the events in this window.
+  const stale = $derived([...new Set(list.flatMap((r) => r.stale))])
   const started = $derived(list.some((r) => r.stage === 'started'))
   // An alarm rings until it is answered: every 4 s before the start, every 2 s after. 0 = silent.
   const every = $derived(!sound || list.length === 0 ? 0 : started ? 2_000 : 4_000)
@@ -153,8 +155,8 @@
       <button class="text-btn" onclick={dismissAll}>Dismiss all{list.length > MAX_ROWS ? ` ${list.length}` : ''}</button>
     </div>
   {/if}
-  {#if reminders.stale.length > 0}
-    <div class="line warn" title={reminders.stale.join(', ')}>Not synced lately: {reminders.stale.join(', ')}. This may be out of date.</div>
+  {#if stale.length > 0}
+    <div class="line warn" title={stale.join(', ')}>Not synced lately: {stale.join(', ')}. This may be out of date.</div>
   {/if}
 {/snippet}
 

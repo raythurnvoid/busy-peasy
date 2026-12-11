@@ -178,9 +178,19 @@ describe('listReminders', () => {
     expect(alerts[0].joinUrl).toBe('https://teams.microsoft.com/l/meetup-join/1')
   })
 
-  it('lists accounts that have not synced for 15 min', () => {
-    expect(listReminders(db, T0 + 15 * MIN).stale).toEqual([])
-    expect(listReminders(db, T0 + 15 * MIN + 1).stale).toEqual(['me@example.com'])
+  it("lists the event's accounts that have not synced for 15 min, not other accounts", () => {
+    const work = upsertAccount(db, 'outlook', 'me@work.example', null, 0)
+    syncCalendarList(db, work, [{ remoteId: 'w', name: 'Work', color: '#7986CB', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }])
+    const workCal = (db.prepare('SELECT id FROM calendars WHERE account_id = ?').get(work) as { id: number }).id
+    setAccountStatus(db, work, 'ok', null, T0 - 30 * MIN)
+    upsertEvents(db, cal, [record('sync', { start: T0 + 20 * MIN, end: T0 + 50 * MIN })], 1)
+    upsertEvents(db, workCal, [record('work', { start: T0 + 20 * MIN, end: T0 + 50 * MIN })], 1)
+    const stale = (now: number): Record<string, string[]> => {
+      const { headsUp, alerts } = listReminders(db, now)
+      return Object.fromEntries([...headsUp, ...alerts].map((r) => [r.title, r.stale]))
+    }
+    expect(stale(T0 + 15 * MIN)).toEqual({ sync: [], work: ['me@work.example'] })
+    expect(stale(T0 + 15 * MIN + 1)).toEqual({ sync: ['me@example.com'], work: ['me@work.example'] })
   })
 })
 

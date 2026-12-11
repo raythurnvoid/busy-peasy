@@ -118,14 +118,13 @@ export function saveLabels(db: Db, calendarId: number, labels: { id: string; nam
 }
 
 // Accounts that need a sign-in or have no good sync since syncedBefore.
-export function listStaleAccounts(db: Db, syncedBefore: number): string[] {
-  const rows = db
+export function listStaleAccounts(db: Db, syncedBefore: number): { id: number; email: string }[] {
+  return db
     .prepare(
-      `SELECT email FROM accounts
+      `SELECT id, email FROM accounts
        WHERE status = 'needs-sign-in' OR last_sync_at IS NULL OR last_sync_at < ? ORDER BY id`
     )
-    .all(syncedBefore) as { email: string }[]
-  return rows.map((r) => r.email)
+    .all(syncedBefore) as { id: number; email: string }[]
 }
 
 export function deleteAccount(db: Db, id: number): void {

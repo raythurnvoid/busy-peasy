@@ -229,6 +229,8 @@ export interface Reminder {
   next: number | null
   location: string
   joinUrl: string | null
+  // Accounts of this event's copies that were not synced for a while: the event may be out of date.
+  stale: string[]
   stage: ReminderStage
   // When the shown reminder fired. Dismiss uses it, so later reminders still come.
   fireAt: number
@@ -237,8 +239,6 @@ export interface Reminder {
 export interface Reminders {
   headsUp: Reminder[]
   alerts: Reminder[]
-  // Accounts not synced for a while: their reminders may be wrong.
-  stale: string[]
 }
 
 export type ReminderAction = 'join' | 'snooze' | 'dismiss'

@@ -93,8 +93,9 @@ export function startReminders(db: Db, devUrl: string | undefined): ReminderSche
 
   function height(kind: ReminderWindow, reminders: Reminders): number {
     const size = SIZES[kind]
-    const count = kind === 'heads-up' ? reminders.headsUp.length : reminders.alerts.length
-    const extra = (count > 1 ? 1 : 0) + (reminders.stale.length > 0 ? 1 : 0)
+    const list = kind === 'heads-up' ? reminders.headsUp : reminders.alerts
+    const count = list.length
+    const extra = (count > 1 ? 1 : 0) + (list.some((r) => r.stale.length > 0) ? 1 : 0)
     return size.padding + size.row * Math.min(count, MAX_ROWS) + size.line * extra
   }
 

@@ -103,6 +103,7 @@ export function listReminders(db: Db, now: number, since = 0): Reminders {
   const settings = getSettings(db)
   const headsUp: Reminder[] = []
   const alerts: Reminder[] = []
+  const stale = listStaleAccounts(db, now - STALE_AFTER)
   for (const rows of meetings(db, now)) {
     const due = dueReminder(rows, settings, now, since)
     if (!due) continue
@@ -119,12 +120,13 @@ export function listReminders(db: Db, now: number, since = 0): Reminders {
       last: first.last,
       location: first.location,
       joinUrl: own?.join_url ?? null,
+      stale: stale.filter((a) => rows.some((r) => r.account_id === a.id)).map((a) => a.email),
       ...due
     }
     if (due.stage === 'heads-up') headsUp.push(reminder)
     else alerts.push(reminder)
   }
-  return { headsUp, alerts, stale: listStaleAccounts(db, now - STALE_AFTER) }
+  return { headsUp, alerts }
 }
 
 // Acks every copy of the meeting that eventId belongs to. Reminders that fire at or before dismissedThrough are done;
