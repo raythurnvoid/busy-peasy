@@ -494,6 +494,9 @@ describe('listProgramEvents', () => {
         guest('Bob.Stone@x.com', 'bob.stone'),
         guest('cat@x.com', 'Cat Reed (cat@x.com)'),
         guest('dan@x.com', 'x.com'),
+        guest('gil.hart+sales@x.com', 'gil.hart'),
+        guest('hal.moss@x.com', "'hal.moss'"),
+        guest('ian.fox@x.com', '--'),
         guest('eve@x.com'),
         guest('fay@x.com', 'Fay Moss')
       ]
@@ -504,8 +507,8 @@ describe('listProgramEvents', () => {
 
     it('takes a missing name from other events, but only for a guest of this one, and never an address', () => {
       const other = (id: string, attendees: Guest[]): EventRecord => record(id, T0 + DAY, T0 + DAY + H, { attendees })
-      upsertEvents(db, workCalendar(), [other('b', [guest('Ann@x.com', 'Ann Lee'), guest('zed@x.com', 'Zed Other'), guest('bob@x.com', 'bob'), guest('cat@x.com', 'cat@x.com')])], 1)
-      upsertEvents(db, cal, [invite([guest('ann@x.com'), guest('bob@x.com'), guest('cat@x.com')])], 1)
+      upsertEvents(db, workCalendar(), [other('b', [guest('Ann@x.com', 'Ann Lee'), guest('zed@x.com', 'Zed Other'), guest('bob.fox+a@x.com', "'bob.fox'"), guest('cat@x.com', 'cat@x.com')])], 1)
+      upsertEvents(db, cal, [invite([guest('ann@x.com'), guest('bob.fox+a@x.com'), guest('cat@x.com')])], 1)
       expect(guests()).toEqual(['Ann Lee'])
     })
 
@@ -518,11 +521,17 @@ describe('listProgramEvents', () => {
       expect(names).toHaveLength(50)
     })
 
-    it('joins the guests of all copies, each person once, without who declined in one of them', () => {
-      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee'), guest('dan@x.com', 'Dan Hill', { response: 'none' })])], 1)
-      const work = [guest('ann@x.com', 'Lee, Ann'), guest('bob@x.com', 'Bob Stone'), guest('dan@x.com', 'Dan Hill', { response: 'declined' })]
+    it('joins the guests of all copies, each person once, without who declined or is a room in one of them', () => {
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee'), guest('dan@x.com', 'Dan Hill', { response: 'none' }), guest('blue@x.com', 'Blue Room')])], 1)
+      const work = [guest('blue@x.com', 'Blue Room', { resource: true }), guest('ann@x.com', 'Lee, Ann'), guest('bob@x.com', 'Bob Stone'), guest('dan@x.com', 'Dan Hill', { response: 'declined' })]
       upsertEvents(db, workCalendar(), [invite(work, { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart' })], 1)
       expect(guests()).toEqual(['Boss Hart', 'Ann Lee', 'Bob Stone'])
+    })
+
+    it('takes no guests from another meeting with the same title and start, but another end', () => {
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee')])], 1)
+      upsertEvents(db, workCalendar(), [invite([guest('bob@x.com', 'Bob Stone')], { end: T0 + 2 * H })], 1)
+      expect(guests()).toEqual(['Ann Lee'])
     })
   })
 })

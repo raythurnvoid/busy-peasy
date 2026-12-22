@@ -403,10 +403,12 @@ export interface ProgramEvent {
 
 const MAX_GUEST_NAMES = 50
 
-// null also for an email address or a part of one: calendars store those as names too.
+// null also for an email address or a part of one, with or without quotes: calendars store those as names too. So a
+// guest known only as "Ann" is left out if the address has "ann" in it.
 function realName(name: string | null | undefined, email: string): string | null {
   const text = name?.trim() ?? ''
-  return text && !text.includes('@') && !email.toLowerCase().split('@').includes(text.toLowerCase()) ? text : null
+  const bare = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase()
+  return text.includes('@') || email.toLowerCase().includes(bare) ? null : text
 }
 
 type GuestsRow = Pick<EventRow, 'attendees' | 'attendees_omitted' | 'organizer_email' | 'organizer_name' | 'is_organizer'> & {
@@ -416,7 +418,7 @@ type GuestsRow = Pick<EventRow, 'attendees' | 'attendees_omitted' | 'organizer_e
 // The names for ProgramEvent.guests, from all copies of the meeting: one copy can miss guests or names. own: the
 // addresses of the user's accounts. known: names from other events, as Google often sends only the address.
 function guestNames(copies: GuestsRow[], own: Set<string>, known: Map<string, string>): string[] {
-  // The user, and who declined in any copy.
+  // The user, and who declined or is a room in any copy.
   const out = new Set(own)
   const organizers: Pick<Guest, 'email' | 'name'>[] = []
   const guests: Guest[] = []
@@ -429,9 +431,9 @@ function guestNames(copies: GuestsRow[], own: Set<string>, known: Map<string, st
       if (r.is_organizer && r.is_primary) out.add(r.organizer_email.toLowerCase())
     }
     for (const g of listed) {
-      if (g.response === 'declined' || (g.self && r.is_primary)) out.add(g.email.toLowerCase())
-      if (!g.resource) guests.push(g)
+      if (g.response === 'declined' || g.resource || (g.self && r.is_primary)) out.add(g.email.toLowerCase())
     }
+    guests.push(...listed)
   }
   const names = new Map<string, string>()
   for (const { email, name } of [...organizers, ...guests]) {
@@ -478,7 +480,9 @@ export function listProgramEvents(db: Db, range: Range): ProgramEvent[] {
   return groupCopies(inRange)
     .map((copies) => {
       const [r] = copies
-      return { id: r.id, title: r.title, start: r.start, end: r.end, allDay: r.all_day === 1, guests: guestNames(copies, own, known) }
+      // Another end: maybe another meeting with the same title, so its guests do not count.
+      const guests = guestNames(copies.filter((c) => c.end === r.end), own, known)
+      return { id: r.id, title: r.title, start: r.start, end: r.end, allDay: r.all_day === 1, guests }
     })
     .sort((a, b) => a.start - b.start || a.id - b.id)
 }

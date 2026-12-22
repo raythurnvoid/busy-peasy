@@ -727,6 +727,7 @@ describe('programs', () => {
     expect((await call('/api/v1/listEvents', { body: range })).status).toBe(403)
     expect((await call('/api/v1/createEvent', { token, body: {} })).status).toBe(404)
     expect((await call('/api/v1/help', { token, method: 'GET' })).status).toBe(404)
+    expect((await call('/api/v1/register', { body: {} })).body).toEqual({ error: 'Give the app a name.' })
     expect(programEvents).not.toHaveBeenCalled()
   })
 

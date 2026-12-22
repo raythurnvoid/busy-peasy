@@ -675,7 +675,7 @@ export function startAgent(o: AgentOptions): {
     } catch {
       // A bad body: no name.
     }
-    if (!name) return send(response, 400, { error: 'Give the agent a name.' })
+    if (!name) return send(response, 400, { error: `Give the ${program ? 'app' : 'agent'} a name.` })
     // A denied program cannot ask again under its name: one that registers in a loop would open prompt after prompt.
     const denied = program && agents.find((a) => a.program && a.level === 'off' && sameName(baseName(a.name), baseName(name)))
     if (denied) {

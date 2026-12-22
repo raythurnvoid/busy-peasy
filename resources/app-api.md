@@ -101,7 +101,7 @@ What you get:
   day. Show only the date.
 - **Repeated events**: one entry for each time it happens, each with its own `id`.
 - **The same meeting in two calendars** comes once: same start, and the same calendar UID or, across two accounts, the
-  same title. `guests` then has the names from all copies.
+  same title. `guests` then has the names from all copies with the same end.
 - **`guests`** is a list of names, as plain text: the organizer first, then the other people. It leaves out the user,
   people who declined, rooms, and people whose name Busy Peasy does not know. It never has an email address or a part of
   one. Each name comes once, and there are at most 50 for each event.
