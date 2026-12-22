@@ -181,12 +181,15 @@ function candidates(db: Db, now: number): ReminderRow[] {
     )
 }
 
+// What tells copies of one meeting apart from other events.
+type CopyRow = Pick<ReminderRow, 'start_utc' | 'ical_uid' | 'account_id' | 'title'>
+
 // Groups copies of one meeting, so it reminds once. Copies start at the same time and share the iCal UID,
 // or, across accounts (work and personal), the title: providers give the same meeting different UIDs.
 // Two meetings with one title in one account stay apart.
-function meetings(db: Db, now: number): ReminderRow[][] {
-  const result: ReminderRow[][] = []
-  for (const row of candidates(db, now)) {
+export function groupCopies<T extends CopyRow>(rows: T[]): T[][] {
+  const result: T[][] = []
+  for (const row of rows) {
     const group = result.find((rows) =>
       rows.some(
         (r) =>
@@ -200,6 +203,8 @@ function meetings(db: Db, now: number): ReminderRow[][] {
   }
   return result
 }
+
+const meetings = (db: Db, now: number): ReminderRow[][] => groupCopies(candidates(db, now))
 
 // The reminder to show: the last one that fired since `since` and was not dismissed. An alarm that is still ringing
 // wins over a later notification. Alarms show as 'alert' before the start and 'started' after (all-day: always

@@ -1,10 +1,10 @@
 import type { CalendarEvent, EventDetails, Guest, Provider, Range, Response, SearchResult, Settings, ShowAs } from '../../shared/api'
 import { GOOGLE_COLORS, OUTLOOK_COLORS } from '../../shared/colors'
 import { isPerson } from '../../shared/events'
-import { ALL_DAY_SLACK } from '../../shared/reminders'
+import { ALL_DAY_SLACK, allDayFireAt } from '../../shared/reminders'
 import { canonicalZone, ianaZone, isZone } from '../../shared/zones'
 import type { Db } from './db'
-import { effectiveReminders } from './reminders'
+import { effectiveReminders, groupCopies } from './reminders'
 import { getSettings } from './settings'
 
 export type EventKind = 'single' | 'occurrence' | 'exception' | 'master'
@@ -387,6 +387,44 @@ export function listEventsInRange(db: Db, range: Range): CalendarEvent[] {
     .all(start - (d ?? 0), end, start) as unknown as ShownRow[]
   const settings = getSettings(db)
   return rows.map((row) => toEvent(row, settings))
+}
+
+// An event as programs get it (resources/program-api.md). A public contract: never change or remove a field.
+export interface ProgramEvent {
+  id: number
+  title: string
+  // All-day: local midnight of the first day, and of the day after the last.
+  start: number
+  end: number
+  allDay: boolean
+}
+
+// The events that touch the range, for programs. Unlike listEventsInRange: exact, without cancelled and declined
+// events, and copies of one meeting come once (like reminders).
+export function listProgramEvents(db: Db, range: Range): ProgramEvent[] {
+  const rows = db
+    .prepare(
+      `SELECT e.id, c.account_id, e.ical_uid, e.title, e.start_utc, e.end_utc, e.all_day, e.start_date, e.end_date
+       FROM events e JOIN calendars c ON c.id = e.calendar_id
+       WHERE e.start_utc < ? AND e.end_utc > ?
+         AND e.kind != 'master' AND e.cancelled = 0 AND e.response != 'declined' AND c.visible = 1
+       ORDER BY e.start_utc, e.id`
+    )
+    .all(range.end + ALL_DAY_SLACK, range.start - ALL_DAY_SLACK) as unknown as (Pick<
+    EventRow,
+    'id' | 'ical_uid' | 'title' | 'start_utc' | 'end_utc' | 'all_day' | 'start_date' | 'end_date'
+  > & { account_id: number })[]
+  const inRange = rows
+    .map((r) => ({
+      ...r,
+      start: r.all_day ? allDayFireAt(r.start_date!, 0) : r.start_utc,
+      end: r.all_day ? allDayFireAt(r.end_date!, 0) : r.end_utc
+    }))
+    // The first check on start also keeps an event with no length at the start of the range.
+    .filter((r) => r.start < range.end && (r.start >= range.start || r.end > range.start))
+  return groupCopies(inRange)
+    .map(([r]) => ({ id: r.id, title: r.title, start: r.start, end: r.end, allDay: r.all_day === 1 }))
+    .sort((a, b) => a.start - b.start || a.id - b.id)
 }
 
 // Events of visible calendars with every word of text somewhere, in any case, also inside a word. The max closest to

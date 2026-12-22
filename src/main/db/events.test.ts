@@ -11,6 +11,7 @@ import {
   getRecord,
   listEventsInRange,
   listPeople,
+  listProgramEvents,
   searchEvents,
   sweepEvents,
   upsertEvents,
@@ -18,6 +19,9 @@ import {
 } from './events'
 import { saveEventReminders } from './reminders'
 import { saveSettings } from './settings'
+
+// Set before any Date is made. All-day program events use local time; the other tests use UTC ms.
+process.env.TZ = 'Europe/Berlin'
 
 const H = 3600_000
 const DAY = 24 * H
@@ -347,6 +351,79 @@ describe('listEventsInRange', () => {
          WHERE e.start_utc >= 1 AND e.start_utc < 2 AND e.end_utc > 1`
       )
     ).toContain('SEARCH l USING PRIMARY KEY (calendar_id=? AND id=?)')
+  })
+})
+
+describe('listProgramEvents', () => {
+  const titles = (start: number, end: number): string[] => listProgramEvents(db, { start, end }).map((e) => e.title)
+
+  const workCalendar = (): number => {
+    const work = upsertAccount(db, 'outlook', 'me@work.com', null, 0)
+    syncCalendarList(db, work, [{ remoteId: 'w', name: 'Work', color: '#039BE5', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }])
+    return (db.prepare('SELECT id FROM calendars WHERE account_id = ?').get(work) as { id: number }).id
+  }
+
+  it('returns exactly the events that touch the range, first start first', () => {
+    upsertEvents(
+      db,
+      cal,
+      [
+        record('later', T0 + 2 * H, T0 + 3 * H),
+        record('running', T0 - H, T0 + H),
+        record('no length', T0, T0),
+        record('ended', T0 - 11 * H, T0 - 10 * H),
+        record('ended at the start', T0 - H, T0),
+        record('starts at the end', T0 + DAY, T0 + DAY + H),
+        record('in 30 h', T0 + 30 * H, T0 + 31 * H)
+      ],
+      1
+    )
+    expect(titles(T0, T0 + DAY)).toEqual(['running', 'no length', 'later'])
+    expect(titles(T0, T0 + DAY + 1)).toEqual(['running', 'no length', 'later', 'starts at the end'])
+  })
+
+  it('leaves out cancelled, declined and hidden events and series masters, and keeps open invites', () => {
+    upsertEvents(
+      db,
+      cal,
+      [
+        record('cancelled', T0, T0 + H, { cancelled: true }),
+        record('declined', T0, T0 + H, { response: 'declined' }),
+        record('master', T0, T0 + H, { kind: 'master' }),
+        record('invite', T0, T0 + H, { response: 'none' })
+      ],
+      1
+    )
+    expect(titles(T0, T0 + DAY)).toEqual(['invite'])
+    db.prepare('UPDATE calendars SET visible = 0').run()
+    expect(titles(T0, T0 + DAY)).toEqual([])
+  })
+
+  it('returns a meeting in two accounts once, also when one copy is declined', () => {
+    upsertEvents(db, cal, [record('a', T0, T0 + H, { title: 'Sync' }), record('b', T0 + H, T0 + 2 * H, { title: 'Review', response: 'declined' })], 1)
+    upsertEvents(db, workCalendar(), [record('c', T0, T0 + H, { title: 'Sync' }), record('d', T0 + H, T0 + 2 * H, { title: 'Review' })], 1)
+    expect(titles(T0, T0 + DAY)).toEqual(['Sync', 'Review'])
+  })
+
+  it('returns each event of a series, with its own id', () => {
+    const event = (id: string, start: number): EventRecord =>
+      record(id, start, start + H, { title: 'Daily', kind: 'occurrence', seriesRemoteId: 'm', icalUid: 'uid' })
+    upsertEvents(db, cal, [event('o1', T0), event('o2', T0 + DAY)], 1)
+    const [first, second, ...rest] = listProgramEvents(db, { start: T0, end: T0 + 2 * DAY })
+    expect([first.start, second.start, rest.length]).toEqual([T0, T0 + DAY, 0])
+    expect(first.id).not.toBe(second.id)
+  })
+
+  it('gives all-day events local midnights, also on a clock-change day', () => {
+    const allDay = (startDate: string, endDate: string): EventRecord =>
+      record(startDate, Date.parse(`${startDate}T00:00:00Z`), Date.parse(`${endDate}T00:00:00Z`), { allDay: true, startDate, endDate })
+    upsertEvents(db, cal, [allDay('2026-11-15', '2026-11-16'), allDay('2026-11-16', '2026-11-17'), allDay('2027-03-28', '2027-03-29')], 1)
+    const midnight = new Date(2026, 10, 16).getTime()
+    expect(listProgramEvents(db, { start: midnight, end: midnight + DAY })).toEqual([
+      { id: expect.any(Number), title: '2026-11-16', start: midnight, end: midnight + DAY, allDay: true }
+    ])
+    const change = new Date(2027, 2, 28).getTime()
+    expect(listProgramEvents(db, { start: change, end: change + H })).toMatchObject([{ start: change, end: change + 23 * H }])
   })
 })
 
