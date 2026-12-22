@@ -1,8 +1,8 @@
-import { app, Menu, nativeImage, Tray } from 'electron'
+import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron'
 import icon from '../../resources/icon.png?asset'
 import trayIcon from '../../resources/tray.ico?asset'
 import type { Account } from '../shared/api'
-import type { AgentAccess } from '../shared/approval'
+import { levelsOf, type AccessLevel, type AgentAccess } from '../shared/approval'
 import { AGENT_ACCESS_LABELS, AGENT_LEVEL_LABELS, type Agent } from './agent'
 
 // Passed by the login item, so a start with Windows goes straight to the tray.
@@ -12,8 +12,8 @@ export const HIDDEN_ARG = '--hidden'
 let tray: Tray | null = null
 
 // showSignedOut shows the accounts that need a sign-in: a menu item for each, and a note in the tooltip.
-// showUpdate adds a restart item for a downloaded update. Agent access and each agent's level: only here and in the
-// prompt in the window, never from agents (main/agent.ts). showAgents shows a changed agent list.
+// showUpdate adds a restart item for a downloaded update. Agents and programs, and the level of each one: only here
+// and in the prompt in the window, never from agents (main/agent.ts). showAgents shows a changed list.
 export function createTray(actions: {
   open(): void
   signIn(accountId: number): void
@@ -22,7 +22,7 @@ export function createTray(actions: {
   agentAccess(): AgentAccess
   setAgentAccess(access: AgentAccess): void
   agents(): Agent[]
-  setAgentLevel(id: string, level: AgentAccess): void
+  setAgentLevel(id: string, level: AccessLevel): void
   removeAgent(id: string): void
   quit(): void
 }): { showSignedOut(signedOut: Account[]): void; showUpdate(version: string): void; showAgents(): void } {
@@ -31,17 +31,33 @@ export function createTray(actions: {
   tray.setToolTip('Busy Peasy')
   let signedOut: Account[] = []
   let update: string | null = null
-  const menu = (): Menu =>
-    Menu.buildFromTemplate([
+  // One agent or program. A Waiting one has no level checked.
+  const entry = (agent: Agent): MenuItemConstructorOptions => ({
+    label: `${agent.name}: ${AGENT_LEVEL_LABELS[agent.level]}`,
+    submenu: [
+      ...levelsOf(agent).map((level) => ({
+        label: AGENT_LEVEL_LABELS[level],
+        type: 'radio' as const,
+        checked: agent.level === level,
+        click: () => actions.setAgentLevel(agent.id, level)
+      })),
+      { type: 'separator' as const },
+      { label: 'Remove', click: () => actions.removeAgent(agent.id) }
+    ]
+  })
+  const menu = (): Menu => {
+    const agents = actions.agents().filter((a) => !a.program)
+    const programs = actions.agents().filter((a) => a.program)
+    return Menu.buildFromTemplate([
       ...(update ? [{ label: `Restart to update to ${update}`, click: actions.update }, { type: 'separator' as const }] : []),
       ...signedOut.map((account) => ({ label: `Sign in to ${account.email}`, click: () => actions.signIn(account.id) })),
       ...(signedOut.length ? [{ type: 'separator' as const }] : []),
       { label: 'Open Busy Peasy', click: actions.open },
       { label: 'Sync now', click: actions.syncNow },
       {
-        label: 'Agent access',
+        label: 'Agents and programs',
         submenu: [
-          // The tray access: the upper limit for every agent.
+          // The tray access: the upper limit for every agent. Off also stops programs.
           ...(['off', 'read', 'full'] as const).map((access) => ({
             label: AGENT_ACCESS_LABELS[access],
             type: 'radio' as const,
@@ -49,21 +65,10 @@ export function createTray(actions: {
             click: () => actions.setAgentAccess(access)
           })),
           { type: 'separator' as const },
-          ...(actions.agents().length === 0 ? [{ label: 'No agents yet', enabled: false }] : []),
-          // A Waiting agent has no level checked.
-          ...actions.agents().map((agent) => ({
-            label: `${agent.name}: ${AGENT_LEVEL_LABELS[agent.level]}`,
-            submenu: [
-              ...(['off', 'read', 'full'] as const).map((level) => ({
-                label: AGENT_ACCESS_LABELS[level],
-                type: 'radio' as const,
-                checked: agent.level === level,
-                click: () => actions.setAgentLevel(agent.id, level)
-              })),
-              { type: 'separator' as const },
-              { label: 'Remove', click: () => actions.removeAgent(agent.id) }
-            ]
-          }))
+          ...(agents.length === 0 ? [{ label: 'No agents yet', enabled: false }] : []),
+          ...agents.map(entry),
+          ...(programs.length ? [{ type: 'separator' as const }, { label: 'Programs', enabled: false }] : []),
+          ...programs.map(entry)
         ]
       },
       { type: 'separator' },
@@ -81,6 +86,7 @@ export function createTray(actions: {
       { type: 'separator' },
       { label: 'Quit', click: actions.quit }
     ])
+  }
   tray.setContextMenu(menu())
   tray.on('click', actions.open)
   return {

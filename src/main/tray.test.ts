@@ -29,7 +29,7 @@ const actions = (): Parameters<typeof createTray>[0] => ({
   quit: vi.fn()
 })
 const agentMenu = (): MenuItemConstructorOptions[] =>
-  lastMenu().find((item) => item.label === 'Agent access')!.submenu as MenuItemConstructorOptions[]
+  lastMenu().find((item) => item.label === 'Agents and programs')!.submenu as MenuItemConstructorOptions[]
 
 describe('createTray', () => {
   it('offers a sign-in for each signed-out account and says so in the tooltip', () => {
@@ -108,5 +108,30 @@ describe('createTray', () => {
     agents = []
     showAgents()
     expect(agentMenu().slice(3)).toEqual([{ type: 'separator' }, { label: 'No agents yet', enabled: false }])
+  })
+
+  it('lists the programs after the agents, with their own levels', () => {
+    const setAgentLevel = vi.fn()
+    const agents = [
+      { id: 'p1', name: 'Example app', level: 'calendar' as const, program: true as const },
+      { id: 'a1', name: 'Claude Code', level: 'full' as const }
+    ]
+    createTray({ ...actions(), agents: () => agents, setAgentLevel })
+    expect(agentMenu().slice(3).map((item) => item.label ?? item.type)).toEqual([
+      'separator',
+      'Claude Code: Full access',
+      'separator',
+      'Programs',
+      'Example app: Read events'
+    ])
+    const program = agentMenu()[7].submenu as MenuItemConstructorOptions[]
+    expect(program.map((item) => [item.label ?? item.type, item.checked ?? false])).toEqual([
+      ['Off', false],
+      ['Read events', true],
+      ['separator', false],
+      ['Remove', false]
+    ])
+    program[0].click!({} as never, undefined, {} as never)
+    expect(setAgentLevel).toHaveBeenCalledWith('p1', 'off')
   })
 })

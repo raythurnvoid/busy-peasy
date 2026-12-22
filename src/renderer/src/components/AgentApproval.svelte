@@ -3,15 +3,15 @@
     APPROVAL_ARM_MS,
     approvalText,
     mayAnswer,
-    type AgentAccess,
+    type AccessLevel,
     type ApprovalRequest
   } from '../../../shared/approval'
 
-  // Asks the user to allow a new agent (main/ipc.ts askApproval). It stays open until the user picks a level: no Not
-  // now, and Esc does nothing. Agents must not answer it: main refuses their page input while it is open
+  // Asks the user to allow a new agent or program (main/ipc.ts askApproval). It stays open until the user picks a
+  // level: no Not now, and Esc does nothing. Agents must not answer it: main refuses their page input while it is open
   // (main/agent.ts), the buttons take only the user's own click or key (a key once the window has had the focus for
   // APPROVAL_ARM_MS, see mayAnswer), and main checks the answer again (main/ipc.ts).
-  let { request, onanswer }: { request: ApprovalRequest; onanswer: (answer: AgentAccess) => void } = $props()
+  let { request, onanswer }: { request: ApprovalRequest; onanswer: (answer: AccessLevel) => void } = $props()
 
   const text = $derived(approvalText(request))
 
@@ -53,7 +53,7 @@
   })
 
   // App.svelte closes the prompt; main checks the answer again.
-  function answer(e: Event, value: AgentAccess): void {
+  function answer(e: Event, value: AccessLevel): void {
     if (mayAnswer(e, armedSince, Date.now())) onanswer(value)
   }
 </script>
@@ -94,12 +94,16 @@
     <button bind:this={deny} type="button" class="filled-btn" aria-disabled={!armed} onclick={(e) => answer(e, request.upgrade ? 'read' : 'off')}
       >{request.upgrade ? 'Keep read only' : 'Deny'}</button
     >
-    {#if !request.upgrade}
-      <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'read')}>Allow read only</button>
+    {#if request.program}
+      <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'calendar')}>Allow</button>
+    {:else}
+      {#if !request.upgrade}
+        <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'read')}>Allow read only</button>
+      {/if}
+      <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'full')}
+        >Allow full access</button
+      >
     {/if}
-    <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'full')}
-      >Allow full access</button
-    >
   </div>
 </dialog>
 
