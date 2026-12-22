@@ -497,6 +497,10 @@ describe('listProgramEvents', () => {
         guest('gil.hart+sales@x.com', 'gil.hart'),
         guest('hal.moss@x.com', "'hal.moss'"),
         guest('ian.fox@x.com', '--'),
+        // The same letters written another way: an invisible space, e and a separate accent, wide letters.
+        guest('joe.hill@x.com', 'joe.\u200bhill'),
+        guest('jos\u00e9.cruz@x.com', 'jose\u0301.cruz'),
+        guest('kim@x.com', 'kim\uff20x.com'),
         guest('eve@x.com'),
         guest('fay@x.com', 'Fay Moss')
       ]
@@ -531,6 +535,13 @@ describe('listProgramEvents', () => {
     it('takes no guests from another meeting with the same title and start, but another end', () => {
       upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee')])], 1)
       upsertEvents(db, workCalendar(), [invite([guest('bob@x.com', 'Bob Stone')], { end: T0 + 2 * H })], 1)
+      expect(guests()).toEqual(['Ann Lee'])
+    })
+
+    it('takes no guests from a meeting that is only a copy of another copy', () => {
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee')], { icalUid: 'a' })], 1)
+      upsertEvents(db, workCalendar(), [invite([guest('bob@x.com', 'Bob Stone')], { icalUid: 'b', end: T0 + 2 * H })], 1)
+      upsertEvents(db, cal, [invite([guest('cat@x.com', 'Cat Reed')], { remoteId: 'c', title: 'Private', icalUid: 'b' })], 1)
       expect(guests()).toEqual(['Ann Lee'])
     })
   })

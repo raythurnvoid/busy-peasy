@@ -4,7 +4,7 @@ import { isPerson } from '../../shared/events'
 import { ALL_DAY_SLACK, allDayFireAt } from '../../shared/reminders'
 import { canonicalZone, ianaZone, isZone } from '../../shared/zones'
 import type { Db } from './db'
-import { effectiveReminders, groupCopies } from './reminders'
+import { effectiveReminders, groupCopies, sameMeeting } from './reminders'
 import { getSettings } from './settings'
 
 export type EventKind = 'single' | 'occurrence' | 'exception' | 'master'
@@ -403,12 +403,17 @@ export interface ProgramEvent {
 
 const MAX_GUEST_NAMES = 50
 
+// The same text in one form: one letter for e + a separate accent, no wide letters, nothing invisible, no capitals.
+const plain = (s: string): string => s.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase()
+
 // null also for an email address or a part of one, with or without quotes: calendars store those as names too. So a
 // guest known only as "Ann" is left out if the address has "ann" in it.
 function realName(name: string | null | undefined, email: string): string | null {
   const text = name?.trim() ?? ''
-  const bare = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase()
-  return text.includes('@') || email.toLowerCase().includes(bare) ? null : text
+  const full = plain(text)
+  // From the first letter or number to the last.
+  const bare = /[\p{L}\p{N}](.*[\p{L}\p{N}])?/su.exec(full)?.[0] ?? ''
+  return full.includes('@') || plain(email).includes(bare) ? null : text
 }
 
 type GuestsRow = Pick<EventRow, 'attendees' | 'attendees_omitted' | 'organizer_email' | 'organizer_name' | 'is_organizer'> & {
@@ -480,8 +485,8 @@ export function listProgramEvents(db: Db, range: Range): ProgramEvent[] {
   return groupCopies(inRange)
     .map((copies) => {
       const [r] = copies
-      // Another end: maybe another meeting with the same title, so its guests do not count.
-      const guests = guestNames(copies.filter((c) => c.end === r.end), own, known)
+      // Another end, or only a copy of another copy: maybe another meeting, so its guests do not count.
+      const guests = guestNames(copies.filter((c) => c === r || (c.end === r.end && sameMeeting(c, r))), own, known)
       return { id: r.id, title: r.title, start: r.start, end: r.end, allDay: r.all_day === 1, guests }
     })
     .sort((a, b) => a.start - b.start || a.id - b.id)

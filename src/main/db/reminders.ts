@@ -184,10 +184,13 @@ function candidates(db: Db, now: number): ReminderRow[] {
 // What tells copies of one meeting apart from other events.
 type CopyRow = Pick<ReminderRow, 'start_utc' | 'all_day' | 'ical_uid' | 'account_id' | 'title'>
 
-// Groups copies of one meeting, so it reminds once. Copies start at the same time and share the iCal UID,
-// or, across accounts (work and personal), the title: providers give the same meeting different UIDs.
-// Two meetings with one title in one account stay apart. So do an all-day event and a meeting at UTC midnight: they
-// have the same start_utc, but not the same start on this PC.
+// For two events with the same start: copies of one meeting share the iCal UID, or, across accounts (work and personal),
+// the title: providers give the same meeting different UIDs. Two meetings with one title in one account stay apart.
+export const sameMeeting = (a: CopyRow, b: CopyRow): boolean =>
+  (a.ical_uid !== null && a.ical_uid === b.ical_uid) || (a.account_id !== b.account_id && a.title.trim() === b.title.trim())
+
+// Groups copies of one meeting, so it reminds once. An all-day event and a meeting at UTC midnight stay apart: they have
+// the same start_utc, but not the same start on this PC.
 export function groupCopies<T extends CopyRow>(rows: T[]): T[][] {
   const result: T[][] = []
   // Only rows with the same key are compared: comparing all of them blocks main for a second with 10,000 events.
@@ -196,13 +199,7 @@ export function groupCopies<T extends CopyRow>(rows: T[]): T[][] {
     const key = `${row.start_utc} ${row.all_day}`
     const groups = byStart.get(key) ?? []
     byStart.set(key, groups)
-    const group = groups.find((rows) =>
-      rows.some(
-        (r) =>
-          (r.ical_uid !== null && r.ical_uid === row.ical_uid) ||
-          (r.account_id !== row.account_id && r.title.trim() === row.title.trim())
-      )
-    )
+    const group = groups.find((rows) => rows.some((r) => sameMeeting(r, row)))
     if (group) group.push(row)
     else {
       const added = [row]
