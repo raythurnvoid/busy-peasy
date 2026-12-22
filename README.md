@@ -33,11 +33,16 @@ $ pnpm build:mac
 $ pnpm build:linux
 ```
 
-### Agent access
+### Agents and programs
 
-Agents (Claude Code, Codex, scripts) can read and change the calendar and use the app window. Everything stays on this
-PC. An agent with Full access can also start adding an account (`addAccount`); you still sign in yourself. On first
-use, the app accepts agent requests and asks you for permission in its window. It remembers your choice.
+- **Agents** (AI helpers such as Claude Code or Codex) use the MCP server, or the CLI when MCP is not loaded. See below.
+- **Programs** (normal code with no AI) use the Program API: titles and times of events, nothing else. You allow each
+  program once, in the same window. The contract, with example code, is in
+  [`resources/program-api.md`](resources/program-api.md).
+
+Agents can read and change the calendar and use the app window. Everything stays on this PC. An agent with Full access
+can also start adding an account (`addAccount`); you still sign in yourself. On first use, the app accepts agent requests
+and asks you for permission in its window. It remembers your choice.
 
 - **Read only**: read accounts, calendars, events and settings; see the screen (`getState`, `snapshot`, `screenshot`);
   move around (`navigate`, `openEvent`, `search`).
@@ -58,16 +63,16 @@ the prompt is open, no agent can use `click`, `fill`, `press` or the commands th
 cannot answer it. When a Read only agent tries to edit through the CLI or MCP, the app asks for Full access in
 the same window. Choose **Allow full access** to continue the edit or **Keep read only** to decline.
 
-The tray menu **Agent access** lists every agent: pick a level for it there, or **Remove** it. The tray access (Off,
-Read only, Full access) is the upper limit for all agents. The app keeps the agent list encrypted in `agents.bin` (only
-a hash of each token); agents still waiting at a restart are dropped and ask again. The client keeps the tokens in
-`agent-tokens\`, a folder only your Windows account can read, and sends a token only after the app proves it knows the
-register token. Every write is logged in `agent-log.jsonl` with the agent's name.
+The tray menu **Agents and programs** lists every agent and program: pick a level for it there, or **Remove** it. The
+tray access (Off, Read only, Full access) is the upper limit for all agents. Off also stops programs. The app keeps the
+list encrypted in `agents.bin` (only a hash of each token); those still waiting at a restart are dropped and ask again.
+The client keeps the tokens in `agent-tokens\`, a folder only your Windows account can read, and sends a token only
+after the app proves it knows the register token. Every write is logged in `agent-log.jsonl` with the agent's name.
 
-The agent name is a label, not a check of who the program is. A program that runs as you can use an allowed agent's
-name or token, read the token files, click the Busy Peasy window, change `agent-access.json`, or put back an old
-`agents.bin`. So asking you to allow an agent stops a new program only if it does not reuse an allowed agent. It is not
-a wall against programs that run as you.
+The name of an agent or program is a label, not a check of who it is. A program that runs as you can use an allowed
+name or token, read the token files, click the Busy Peasy window, change `agent-access.json`, put back an old
+`agents.bin`, or open the database `busy-peasy.db`, which is not encrypted. So asking you stops a new program only if it
+does not go around the question. It is not a wall against programs that run as you.
 
 The client script is `resources/busy-peasy.mjs` (in the installed app: `resources\app.asar.unpacked\resources\`). It
 needs Node and has no dependencies. Add `--dev` to talk to a `pnpm dev` run. Add `--agent=<name>` (or set
@@ -88,8 +93,8 @@ node resources/busy-peasy.mjs screenshot                   # prints the path of 
 MCP (the same methods as tools):
 
 ```bash
-claude mcp add busy-peasy -- node C:/path/to/busy-peasy.mjs mcp
-codex mcp add busy-peasy -- node C:/path/to/busy-peasy.mjs mcp
+claude mcp add --scope user busy-peasy -- node "C:/path/to/busy-peasy.mjs" mcp --agent="Claude Code"
+codex mcp add busy-peasy -- node "C:/path/to/busy-peasy.mjs" mcp --agent=Codex
 ```
 
 The MCP server keeps the last tool list (`agent-methods.json`), so the tools stay listed while the app is closed. If the
@@ -108,12 +113,13 @@ ln -s /mnt/c/Users/<you>/.agents/skills/busy-peasy ~/.agents/skills/busy-peasy
 ln -s /mnt/c/Users/<you>/.agents/skills/busy-peasy ~/.claude/skills/busy-peasy
 ```
 
-From a script: `import { call } from './busy-peasy.mjs'`, then `await call('listEvents', { start, end })`. Plain HTTP
-also works: first `POST <url>/v1/register` with `Authorization: Bearer <token from agent-api.json>` and
-`{"name":"My script"}`. It returns the agent's own token. After you allow the agent, `POST <url>/v1/<method>` with
-`Authorization: Bearer <agent token>` and a JSON object of params. `GET /v1/help` lists the methods; it works with
-either token. To ask for Full access on a write, send `X-Busy-Peasy-Ask: true` on the first request.
-If the app is waiting for your answer, retry without that header.
+A script can also act as an agent: `import { call } from './busy-peasy.mjs'`, then
+`await call('listEvents', { start, end })`. A new program that only reads events should use the Program API instead: the
+agent methods can change in any version. Agents can also use plain HTTP: first `POST <url>/v1/register` with
+`Authorization: Bearer <token from agent-api.json>` and `{"name":"My script"}`. It returns the agent's own
+token. After you allow the agent, `POST <url>/v1/<method>` with `Authorization: Bearer <agent token>` and a JSON object
+of params. `GET /v1/help` lists the methods; it works with either token. To ask for Full access on a write, send
+`X-Busy-Peasy-Ask: true` on the first request. If the app is waiting for your answer, retry without that header.
 
 While agent access is on, the app also shows its page to Windows UI Automation tools (Chromium does that only for known
 screen readers otherwise).

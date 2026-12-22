@@ -1135,6 +1135,33 @@ describe('busy-peasy.mjs', () => {
     }
   })
 
+  // Sends one message to a new MCP process and gives its result.
+  async function mcp(message: object): Promise<{ instructions?: string; tools?: { name: string }[] }> {
+    const child = spawn(process.execPath, [cliPath, 'mcp', '--dev'], { env: childEnv() })
+    try {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }) + '\n')
+      const { value } = await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()
+      return JSON.parse(String(value)).result
+    } finally {
+      child.kill()
+    }
+  }
+
+  it('tells an MCP client that the user must allow it, and that guests get emails', async () => {
+    const { instructions } = await mcp({ method: 'initialize', params: {} })
+    expect(instructions).toContain('The user must allow you once')
+    expect(instructions).toContain('guests get emails')
+  })
+
+  it('lists the same MCP tools while the app is closed, without asking the user', async () => {
+    await startApp()
+    const open = await mcp({ method: 'tools/list' })
+    expect(open.tools!.map((tool) => tool.name)).toContain('createEvent')
+    agent.stop()
+    expect(await mcp({ method: 'tools/list' })).toEqual(open)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
   it('takes the name from --agent=', async () => {
     await startApp()
     const run = promisify(execFile)(process.execPath, [cliPath, '--dev', '--agent=qa cli', 'listEvents', '{}'], { env: childEnv() })

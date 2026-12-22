@@ -24,6 +24,7 @@ describe('installSkill', () => {
     expect(text).toMatch(/^---\nname: busy-peasy\n/)
     expect(text).toContain('node "C:\\Apps\\busy-peasy.mjs" <method>')
     expect(text).not.toContain('{{cli}}')
+    expect(text).toContain('Do not register under another name')
     // No Claude Code here: no .claude folder.
     expect(existsSync(join(home, '.claude'))).toBe(false)
 

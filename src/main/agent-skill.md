@@ -19,6 +19,8 @@ gives agents a local API. Every calendar action goes through it.
 - Do not sign in to accounts yourself. `addAccount` starts the sign-in; the user finishes it.
 - Before you create, change or delete an event that has guests, say what you will do. Guests get emails (`notify`).
 - Show times to the user in their time zone. `listEvents` gives `startLocal` and `endLocal`.
+- If the user asks you to write a program that reads the calendar, do not use this CLI in it. Use the Program API:
+  `program-api.md`, in the folder of the CLI file below.
 
 ## How to call it
 
@@ -61,6 +63,7 @@ If the app is closed, the first call starts it in the tray.
 
 ## Errors
 
+- **"The user turned off"**: the user said no. Respect it. Do not register under another name.
 - The first call shows a prompt in Busy Peasy. Let the pending call wait for the user's answer.
 - **"not running, or its agent access is off"**: check that Busy Peasy is running. If the user turned agent access off,
   respect that choice.

@@ -315,7 +315,10 @@ async function mcp() {
               'accounts. Use these tools for every calendar task (read the schedule, find free time, create, move or ' +
               'delete events, invite people, answer invites, connect an account), not a browser on Google Calendar or ' +
               'Outlook. Times are epoch ms; events also have startLocal and endLocal. Use listCalendars and listEvents ' +
-              'to read the schedule. snapshot, click, fill and press use the app window like a screen reader user.'
+              'to read the schedule. snapshot, click, fill and press use the app window like a screen reader user. ' +
+              'The user must allow you once: your first call shows a question in Busy Peasy and waits for the answer, so ' +
+              'tell the user before you call. Before you create, change or delete an event that has guests, say what you ' +
+              'will do: guests get emails.'
           }
         })
       } else if (method === 'ping') out({ id, result: {} })
