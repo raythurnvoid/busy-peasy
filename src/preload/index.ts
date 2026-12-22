@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { Api, CalendarEvent, DataChanged } from '../shared/api'
-import type { AgentAccess, ApprovalRequest } from '../shared/approval'
+import type { AccessLevel, ApprovalRequest } from '../shared/approval'
 
 // Every Api method goes through the single 'api' channel. Main checks the name and the caller.
 const names: (keyof Api)[] = [
@@ -80,7 +80,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.send('agent-approval-ready')
     return () => ipcRenderer.off('agent-approval', listener)
   },
-  answerAgentApproval(id: string, answer: AgentAccess): void {
+  answerAgentApproval(id: string, answer: AccessLevel): void {
     ipcRenderer.send('agent-approval-answer', id, answer)
   }
 })

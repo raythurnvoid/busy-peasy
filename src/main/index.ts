@@ -9,7 +9,7 @@ import { readAgentAccess, startAgent } from './agent'
 import { createApi } from './api'
 import { listAccounts, listSessions } from './db/accounts'
 import { openDb } from './db/db'
-import { getEvent } from './db/events'
+import { getEvent, listProgramEvents } from './db/events'
 import { getSettings } from './db/settings'
 import { syncGoogle } from './google-session'
 import { askApproval, askPage, notifyDataChanged, registerApi, trackWrite, writesDone } from './ipc'
@@ -266,6 +266,7 @@ if (!app.requestSingleInstanceLock()) {
       cli,
       version: app.getVersion(),
       getEvent: (eventId) => getEvent(db, eventId),
+      programEvents: (range) => listProgramEvents(db, range),
       command: agentCommand,
       press: pressKey,
       screenshot,

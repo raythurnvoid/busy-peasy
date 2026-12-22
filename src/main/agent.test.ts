@@ -22,6 +22,7 @@ let press: ReturnType<typeof vi.fn<AgentOptions['press']>>
 let encrypt: ReturnType<typeof vi.fn<AgentOptions['encrypt']>>
 let ask: ReturnType<typeof vi.fn<AgentOptions['ask']>>
 let agentsChanged: ReturnType<typeof vi.fn<() => void>>
+let programEvents: ReturnType<typeof vi.fn<AgentOptions['programEvents']>>
 
 function start(access: AgentAccess): void {
   writeFileSync(join(dir, 'agent-access.json'), JSON.stringify({ access }))
@@ -32,6 +33,7 @@ function start(access: AgentAccess): void {
     version: '1.0.0',
     // Any id is an event, so openEvent and editEvent get as far as the page.
     getEvent: (eventId) => ({ id: eventId }) as never,
+    programEvents,
     command,
     press,
     screenshot: vi.fn(async () => ''),
@@ -123,6 +125,7 @@ beforeEach(() => {
     (_request, signal) => new Promise<ApprovalAnswer>((resolve) => signal.addEventListener('abort', () => resolve(null)))
   )
   agentsChanged = vi.fn()
+  programEvents = vi.fn(() => [])
 })
 
 afterEach(() => {
@@ -268,7 +271,7 @@ describe('startAgent', () => {
     for (const name of ['a', 'b', 'c']) await register(name)
     const fourth = await call('/v1/register', { body: { name: 'd' } })
     expect(fourth.status).toBe(429)
-    expect(fourth.body.error).toContain('Too many agents are waiting')
+    expect(fourth.body.error).toContain('Too many agents or programs are waiting')
     expect(ask).toHaveBeenCalledOnce()
     answers[0]('off')
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
@@ -279,7 +282,7 @@ describe('startAgent', () => {
     start('full')
     for (let i = 0; i < 20; i++) await allowedAgent(i < 17 ? 'off' : 'full', `agent ${i}`)
     const response = await call('/v1/register', { body: { name: 'one more' } })
-    expect(response).toEqual({ status: 429, body: { error: 'Busy Peasy has 20 agents. The user must remove one first, in the tray menu: Agent access.' } })
+    expect(response).toEqual({ status: 429, body: { error: 'Busy Peasy has 20 agents and programs. The user must remove one first, in the tray menu: Agents and programs.' } })
   })
 
   it('keeps allowed agents after a restart, and none from a broken file', async () => {
@@ -556,7 +559,7 @@ describe('startAgent', () => {
     const first = await allowedAgent('full')
     await vi.waitFor(() => expect(saved()).toContain('"level":"full"'))
     encrypt.mockRejectedValueOnce(new Error('broken'))
-    expect(await call('/v1/register', { body: { name: 'b' } })).toEqual({ status: 500, body: { error: 'Could not save the agent.' } })
+    expect(await call('/v1/register', { body: { name: 'b' } })).toEqual({ status: 500, body: { error: 'Could not save the entry.' } })
     expect(agent.agents().map((a) => a.name)).toEqual(['test agent'])
     expect(existsSync(join(dir, 'agents.bin'))).toBe(false)
     // Until a restart.
@@ -679,6 +682,161 @@ describe('startAgent', () => {
       }
     }
   )
+})
+
+describe('programs', () => {
+  const range = { start: 1000, end: 2000 }
+  const connect = (name = 'Example app'): ReturnType<typeof call> => call('/api/v1/register', { body: { name } })
+  const read = (token: string, body: object = range): ReturnType<typeof call> => call('/api/v1/listEvents', { token, body })
+
+  async function program(name?: string): Promise<{ token: string; id: string }> {
+    const { token } = (await connect(name)).body.result as { token: string }
+    return { token, id: agent.agents().at(-1)!.id }
+  }
+
+  it('asks the user once, and gives the events once allowed', async () => {
+    programEvents.mockReturnValue([{ id: 1, title: 'Sync', start: 1000, end: 1500, allDay: false }])
+    ask.mockResolvedValueOnce('calendar')
+    start('full')
+    const { token } = await program()
+    expect(ask).toHaveBeenCalledWith(
+      { id: agent.agents()[0].id, name: 'Example app', twin: false, trayAccess: 'full', program: true },
+      expect.any(AbortSignal)
+    )
+    await vi.waitFor(() => expect(agent.agents()[0].level).toBe('calendar'))
+    // Exactly the fields of the contract: no startLocal and endLocal.
+    expect(await read(token)).toEqual({
+      status: 200,
+      body: { result: { events: [{ id: 1, title: 'Sync', start: 1000, end: 1500, allDay: false }] } }
+    })
+    expect(programEvents).toHaveBeenCalledWith(range)
+    expect(api.listEvents).not.toHaveBeenCalled()
+  })
+
+  it('gives each token its own door only', async () => {
+    start('full')
+    const { token, id } = await program()
+    agent.setAgentLevel(id, 'calendar')
+    expect((await call('/v1/help', { token, method: 'GET' })).status).toBe(403)
+    for (const method of ['listEvents', 'screenshot', 'createEvent', 'register']) {
+      expect((await call(`/v1/${method}`, { token, body: { name: 'x' } })).status).toBe(403)
+    }
+    const other = await allowedAgent('full')
+    expect((await read(other.token)).status).toBe(403)
+    // The register token only registers, and the program door has only its own methods.
+    expect((await call('/api/v1/listEvents', { body: range })).status).toBe(403)
+    expect((await call('/api/v1/createEvent', { token, body: {} })).status).toBe(404)
+    expect((await call('/api/v1/help', { token, method: 'GET' })).status).toBe(404)
+    expect(programEvents).not.toHaveBeenCalled()
+  })
+
+  it('never gives a program an agent level, or an agent the program level', async () => {
+    start('full')
+    const { id } = await program()
+    agent.setAgentLevel(id, 'full')
+    expect(agent.agents()[0].level).toBe('pending')
+    const other = await register('Claude Code')
+    agent.setAgentLevel(other.id, 'calendar')
+    expect(agent.agents()[1].level).toBe('pending')
+  })
+
+  it('says when the user turned a program off or removed it', async () => {
+    start('full')
+    const { token, id } = await program()
+    agent.setAgentLevel(id, 'off')
+    expect(await read(token)).toEqual({ status: 403, body: { error: expect.stringContaining('turned off "Example app"'), code: 'denied' } })
+    agent.setAgentLevel(id, 'calendar')
+    expect((await read(token)).status).toBe(200)
+    agent.removeAgent(id)
+    expect((await read(token)).status).toBe(401)
+  })
+
+  it('keeps an allowed program after a restart', async () => {
+    start('full')
+    const { token, id } = await program()
+    agent.setAgentLevel(id, 'calendar')
+    await vi.waitFor(() => expect(saved()).toContain('"level":"calendar"'))
+    agent.stop()
+    start('full')
+    expect((await read(token)).status).toBe(200)
+    expect((await call('/v1/listEvents', { token, body: {} })).status).toBe(403)
+  })
+
+  it('works with the tray on Read only, and not on Off', async () => {
+    start('read')
+    const { token, id } = await program()
+    agent.setAgentLevel(id, 'calendar')
+    expect((await read(token)).status).toBe(200)
+    agent.setAccess('off')
+    expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
+  })
+
+  it('refuses bad ranges', async () => {
+    start('full')
+    const { token, id } = await program()
+    agent.setAgentLevel(id, 'calendar')
+    const day = 24 * 3600_000
+    for (const body of [{}, { start: 2, end: 1 }, { start: 1, end: 1 }, { start: 0, end: 32 * day + 1 }, { start: '2026-01-01', end: '2026-01-02' }]) {
+      expect((await read(token, body)).status).toBe(400)
+    }
+    expect(programEvents).not.toHaveBeenCalled()
+    expect((await read(token, { start: 0, end: 32 * day })).status).toBe(200)
+  })
+
+  it('opens one question while a program waits, and again only after Off and on', async () => {
+    const answers = heldAsk()
+    start('full')
+    const { token } = await program()
+    for (let i = 0; i < 3; i++) expect(await read(token)).toMatchObject({ status: 403, body: { code: 'waiting' } })
+    expect(ask).toHaveBeenCalledTimes(1)
+    agent.setAccess('off')
+    agent.setAccess('full')
+    await tick()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(await read(token)).toMatchObject({ status: 403, body: { code: 'waiting' } })
+    expect(ask).toHaveBeenCalledTimes(2)
+    answers[1]('off')
+    await tick()
+    for (let i = 0; i < 3; i++) expect(await read(token)).toMatchObject({ status: 403, body: { code: 'denied' } })
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('forgets a waiting program at a restart', async () => {
+    start('full')
+    const { token } = await program()
+    agent.stop()
+    start('full')
+    expect((await read(token)).status).toBe(401)
+  })
+
+  it('does not let a denied program ask again under its name, until the user removes it', async () => {
+    start('full')
+    const first = await program()
+    // Waiting does not count: the program may have closed before it saved its token.
+    const second = await program()
+    expect(agent.agents()[1].name).toBe('Example app (2)')
+    agent.setAgentLevel(first.id, 'calendar')
+    agent.setAgentLevel(second.id, 'off')
+    await tick()
+    const asked = ask.mock.calls.length
+    expect(await connect('example app')).toEqual({
+      status: 429,
+      body: { error: '"Example app (2)" is off in Busy Peasy. Remove it in the tray menu: Agents and programs. Then connect again.' }
+    })
+    expect(ask).toHaveBeenCalledTimes(asked)
+    // Agents are not stopped by it.
+    expect((await register('Example app')).name).toBe('Example app (3)')
+    agent.removeAgent(second.id)
+    expect((await connect()).status).toBe(200)
+  })
+
+  it('proves it knows the register token, as for agents', async () => {
+    start('full')
+    const { token } = await apiFile()
+    const nonce = 'ab'.repeat(32)
+    const proof = createHmac('sha256', token).update(nonce).digest('hex')
+    expect(await call('/api/v1/hello', { headers: { Authorization: '' }, body: { nonce } })).toEqual({ status: 200, body: { result: { proof } } })
+  })
 })
 
 describe('busy-peasy.mjs', () => {

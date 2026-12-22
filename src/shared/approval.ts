@@ -5,11 +5,13 @@
 // user was typing elsewhere, must not answer. Main also ignores an answer that comes sooner after it sent the prompt.
 export const APPROVAL_ARM_MS = 1000
 
-// The tray's Agent access, and the level the user gives an agent.
+// The access in the tray, and the level the user gives an agent.
 export type AgentAccess = 'off' | 'read' | 'full'
+// calendar: the only level of a program. It reads titles and times of events, nothing else.
+export type AccessLevel = AgentAccess | 'calendar'
 // null: the prompt closed without an answer (the user answered in the tray or removed the agent, agent access was
 // turned off, or the app quit).
-export type ApprovalAnswer = AgentAccess | null
+export type ApprovalAnswer = AccessLevel | null
 
 export interface ApprovalRequest {
   id: string
@@ -18,7 +20,12 @@ export interface ApprovalRequest {
   twin: boolean
   trayAccess: AgentAccess
   upgrade?: boolean
+  // A program, not an agent.
+  program?: true
 }
+
+// What the user can pick for an agent or a program.
+export const levelsOf = (who: { program?: true }): AccessLevel[] => (who.program ? ['off', 'calendar'] : ['off', 'read', 'full'])
 
 // What agents get while a prompt is open (main/agent.ts, and App.svelte behind it).
 export const ASKING =
@@ -39,6 +46,18 @@ export function mayAnswer(e: { isTrusted: boolean; detail?: number }, armedSince
 }
 
 export function approvalText(request: ApprovalRequest): { title: string; lines: string[] } {
+  if (request.program) {
+    const lines = [
+      'A program on this computer asks to read the titles and times of your events, from the calendars you show in Busy ' +
+        'Peasy. This covers past and future events of all those calendars, until you turn it off in the tray menu: Agents ' +
+        'and programs. It gives no guests, places or notes, no changes, and no view of the app window. The program decides ' +
+        'what it does with the titles. Allow it only if you just asked for this in that program.'
+    ]
+    if (request.twin) {
+      lines.push(`"${baseName(request.name)}" is already in Busy Peasy's list. If you did not just connect it, click Deny.`)
+    }
+    return { title: `Allow "${request.name}" to read your calendar?`, lines }
+  }
   const lines = [
     'An agent on this computer asks for access to your calendar. With Read only it can read your events and see the ' +
       'app window. With Full access it can also create, change and delete events, answer invites, and use the window ' +
@@ -48,7 +67,7 @@ export function approvalText(request: ApprovalRequest): { title: string; lines: 
     lines.push(`Busy Peasy already has an agent named "${baseName(request.name)}". If you did not start a second copy of it, click ${request.upgrade ? 'Keep read only' : 'Deny'}.`)
   }
   if (request.trayAccess === 'read') {
-    lines.push('Agent access in the tray is Read only, so every agent can only read until you change it there.')
+    lines.push('The access in the tray is Read only, so every agent can only read until you change it there.')
   }
   const title = request.upgrade
     ? `Give "${request.name}" full access to change your calendar?`

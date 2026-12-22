@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Api } from '../shared/api'
+import type { ApprovalRequest } from '../shared/approval'
 import { askApproval, registerApi, writesDone } from './ipc'
 
 const ipc = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn() }))
@@ -78,7 +79,7 @@ describe('writesDone', () => {
 describe('askApproval', () => {
   afterEach(() => vi.useRealTimers())
 
-  const request = { id: 'a1', name: 'Claude Code', twin: false, trayAccess: 'full' as const }
+  const request: ApprovalRequest = { id: 'a1', name: 'Claude Code', twin: false, trayAccess: 'full' }
   const appFrame = { origin: 'http://localhost:5173' }
 
   // A page: send records what main sends; destroy() closes it.
@@ -97,7 +98,8 @@ describe('askApproval', () => {
   // Opens a prompt on a page, and gives the page's ready and answer messages.
   function open(
     contents = page(),
-    signal = new AbortController().signal
+    signal = new AbortController().signal,
+    asked = request
   ): {
     contents: Page
     answered(): Promise<unknown>
@@ -108,7 +110,7 @@ describe('askApproval', () => {
     registerApi({} as Api, 'http://localhost:5173/')
     const on = (channel: string): ((...args: unknown[]) => void) => ipc.on.mock.calls.findLast(([c]) => c === channel)![1]
     let answer: unknown = 'none'
-    void askApproval(contents as never, request, signal).then((a) => (answer = a))
+    void askApproval(contents as never, asked, signal).then((a) => (answer = a))
     return {
       contents,
       answered: async () => (await vi.advanceTimersByTimeAsync(0), answer),
@@ -159,6 +161,20 @@ describe('askApproval', () => {
     expect(await prompt.answered()).toBe('none')
     prompt.answer('a1', 'off')
     expect(await prompt.answered()).toBe('off')
+  })
+
+  it('takes only the levels of an agent for an agent, and of a program for a program', async () => {
+    const agent = open()
+    vi.advanceTimersByTime(1000)
+    agent.answer('a1', 'calendar')
+    expect(await agent.answered()).toBe('none')
+    const program = open(page(), undefined, { ...request, program: true })
+    vi.advanceTimersByTime(1000)
+    program.answer('a1', 'read')
+    program.answer('a1', 'full')
+    expect(await program.answered()).toBe('none')
+    program.answer('a1', 'calendar')
+    expect(await program.answered()).toBe('calendar')
   })
 
   it('closes on abort, and a late answer finds nothing', async () => {

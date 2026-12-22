@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import type { Api, DataChanged } from '../shared/api'
-import { APPROVAL_ARM_MS, type AgentAccess, type ApprovalAnswer, type ApprovalRequest } from '../shared/approval'
+import { APPROVAL_ARM_MS, levelsOf, type AccessLevel, type ApprovalAnswer, type ApprovalRequest } from '../shared/approval'
 import { isAppOrigin } from './security'
 
 // An agent command waits this long for the page.
@@ -72,7 +72,7 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
   ipcMain.on('agent-approval-answer', (event, id: unknown, answer: unknown) => {
     const origin = event.senderFrame?.origin ?? 'null'
     if (!approval || event.sender !== approval.contents || origin === 'null' || !isAppOrigin(origin, devUrl)) return
-    if (id !== approval.request.id || !['off', 'read', 'full'].includes(answer as AgentAccess)) return
+    if (id !== approval.request.id || !levelsOf(approval.request).includes(answer as AccessLevel)) return
     if (Date.now() - approval.sentAt < APPROVAL_ARM_MS) return
     approval.done(answer as ApprovalAnswer)
   })
