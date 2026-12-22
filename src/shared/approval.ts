@@ -14,6 +14,7 @@ export type AccessLevel = AgentAccess | 'calendar'
 export type ApprovalAnswer = AccessLevel | null
 
 export interface ApprovalRequest {
+  // New for each question, also when the same agent is asked again (main/ipc.ts askApproval).
   id: string
   name: string
   // Another agent has the same name, so this one got " (2)".

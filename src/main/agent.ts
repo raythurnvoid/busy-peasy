@@ -120,7 +120,7 @@ export interface AgentOptions {
   decrypt(data: Buffer): Promise<string>
   // Asks the user to allow a new agent, in a prompt in the main window (index.ts, ipc.ts askApproval). null: it
   // closed without an answer. signal: closes the prompt.
-  ask(request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalAnswer>
+  ask(request: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer>
   // The agent list or a level changed, or the list loaded: the tray rebuilds its menu.
   agentsChanged(): void
 }
@@ -632,7 +632,7 @@ export function startAgent(o: AgentOptions): {
     const signal = asking.abort.signal
     void o
       .ask({
-        id: agent.id, name: agent.name, twin: isTwin(agent.name, agent), trayAccess: access,
+        name: agent.name, twin: isTwin(agent.name, agent), trayAccess: access,
         ...(next.level === 'read' && { upgrade: true }),
         ...(agent.program && { program: true })
       }, signal)

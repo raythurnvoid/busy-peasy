@@ -79,7 +79,7 @@ describe('writesDone', () => {
 describe('askApproval', () => {
   afterEach(() => vi.useRealTimers())
 
-  const request: ApprovalRequest = { id: 'a1', name: 'Claude Code', twin: false, trayAccess: 'full' }
+  const request: Omit<ApprovalRequest, 'id'> = { name: 'Claude Code', twin: false, trayAccess: 'full' }
   const appFrame = { origin: 'http://localhost:5173' }
 
   // A page: send records what main sends; destroy() closes it.
@@ -102,6 +102,8 @@ describe('askApproval', () => {
     asked = request
   ): {
     contents: Page
+    // The id that main sent to the page with this question.
+    id: string
     answered(): Promise<unknown>
     ready(sender?: unknown): void
     answer(id: unknown, value: unknown, event?: object): void
@@ -113,6 +115,7 @@ describe('askApproval', () => {
     void askApproval(contents as never, asked, signal).then((a) => (answer = a))
     return {
       contents,
+      id: contents.send.mock.lastCall![1].id,
       answered: async () => (await vi.advanceTimersByTimeAsync(0), answer),
       ready: (sender: unknown = contents) => on('agent-approval-ready')({ sender }),
       answer: (id: unknown, value: unknown, event: object = {}) =>
@@ -122,7 +125,7 @@ describe('askApproval', () => {
 
   it('sends the prompt, and again when the page is ready (after a start or a reload)', () => {
     const prompt = open()
-    expect(prompt.contents.send).toHaveBeenCalledWith('agent-approval', request)
+    expect(prompt.contents.send).toHaveBeenCalledWith('agent-approval', { ...request, id: prompt.id })
     prompt.ready()
     prompt.ready(page())
     expect(prompt.contents.send).toHaveBeenCalledTimes(2)
@@ -131,19 +134,19 @@ describe('askApproval', () => {
   it('takes the right answer from the page after 1 s, once', async () => {
     const prompt = open()
     vi.advanceTimersByTime(1000)
-    prompt.answer('a1', 'read')
-    prompt.answer('a1', 'full')
+    prompt.answer(prompt.id, 'read')
+    prompt.answer(prompt.id, 'full')
     expect(await prompt.answered()).toBe('read')
   })
 
   it('ignores an answer sooner than 1 s after the prompt was sent', async () => {
     const prompt = open()
     vi.advanceTimersByTime(999)
-    prompt.answer('a1', 'full')
+    prompt.answer(prompt.id, 'full')
     expect(await prompt.answered()).toBe('none')
     expect(prompt.contents.send).not.toHaveBeenCalledWith('agent-approval', null)
     vi.advanceTimersByTime(1)
-    prompt.answer('a1', 'full')
+    prompt.answer(prompt.id, 'full')
     expect(await prompt.answered()).toBe('full')
     expect(prompt.contents.send).toHaveBeenLastCalledWith('agent-approval', null)
   })
@@ -152,28 +155,28 @@ describe('askApproval', () => {
     const prompt = open()
     vi.advanceTimersByTime(1000)
     prompt.answer('b2', 'full')
-    prompt.answer('a1', 'full', { sender: page() })
-    prompt.answer('a1', 'full', { senderFrame: { origin: 'https://example.com' } })
-    prompt.answer('a1', 'full', { senderFrame: { origin: 'null' } })
-    prompt.answer('a1', 'admin')
+    prompt.answer(prompt.id, 'full', { sender: page() })
+    prompt.answer(prompt.id, 'full', { senderFrame: { origin: 'https://example.com' } })
+    prompt.answer(prompt.id, 'full', { senderFrame: { origin: 'null' } })
+    prompt.answer(prompt.id, 'admin')
     // The prompt has no Not now: the page cannot close it without a level.
-    prompt.answer('a1', null)
+    prompt.answer(prompt.id, null)
     expect(await prompt.answered()).toBe('none')
-    prompt.answer('a1', 'off')
+    prompt.answer(prompt.id, 'off')
     expect(await prompt.answered()).toBe('off')
   })
 
   it('takes only the levels of an agent for an agent, and of a program for a program', async () => {
     const agent = open()
     vi.advanceTimersByTime(1000)
-    agent.answer('a1', 'calendar')
+    agent.answer(agent.id, 'calendar')
     expect(await agent.answered()).toBe('none')
     const program = open(page(), undefined, { ...request, program: true })
     vi.advanceTimersByTime(1000)
-    program.answer('a1', 'read')
-    program.answer('a1', 'full')
+    program.answer(program.id, 'read')
+    program.answer(program.id, 'full')
     expect(await program.answered()).toBe('none')
-    program.answer('a1', 'calendar')
+    program.answer(program.id, 'calendar')
     expect(await program.answered()).toBe('calendar')
   })
 
@@ -184,8 +187,23 @@ describe('askApproval', () => {
     expect(await prompt.answered()).toBe(null)
     expect(prompt.contents.send).toHaveBeenLastCalledWith('agent-approval', null)
     vi.advanceTimersByTime(1000)
-    prompt.answer('a1', 'full')
+    prompt.answer(prompt.id, 'full')
     expect(await prompt.answered()).toBe(null)
+  })
+
+  it('gives each question its own id: a late answer to an older question of the same app does nothing', async () => {
+    const app = { ...request, name: 'Example app', program: true as const }
+    const contents = page()
+    const abort = new AbortController()
+    const first = open(contents, abort.signal, app)
+    abort.abort()
+    expect(await first.answered()).toBe(null)
+    const second = open(contents, undefined, app)
+    vi.advanceTimersByTime(1001)
+    second.answer(first.id, 'calendar')
+    expect(await second.answered()).toBe('none')
+    second.answer(second.id, 'calendar')
+    expect(await second.answered()).toBe('calendar')
   })
 
   it('stays open until the user answers, however long it takes', async () => {
@@ -193,7 +211,7 @@ describe('askApproval', () => {
     vi.advanceTimersByTime(24 * 60 * 60_000)
     expect(await prompt.answered()).toBe('none')
     expect(prompt.contents.send).not.toHaveBeenCalledWith('agent-approval', null)
-    prompt.answer('a1', 'full')
+    prompt.answer(prompt.id, 'full')
     expect(await prompt.answered()).toBe('full')
   })
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import type { Api, DataChanged } from '../shared/api'
 import { APPROVAL_ARM_MS, levelsOf, type AccessLevel, type ApprovalAnswer, type ApprovalRequest } from '../shared/approval'
@@ -67,8 +68,8 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
   ipcMain.on('agent-approval-ready', (event) => {
     if (approval?.contents === event.sender) sendApproval()
   })
-  // The user's answer to askApproval. Only from our page, for the agent that is asked now, once, and not sooner than
-  // APPROVAL_ARM_MS after main sent the prompt: keys that were already on their way must not answer.
+  // The user's answer to askApproval. Only from our page, for the question that is open now, once, and not sooner
+  // than APPROVAL_ARM_MS after main sent the prompt: keys that were already on their way must not answer.
   ipcMain.on('agent-approval-answer', (event, id: unknown, answer: unknown) => {
     const origin = event.senderFrame?.origin ?? 'null'
     if (!approval || event.sender !== approval.contents || origin === 'null' || !isAppOrigin(origin, devUrl)) return
@@ -87,7 +88,7 @@ function sendApproval(): void {
 // Shows the prompt that asks the user to allow a new agent (AgentApproval.svelte) and returns the answer. null: the
 // signal closed the prompt, or the page is gone. It has no time limit and no Not now: only the user answers it. One at
 // a time: agent.ts asks in turn.
-export function askApproval(contents: WebContents, request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalAnswer> {
+export function askApproval(contents: WebContents, asked: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer> {
   return new Promise((resolve) => {
     const done = (answer: ApprovalAnswer): void => {
       approval = null
@@ -99,7 +100,8 @@ export function askApproval(contents: WebContents, request: ApprovalRequest, sig
     const closed = (): void => {
       done(null)
     }
-    approval = { request, contents, sentAt: 0, done }
+    // Its own id: a late answer to an older question of the same agent must not count.
+    approval = { request: { ...asked, id: randomUUID() }, contents, sentAt: 0, done }
     signal.addEventListener('abort', closed)
     contents.once('destroyed', closed)
     // A page that is not listening yet gets it on agent-approval-ready.

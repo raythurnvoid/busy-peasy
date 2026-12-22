@@ -162,7 +162,7 @@ async function screenshot(): Promise<string> {
 // window comes up without the focus (a minimized one stays minimized: restore() would take the focus) and flashes, so
 // keys the user types elsewhere stay there. Hiding the window leaves the prompt open: the user sees it again with the
 // window.
-async function askToAllowAgent(request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalAnswer> {
+async function askToAllowAgent(request: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer> {
   const window = mainWindow
   if (!window || quitting) return null
   if (!window.isVisible()) window.showInactive()

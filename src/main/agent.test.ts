@@ -180,7 +180,7 @@ describe('startAgent', () => {
     expect(response.body.error).toContain('waiting for the user to allow "Claude Code"')
     expect(api.listEvents).not.toHaveBeenCalled()
     expect(ask).toHaveBeenCalledOnce()
-    expect(ask).toHaveBeenCalledWith({ id: agent.agents()[0].id, name: 'Claude Code', twin: false, trayAccess: 'full' }, expect.any(AbortSignal))
+    expect(ask).toHaveBeenCalledWith({ name: 'Claude Code', twin: false, trayAccess: 'full' }, expect.any(AbortSignal))
   })
 
   it('gives the level the user picks in the prompt', async () => {
@@ -238,19 +238,19 @@ describe('startAgent', () => {
     expect(second.token).not.toBe(first.token)
     expect((await call('/v1/listEvents', { token: first.token, body: {} })).status).toBe(200)
     await vi.waitFor(() =>
-      expect(ask).toHaveBeenLastCalledWith({ id: expect.any(String), name: 'Claude Code (2)', twin: true, trayAccess: 'full' }, expect.any(AbortSignal))
+      expect(ask).toHaveBeenLastCalledWith({ name: 'Claude Code (2)', twin: true, trayAccess: 'full' }, expect.any(AbortSignal))
     )
     // Sent on purpose: still a free suffix and the warning.
     const third = await register('Claude Code (2)')
     expect(third.name).toBe('Claude Code (3)')
     agent.setAgentLevel(second.id, 'off')
     await vi.waitFor(() =>
-      expect(ask).toHaveBeenLastCalledWith({ id: expect.any(String), name: 'Claude Code (3)', twin: true, trayAccess: 'full' }, expect.any(AbortSignal))
+      expect(ask).toHaveBeenLastCalledWith({ name: 'Claude Code (3)', twin: true, trayAccess: 'full' }, expect.any(AbortSignal))
     )
     for (const { id } of agent.agents()) agent.removeAgent(id)
     expect((await register('Claude Code')).name).toBe('Claude Code')
     await vi.waitFor(() =>
-      expect(ask).toHaveBeenLastCalledWith({ id: expect.any(String), name: 'Claude Code', twin: false, trayAccess: 'full' }, expect.any(AbortSignal))
+      expect(ask).toHaveBeenLastCalledWith({ name: 'Claude Code', twin: false, trayAccess: 'full' }, expect.any(AbortSignal))
     )
   })
 
@@ -260,7 +260,7 @@ describe('startAgent', () => {
     const second = await register(`Claude Code${String.fromCodePoint(0xe0100)}`)
     expect(second.name).toBe('Claude Code (2)')
     await vi.waitFor(() =>
-      expect(ask).toHaveBeenLastCalledWith({ id: second.id, name: 'Claude Code (2)', twin: true, trayAccess: 'full' }, expect.any(AbortSignal))
+      expect(ask).toHaveBeenLastCalledWith({ name: 'Claude Code (2)', twin: true, trayAccess: 'full' }, expect.any(AbortSignal))
     )
   })
 
@@ -700,7 +700,7 @@ describe('programs', () => {
     start('full')
     const { token } = await program()
     expect(ask).toHaveBeenCalledWith(
-      { id: agent.agents()[0].id, name: 'Example app', twin: false, trayAccess: 'full', program: true },
+      { name: 'Example app', twin: false, trayAccess: 'full', program: true },
       expect.any(AbortSignal)
     )
     await vi.waitFor(() => expect(agent.agents()[0].level).toBe('calendar'))
