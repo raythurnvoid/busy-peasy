@@ -25,7 +25,7 @@ token change each time Busy Peasy starts.
 { "url": "http://127.0.0.1:53121", "token": "4be1…64 hex characters…", "version": "0.5.0" }
 ```
 
-`token` here is the *start token*. It only lets you register. Never store or log it. No file: Busy Peasy is closed, or the
+`token` here is the *start token*. In this API it only lets you register. Never store or log it. No file: Busy Peasy is closed, or the
 user turned access off in its tray menu. You cannot tell which.
 
 ## Step 2. Check that it is really Busy Peasy
@@ -92,7 +92,7 @@ What you get:
 - **Every event that touches the range**, first start first. So an event that already runs is in the list, with a `start`
   before your `start`. An event that ended exactly at your `start` is not. An event that starts exactly at your `end` is
   not.
-- **Only about 60 days back and 1 year ahead.** Busy Peasy does not keep other events. Outside of that the list is empty.
+- **Only about 60 days back and 1 year ahead.** Outside of that, events are missing from the list.
 - **To also get an event that starts exactly at your limit**, send the limit plus 1 as `end`. The 32 days are the limit also
   then.
 - **Times** are the same milliseconds. They have no time zone. Show them in the PC's time zone (`new Date(start)`).
@@ -181,7 +181,7 @@ async function findApp() {
   }
 }
 
-// Step 3. Only on a click by the user, and only when you have no token. Store the token (saveToken below).
+// Step 3. Only on a click by the user, and only when you have no token. Use it with saveToken, as shown below.
 export async function connect(name) {
   const { app, state } = await findApp()
   if (!app) return { state }
@@ -228,6 +228,14 @@ export function saveToken(file, token) {
   execFileSync(join(SYSTEM, 'icacls.exe'), [file, '/inheritance:r', '/grant:r', `*${sid}:F`], { stdio: 'ignore' })
   writeFileSync(file, token)
 }
+```
+
+On the user's click, check first that you can save, then ask:
+
+```js
+saveToken(file, '')
+const { token, name, state, error } = await connect('Example app')
+if (token) saveToken(file, token)
 ```
 
 A Node file mode such as `0o600` does nothing on Windows. Busy Peasy's own agent client protects its tokens in this way too.
