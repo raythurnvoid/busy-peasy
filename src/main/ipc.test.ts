@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Api } from '../shared/api'
 import type { ApprovalRequest } from '../shared/approval'
-import { askApproval, registerApi, writesDone } from './ipc'
+import { askApproval, askingUser, registerApi, writesDone } from './ipc'
 
 const ipc = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn() }))
 vi.mock('electron', () => ({ ipcMain: ipc, BrowserWindow: { getAllWindows: () => [] } }))
@@ -129,6 +129,45 @@ describe('askApproval', () => {
     prompt.ready()
     prompt.ready(page())
     expect(prompt.contents.send).toHaveBeenCalledTimes(2)
+    prompt.contents.destroy()
+  })
+
+  it.each(['remove', 'password'] as const)('protects %s from early, wrong-page and stale answers', async (kind) => {
+    vi.useFakeTimers()
+    registerApi({} as Api, 'http://localhost:5173/')
+    const contents = page()
+    const answer = ipc.on.mock.calls.findLast(([name]) => name === 'agent-approval-answer')![1]
+    const result = askApproval(contents as never, { kind, provider: 'outlook', email: 'me@example.com' }, () => true)
+    const id = contents.send.mock.lastCall![1].id
+    const event = { sender: contents, senderFrame: appFrame }
+    answer(event, id, true)
+    expect(askingUser()).toBe(true)
+    vi.advanceTimersByTime(1000)
+    answer(event, 'previous', true)
+    answer({ ...event, sender: page() }, id, true)
+    answer(event, id, 'full')
+    expect(askingUser()).toBe(true)
+    answer(event, id, false)
+    expect(await result).toBe(false)
+    expect(askingUser()).toBe(false)
+  })
+
+  it('drops a queued password question after removal', async () => {
+    vi.useFakeTimers()
+    registerApi({} as Api, 'http://localhost:5173/')
+    const contents = page()
+    const answer = ipc.on.mock.calls.findLast(([name]) => name === 'agent-approval-answer')![1]
+    let present = true
+    const account = { provider: 'outlook', email: 'me@example.com' } as const
+    const remove = askApproval(contents as never, { ...account, kind: 'remove' }, () => present)
+      .then((yes) => { if (yes) present = false })
+    const password = askApproval(contents as never, { ...account, kind: 'password' }, () => present)
+    vi.advanceTimersByTime(1000)
+    answer({ sender: contents, senderFrame: appFrame }, contents.send.mock.lastCall![1].id, true)
+    await remove
+    await vi.advanceTimersByTimeAsync(0)
+    expect(askingUser()).toBe(false)
+    expect(await password).toBeNull()
   })
 
   it('takes the right answer from the page after 1 s, once', async () => {
@@ -171,6 +210,7 @@ describe('askApproval', () => {
     vi.advanceTimersByTime(1000)
     agent.answer(agent.id, 'calendar')
     expect(await agent.answered()).toBe('none')
+    agent.contents.destroy()
     const program = open(page(), undefined, { ...request, program: true })
     vi.advanceTimersByTime(1000)
     program.answer(program.id, 'read')

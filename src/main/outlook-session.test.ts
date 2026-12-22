@@ -1,21 +1,25 @@
 import { EventEmitter } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { readdir, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { upsertAccount } from './db/accounts'
 import { openDb, type Db } from './db/db'
-import { newOutlookPartition, withOutlook } from './outlook-session'
+import { newOutlookPartition, removeUnusedPartitions, showOutlookWindow, signInOutlook, withOutlook } from './outlook-session'
 import type { OutlookDeps } from './providers/outlook/client'
 import { OWA_APP_ID } from './providers/outlook/token'
 import { NeedsSignInError } from './sync/scheduler'
 
 const beforeSend = vi.hoisted(() => vi.fn())
-vi.mock('node:fs/promises', () => ({ writeFile: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('node:fs/promises', () => ({
+  writeFile: vi.fn().mockResolvedValue(undefined), readdir: vi.fn(), rm: vi.fn().mockResolvedValue(undefined)
+}))
 vi.mock('./security', () => ({
   hardenOutlookSession: vi.fn(),
   OUTLOOK_PARTITION: 'persist:outlook'
 }))
 vi.mock('electron', () => ({
   app: { getPath: () => 'dev-data' },
+  screen: { getDisplayMatching: () => ({ workArea: { x: 1200, y: 0, width: 1440, height: 900 } }) },
   BrowserWindow: vi.fn(function (options: Electron.BrowserWindowConstructorOptions) {
     return new FakeWindow(options)
   }),
@@ -36,6 +40,10 @@ class FakeWindow extends EventEmitter {
     isLoadingMainFrame: vi.fn(() => false)
   })
   loadURL = vi.fn().mockResolvedValue(undefined)
+  show = vi.fn()
+  focus = vi.fn()
+  hide = vi.fn()
+  setBounds = vi.fn()
 
   constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
     super()
@@ -53,6 +61,63 @@ class FakeWindow extends EventEmitter {
 }
 
 const email = 'me@example.com'
+
+describe('interactive Outlook', () => {
+  const parent = Object.assign(new EventEmitter(), {
+    getBounds: () => ({ x: 1200, y: 0, width: 1200, height: 800 }),
+    isVisible: () => true,
+    isMinimized: () => false,
+    getChildWindows: () => windows
+  }) as unknown as Electron.BrowserWindow
+
+  it('parents and centers sign-in, hides with main and returns after a question', async () => {
+    windows.length = 0
+    const result = signInOutlook(newOutlookPartition(), parent, new AbortController().signal)
+    const w = windows[0]
+    expect(w.options.parent).toBe(parent)
+    expect(w.setBounds).toHaveBeenCalledWith({ x: 1500, y: 40, width: 600, height: 720 })
+    parent.emit('hide')
+    expect(w.hide).toHaveBeenCalledOnce()
+    parent.emit('show')
+    expect(w.focus).toHaveBeenCalledTimes(2)
+    showOutlookWindow(parent, true)
+    parent.emit('restore')
+    expect(w.focus).toHaveBeenCalledTimes(2)
+    showOutlookWindow(parent, false)
+    expect(w.focus).toHaveBeenCalledTimes(3)
+    w.destroy()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    expect(parent.listenerCount('show')).toBe(0)
+  })
+
+  it('ends a failed main frame load but ignores a subframe', async () => {
+    const result = signInOutlook(newOutlookPartition(), parent, new AbortController().signal)
+    const w = windows.at(-1)!
+    w.webContents.emit('did-fail-load', {}, -2, 'offline', '', false)
+    expect(w.destroyed).toBe(false)
+    w.webContents.emit('did-fail-load', {}, -2, 'offline', '', true)
+    await expect(result).rejects.toThrow('offline')
+    expect(w.destroyed).toBe(true)
+  })
+
+  it('never opens a shared session when the saved reference is empty', async () => {
+    const db = openDb(':memory:')
+    const id = upsertAccount(db, 'outlook', email, null, 0)
+    windows.length = 0
+    await expect(withOutlook(db, { id, email }, vi.fn())).rejects.toThrow(NeedsSignInError)
+    expect(windows).toHaveLength(0)
+  })
+
+  it('removes abandoned Outlook directories and saved files at startup only', async () => {
+    vi.mocked(readdir).mockResolvedValueOnce(['outlook-session.bin', 'outlook-session-ab.bin', 'outlook-session-ab.bin.tmp', 'other'] as never)
+      .mockResolvedValueOnce(['outlook', 'outlook-ab', 'other'] as never)
+    await removeUnusedPartitions(['persist:outlook'])
+    expect(vi.mocked(rm).mock.calls.map(([file]) => file)).toEqual([
+      join('dev-data', 'outlook-session-ab.bin'), join('dev-data', 'outlook-session-ab.bin.tmp'),
+      join('dev-data', 'Partitions', 'outlook-ab')
+    ])
+  })
+})
 
 function setup(): { db: Db; partition: string; account: { id: number; email: string } } {
   const db = openDb(':memory:')

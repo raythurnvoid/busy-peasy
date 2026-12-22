@@ -120,6 +120,7 @@ export interface AgentOptions {
   // Asks the user to allow a new agent, in a prompt in the main window (index.ts, ipc.ts askApproval). null: it
   // closed without an answer. signal: closes the prompt.
   ask(request: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer>
+  askingUser(): boolean
   // The agent list or a level changed, or the list loaded: the tray rebuilds its menu.
   agentsChanged(): void
 }
@@ -793,7 +794,7 @@ export function startAgent(o: AgentOptions): {
         return { status: 403, error: readOnly(agent.name) }
       }
       // The prompt is in the page: while it is open, no agent may send input to the page.
-      if (asking && PAGE_INPUT.has(name)) return { status: 409, error: ASKING }
+      if ((asking || o.askingUser()) && PAGE_INPUT.has(name)) return { status: 409, error: ASKING }
       return null
     }
     let refusal = refused()
@@ -813,7 +814,7 @@ export function startAgent(o: AgentOptions): {
     const effective = effectiveAccess(agent)
     const running = Promise.resolve().then(() => {
       // Once more, first thing before the run: another request may have opened a prompt since the check above.
-      if (asking && PAGE_INPUT.has(name)) throw new Error(ASKING)
+      if ((asking || o.askingUser()) && PAGE_INPUT.has(name)) throw new Error(ASKING)
       return method.run(body, effective)
     })
     if (method.write) o.track(running)

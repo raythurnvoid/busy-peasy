@@ -13,6 +13,15 @@ export type AccessLevel = AgentAccess | 'calendar'
 // turned off, or the app quit).
 export type ApprovalAnswer = AccessLevel | null
 
+export interface AccountQuestion {
+  id: string
+  kind: 'remove' | 'password'
+  email: string
+  provider: 'outlook' | 'google'
+}
+
+export type Question = ApprovalRequest | AccountQuestion
+
 export interface ApprovalRequest {
   // New for each question, also when the same agent is asked again (main/ipc.ts askApproval).
   id: string
@@ -30,7 +39,7 @@ export const levelsOf = (who: { program?: true }): AccessLevel[] => (who.program
 
 // What agents get while a prompt is open (main/agent.ts, and App.svelte behind it).
 export const ASKING =
-  'Busy Peasy is asking the user whether to allow an agent. Until the user answers, agents cannot use click, fill, ' +
+  'Busy Peasy is asking the user a question. Until the user answers, agents cannot use click, fill, ' +
   'press or the app commands. Try again later.'
 
 // "Claude Code (2)" -> "Claude Code".

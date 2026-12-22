@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { Account, Calendar } from '../../../shared/api'
+  import type { Account, Calendar, Provider } from '../../../shared/api'
   import { labelsHint } from '../../../shared/events'
   import { formats } from '../lib/settings.svelte'
-  import { runAction as run, signIn, signInGoogle, signInOutlook } from '../lib/sign-in.svelte'
+  import { errorMessage, signIn } from '../lib/sign-in.svelte'
   import MiniMonth from './MiniMonth.svelte'
 
   let {
@@ -22,6 +22,29 @@
   } = $props()
 
   const PROVIDER_NAMES = { outlook: 'Microsoft 365', google: 'Google' }
+  const current = $derived(signIn.current)
+  let actionError = $state<{ id: number; message: string } | null>(null)
+  let removing = $state<number | null>(null)
+  let side: HTMLDivElement
+
+  async function remove(account: Account): Promise<void> {
+    actionError = null
+    removing = account.id
+    try {
+      if (await window.api.removeAccount(account.id)) {
+        side.querySelector<HTMLButtonElement>(`[data-add="${account.provider}"]`)?.focus()
+      }
+    } catch (e) {
+      actionError = { id: account.id, message: errorMessage(e) }
+    } finally {
+      removing = null
+    }
+  }
+
+  function reveal(node: HTMLElement): void {
+    if (current?.reveal || current?.error) node.scrollIntoView({ block: 'nearest' })
+  }
+
   // Same limit as STALE_AFTER in src/main/db/reminders.ts.
   const STALE = 15 * 60_000
 
@@ -38,7 +61,31 @@
   }
 </script>
 
-<div class="side">
+{#snippet signInButton(provider: Provider, id?: number)}
+  {@const here = current?.provider === provider && current.accountId === id}
+  <div {@attach here ? reveal : undefined}>
+    <button
+      class="pill-btn"
+      class:small={id !== undefined}
+      class:add={id === undefined}
+      data-add={id === undefined ? provider : undefined}
+      onclick={() => window.api.startSignIn(provider, id)}
+    >{id === undefined ? `Add ${PROVIDER_NAMES[provider]} account` : 'Sign in'}</button>
+    {#if here && current}
+      {#if current.error}
+        <div class="status extra warn" role="alert">{current.error}</div>
+      {:else if provider === 'outlook'}
+        <div class="status extra" role="status">Continue in the Microsoft window.</div>
+      {:else}
+        <div class="status extra" role="status">
+          Continue in your browser. <button class="link-btn" onclick={() => window.api.cancelSignIn()}>Cancel</button>
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+<div class="side" bind:this={side}>
   <!-- The view's one primary button, in the Palazzo deep orange. -->
   <button class="filled-btn create" title="Create event (c)" onclick={oncreate}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg>
@@ -59,17 +106,15 @@
         </div>
         {#if account.status === 'needs-sign-in'}
           <div class="status warn">Its events may be out of date.</div>
-          <button
-            class="pill-btn small"
-            disabled={signIn.busy || signIn.outlookOpen}
-            onclick={() => (account.provider === 'outlook' ? signInOutlook(account.id) : signInGoogle())}>Sign in</button
-          >
+          {@render signInButton(account.provider, account.id)}
+        {:else if current?.accountId === account.id || calendars.some((c) => c.accountId === account.id && labelsHint(c, account))}
+          {#if current?.accountId !== account.id}<div class="status">Sign in again to see all event colors.</div>{/if}
+          {@render signInButton(account.provider, account.id)}
         {:else if account.status === 'error'}
-          <button class="pill-btn small" disabled={signIn.busy || !!signIn.googleAttempt} onclick={() => run(window.api.syncNow)}>Retry</button>
-        {:else if calendars.some((c) => c.accountId === account.id && labelsHint(c, account))}
-          <!-- A sign-in from before the labels scope: the 11 classic colors only. Not a warning. -->
-          <div class="status">Sign in again to see all event colors.</div>
-          <button class="pill-btn small" disabled={signIn.busy} onclick={signInGoogle}>Sign in</button>
+          <button class="pill-btn small" onclick={() => {
+            actionError = null
+            void window.api.syncNow().catch((e) => (actionError = { id: account.id, message: errorMessage(e) }))
+          }}>Retry</button>
         {/if}
       </div>
       {#each calendars.filter((c) => c.accountId === account.id) as calendar (calendar.id)}
@@ -83,25 +128,15 @@
           <span>{calendar.name}</span>
         </label>
       {/each}
-      <button class="link-btn" disabled={signIn.busy || !!signIn.googleAttempt} onclick={() => {
-          if (confirm(`Remove ${account.email}? Its calendars and reminders leave this app until you add it again.`)) {
-            void run(() => window.api.removeAccount(account.id))
-          }
-        }}>Remove account</button
-      >
+      <button class="link-btn" disabled={removing === account.id} onclick={() => remove(account)}>Remove account</button>
+      {#if actionError?.id === account.id}<div class="status warn" role="alert">{actionError.message}</div>{/if}
     </section>
   {:else}
     <p class="hint">Connect your calendars</p>
   {/each}
 
-  {#if signIn.outlookOpen}
-    <p class="hint" role="status">Finish signing in in the Microsoft window. If it shows an error, start over.</p>
-    <button class="pill-btn add" onclick={() => signInOutlook()}>Start over</button>
-  {:else}
-    <button class="pill-btn add" disabled={signIn.busy} onclick={() => signInOutlook()}>Add Microsoft 365 account</button>
-  {/if}
-  <button class="pill-btn add" disabled={signIn.busy} onclick={signInGoogle}>Add Google account</button>
-  {#if signIn.error}<p class="error" role="alert">{signIn.error}</p>{/if}
+  {@render signInButton('outlook')}
+  {@render signInButton('google')}
 </div>
 
 <style>
@@ -223,7 +258,12 @@
     cursor: pointer;
   }
 
-  .error {
-    color: var(--error);
+  .extra {
+    margin: 6px 0 2px;
+    line-height: 1.3;
+  }
+
+  .extra:not(.warn) {
+    color: var(--primary);
   }
 </style>

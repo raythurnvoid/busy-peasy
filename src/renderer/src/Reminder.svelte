@@ -28,7 +28,7 @@
   // each arrow key.
   let picked: Record<number, number> = $state({})
 
-  // The row index to focus after Snooze or Dismiss removed a row, so the keyboard does not start over at the top.
+  // Keep keyboard focus near the row Snooze or Dismiss removed.
   let refocus: number | null = null
 
   async function load(): Promise<void> {

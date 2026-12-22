@@ -5,6 +5,7 @@ import type { Db } from './db/db'
 import { GoogleAuthError, type GoogleDeps } from './providers/google/client'
 import { refreshGoogleToken, revokeGoogleToken, signInGoogle, type GoogleClient } from './providers/google/oauth'
 import { syncGoogleAccount } from './providers/google/sync'
+import { checkSignInEmail, SignInError } from './sign-in'
 import { NeedsSignInError } from './sync/scheduler'
 
 // An installed app cannot keep its client secret secret; Google knows this and relies on PKCE instead.
@@ -15,29 +16,19 @@ const client: GoogleClient = {
 
 // Access tokens live in memory only. The refresh token is stored encrypted in the DB.
 const accessTokens = new Map<number, { token: string; expiresAt: number }>()
-let pendingSignIn: AbortController | null = null
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const fetchFn = net.fetch as typeof fetch
 
-export async function addGoogle(db: Db): Promise<void> {
-  if (!client.id) throw new Error('Google sign-in is not set up in this build')
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Secure storage is not available on this system')
-  // A new click restarts the sign-in, e.g. when the browser tab was closed.
-  pendingSignIn?.abort()
-  const controller = new AbortController()
-  pendingSignIn = controller
-  try {
-    const tokens = await signInGoogle(
-      client,
-      { fetch: fetchFn, openBrowser: (url) => void shell.openExternal(url), now: Date.now },
-      controller.signal
-    )
-    const id = upsertAccount(db, 'google', tokens.email, await safeStorage.encryptStringAsync(tokens.refreshToken), Date.now())
-    accessTokens.set(id, { token: tokens.accessToken, expiresAt: tokens.expiresAt })
-  } finally {
-    if (pendingSignIn === controller) pendingSignIn = null
-  }
+export async function addGoogle(db: Db, signal: AbortSignal, email?: string): Promise<void> {
+  if (!client.id) throw new SignInError('Google sign-in is not set up in this build.')
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new SignInError('Secure storage is not available on this system.')
+  const tokens = await signInGoogle(client, { fetch: fetchFn, openBrowser: shell.openExternal, now: Date.now }, signal)
+  checkSignInEmail(email, tokens.email)
+  const secret = await safeStorage.encryptStringAsync(tokens.refreshToken)
+  signal.throwIfAborted()
+  const id = upsertAccount(db, 'google', tokens.email, secret, Date.now())
+  accessTokens.set(id, { token: tokens.accessToken, expiresAt: tokens.expiresAt })
 }
 
 export function syncGoogle(db: Db, account: Account): Promise<void> {
@@ -74,9 +65,12 @@ async function accessToken(db: Db, accountId: number): Promise<string> {
   const secret = getAccount(db, accountId)?.secret
   if (!secret) throw new NeedsSignInError('Google sign-in needed')
   const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(secret))
-  const account = getAccount(db, accountId)!
-  if (shouldReEncrypt) upsertAccount(db, 'google', account.email, await safeStorage.encryptStringAsync(result), Date.now())
+  if (shouldReEncrypt) {
+    const encrypted = await safeStorage.encryptStringAsync(result)
+    db.prepare('UPDATE accounts SET secret = ? WHERE id = ? AND secret = ?').run(encrypted, accountId, secret)
+  }
   const fresh = await refreshGoogleToken(client, result, { fetch: fetchFn, now: Date.now })
-  accessTokens.set(accountId, { token: fresh.accessToken, expiresAt: fresh.expiresAt })
+  // A new sign-in may have installed a different token during the refresh.
+  if (accessTokens.get(accountId) === cached) accessTokens.set(accountId, { token: fresh.accessToken, expiresAt: fresh.expiresAt })
   return fresh.accessToken
 }

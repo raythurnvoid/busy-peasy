@@ -5,6 +5,7 @@
   import { formats } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { localeWeekStart, pcZone, zoneLabel } from '../lib/time'
+  import ConfirmDialog from './ConfirmDialog.svelte'
   import ReminderList from './ReminderList.svelte'
   import ZonePicker from './ZonePicker.svelte'
 
@@ -29,6 +30,7 @@
   let update = $state<UpdateCheck>()
   let checking = $state(true)
   let restarting = $state(false)
+  let discard = $state<'close' | 'restart' | null>(null)
   let installError = $state('')
   let dialog: HTMLDialogElement | undefined = $state()
   const now = Date.now()
@@ -55,7 +57,6 @@
   }
 
   async function restartToUpdate(): Promise<void> {
-    if (dirty && !confirm('Discard your changes and restart to update?')) return
     restarting = true
     installError = ''
     try {
@@ -81,8 +82,8 @@
   }
 
   function close(): void {
-    if (dirty && !confirm('Discard your changes?')) return
-    onclose()
+    if (dirty) discard = 'close'
+    else onclose()
   }
 
   $effect(() => {
@@ -105,8 +106,8 @@
   onclose={() => {
     // Chromium closes without a stoppable cancel on a second Esc with no click or key in between.
     // Ask the same question, and open the dialog again to keep editing.
-    if (dirty && !confirm('Discard your changes?')) dialog?.showModal()
-    else onclose()
+    if (dirty) dialog?.showModal()
+    close()
   }}
   onkeydown={(e) => {
     // requestSubmit, not save(): the form checks (required, min, max) must run first.
@@ -146,7 +147,10 @@
             {/if}
           </p>
           {#if installVersion}
-            <button type="button" class="filled-btn" disabled={restarting || saving} onclick={restartToUpdate}>
+            <button type="button" class="filled-btn" disabled={restarting || saving} onclick={() => {
+              if (dirty) discard = 'restart'
+              else void restartToUpdate()
+            }}>
               {restarting ? 'Restarting…' : 'Restart to update'}
             </button>
           {:else if update?.status !== 'dev'}
@@ -254,6 +258,16 @@
     </div>
   </form>
 </dialog>
+
+{#if discard}
+  <ConfirmDialog restart={discard === 'restart'} onanswer={(yes) => {
+    const action = discard
+    discard = null
+    if (!yes) return
+    if (action === 'restart') void restartToUpdate()
+    else onclose()
+  }} />
+{/if}
 
 <style>
   dialog {

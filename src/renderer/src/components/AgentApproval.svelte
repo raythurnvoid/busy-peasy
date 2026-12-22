@@ -1,11 +1,6 @@
 <script lang="ts">
-  import {
-    APPROVAL_ARM_MS,
-    approvalText,
-    mayAnswer,
-    type AccessLevel,
-    type ApprovalRequest
-  } from '../../../shared/approval'
+  import { approvalText, type AccessLevel, type ApprovalRequest } from '../../../shared/approval'
+  import { questionGate } from '../lib/question.svelte'
 
   // Asks the user to allow a new agent or program (main/ipc.ts askApproval). It stays open until the user picks a
   // level: no Not now, and Esc does nothing. Agents must not answer it: main refuses their page input while it is open
@@ -17,36 +12,14 @@
 
   let dialog: HTMLDialogElement | undefined = $state()
   let deny: HTMLButtonElement | undefined = $state()
-  // When the window got the focus. null: it has none, so no key answers (a mouse click still does).
-  let armedSince: number | null = null
-  // Only for the look and for snapshot: the buttons are aria-disabled until then.
-  let armed = $state(false)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  // Set when App.svelte closes the prompt.
+  const gate = questionGate(true)
   let closing = false
-
-  // Starts the arm time again: now if the window has the focus, else when it gets it.
-  function rearm(focused = document.hasFocus()): void {
-    clearTimeout(timer)
-    armed = false
-    armedSince = focused ? Date.now() : null
-    if (focused) timer = setTimeout(() => (armed = true), APPROVAL_ARM_MS)
-  }
 
   $effect(() => {
     dialog?.showModal()
     // Deny first: Enter or Space from someone typing elsewhere gives the agent nothing.
     deny?.focus()
-    rearm()
-    const focus = (): void => rearm(true)
-    const blur = (): void => rearm(false)
-    window.addEventListener('focus', focus)
-    window.addEventListener('blur', blur)
     return () => {
-      clearTimeout(timer)
-      window.removeEventListener('focus', focus)
-      window.removeEventListener('blur', blur)
-      // Gives the focus back to where it was.
       closing = true
       dialog?.close()
     }
@@ -54,7 +27,7 @@
 
   // App.svelte closes the prompt; main checks the answer again.
   function answer(e: Event, value: AccessLevel): void {
-    if (mayAnswer(e, armedSince, Date.now())) onanswer(value)
+    if (gate.allows(e)) onanswer(value)
   }
 </script>
 
@@ -66,18 +39,13 @@
   role="alertdialog"
   aria-labelledby="agent-approval-title"
   aria-describedby="agent-approval-text"
-  onkeydown={(e) => {
-    e.stopPropagation()
-    // A key from a script, or any key but the ones that answer (Tab and Esc too): the arm starts again. Someone typing
-    // elsewhere, then Tab and Space, gives nothing; the user pauses 1 s first.
-    if (!e.isTrusted || !['Enter', ' '].includes(e.key)) rearm()
-  }}
+  onkeydown={gate.keydown}
   onclose={() => {
     // Chromium can close a modal dialog on Esc without a cancel it lets us stop. Main still waits: show it again.
     if (closing) return
     dialog?.showModal()
     deny?.focus()
-    rearm()
+    gate.rearm()
   }}
   oncancel={(e) => {
     // Esc does nothing: the prompt closes only with an answer main takes.
@@ -91,16 +59,16 @@
     {/each}
   </div>
   <div class="buttons">
-    <button bind:this={deny} type="button" class="filled-btn" aria-disabled={!armed} onclick={(e) => answer(e, request.upgrade ? 'read' : 'off')}
+    <button bind:this={deny} type="button" class="filled-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, request.upgrade ? 'read' : 'off')}
       >{request.upgrade ? 'Keep read only' : 'Deny'}</button
     >
     {#if request.program}
-      <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'calendar')}>Allow</button>
+      <button type="button" class="pill-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, 'calendar')}>Allow</button>
     {:else}
       {#if !request.upgrade}
-        <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'read')}>Allow read only</button>
+        <button type="button" class="pill-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, 'read')}>Allow read only</button>
       {/if}
-      <button type="button" class="pill-btn" aria-disabled={!armed} onclick={(e) => answer(e, 'full')}
+      <button type="button" class="pill-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, 'full')}
         >Allow full access</button
       >
     {/if}

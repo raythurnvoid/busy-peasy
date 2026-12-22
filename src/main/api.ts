@@ -1,5 +1,5 @@
-import { clipboard, nativeTheme } from 'electron'
-import type { Api, CalendarEvent, EventInput, EventReminder, GuestEdit, GuestInput, Repeat, Scope } from '../shared/api'
+import { clipboard, nativeTheme, type BrowserWindow } from 'electron'
+import type { Api, CalendarEvent, EventInput, EventReminder, GuestEdit, GuestInput, Repeat, Scope, SignIn } from '../shared/api'
 import { GOOGLE_COLORS } from '../shared/colors'
 import { GUEST_FLAGS, MAX_GUESTS, canChangeTime, hasOwnCall, isEmail, isInvite, isOwnSeries } from '../shared/events'
 import { MAX_REMINDER_MINUTES, MIN_ALL_DAY_MINUTES, SNOOZE_CHOICES } from '../shared/reminders'
@@ -14,6 +14,7 @@ import {
   listAccounts,
   listCalendars,
   setCalendarVisible,
+  takeOutlookSession,
   upsertAccount
 } from './db/accounts'
 import type { Db } from './db/db'
@@ -21,12 +22,13 @@ import { getEvent, getEventDetails, getRecord, listEventsInRange, listPeople, se
 import { getSettings, saveSettings } from './db/settings'
 import { createEvent, deleteEvent, getSeries, respondEvent, updateEvent } from './event-writes'
 import { addGoogle, forgetGoogle } from './google-session'
-import { notifyDataChanged } from './ipc'
+import { askApproval, notifyDataChanged, notifySignIn, trackWrite } from './ipc'
 import {
-  askToSavePassword,
+  offerPassword,
   forgetOutlookSession,
   newOutlookPartition,
   readOutlookPassword,
+  showOutlookWindow,
   signInOutlook,
   withOutlook
 } from './outlook-session'
@@ -34,6 +36,7 @@ import { getOutlookSchedule } from './providers/outlook/schedule'
 import { OWN_KEYS, type EventChange } from './providers/write'
 import type { ReminderScheduler } from './reminders'
 import { openExternal } from './security'
+import { checkSignInEmail, SignInError } from './sign-in'
 import type { SyncScheduler } from './sync/scheduler'
 
 // Schedule reads from its start day to the end of the synced dates at once. The sync window (WINDOW_PAST and
@@ -181,8 +184,71 @@ export function createApi(
   reminders: ReminderScheduler,
   onAccountRemoved: () => void,
   showEvent: (event: CalendarEvent | null) => void,
-  update: { version(): string | null; check: Api['checkForUpdates']; install(): void }
+  update: { version(): string | null; check: Api['checkForUpdates']; install(): void },
+  main: () => BrowserWindow
 ): Api {
+  let active: { target: NonNullable<SignIn>; controller: AbortController } | null = null
+  const removingGoogle = new Set<Promise<void>>()
+
+  function cancelSignIn(): void {
+    if (!active) return
+    const previous = active
+    active = null
+    previous.controller.abort()
+    notifySignIn(main().webContents, null)
+  }
+
+  async function connect(target: NonNullable<SignIn>, signal: AbortSignal): Promise<void> {
+    const { provider, accountId } = target
+    const window = main()
+    let trial: string | undefined
+    try {
+      if (provider === 'google' && removingGoogle.size) {
+        await Promise.all(removingGoogle)
+        signal.throwIfAborted()
+      }
+      const account = accountId === undefined ? null : getAccount(db, accountId)
+      if (accountId !== undefined && account?.provider !== provider) return cancelSignIn()
+      if (provider === 'google') {
+        await addGoogle(db, signal, account?.email)
+      } else {
+        // Detach only a signed-out session. Every later try, even after a crash, gets a clean one.
+        if (account?.status === 'needs-sign-in' && account.session) {
+          takeOutlookSession(db, account.id)
+          trial = account.session
+        } else trial = newOutlookPartition()
+        const saved = account?.secret ? await readOutlookPassword(account.secret) : undefined
+        const { email, password } = await signInOutlook(trial, window, signal, saved)
+        signal.throwIfAborted()
+        checkSignInEmail(account?.email, email)
+        const old = findAccount(db, 'outlook', email)?.session
+        const id = upsertAccount(db, 'outlook', email, null, Date.now(), trial)
+        const partition = trial
+        trial = undefined
+        if (old && old !== partition) trackWrite(forgetOutlookSession(old))
+        if (password && password.password !== saved?.password) {
+          void offerPassword(db, id, partition, password, (current) =>
+            askApproval(window.webContents, { kind: 'password', provider, email }, current)
+          ).catch(() => {})
+        }
+      }
+      if (signal.aborted) return
+      active = null
+      notifySignIn(window.webContents, null)
+      notifyDataChanged(ALL)
+      void scheduler.syncNow()
+    } catch (error) {
+      if (signal.aborted) return
+      if (error instanceof Error && error.name === 'AbortError') return cancelSignIn()
+      const name = provider === 'google' ? 'Google' : 'Microsoft'
+      target.error = error instanceof SignInError
+        ? error.message
+        : `Can’t reach ${name}. Check your connection and try again.`
+      notifySignIn(window.webContents, target)
+    } finally {
+      if (trial) await forgetOutlookSession(trial)
+    }
+  }
   return {
     listAccounts: async () => listAccounts(db),
     listCalendars: async () => listCalendars(db),
@@ -225,44 +291,44 @@ export function createApi(
       setCalendarVisible(db, calendarId, visible)
       notifyDataChanged({ accounts: false, calendars: true, events: true, reminders: false, settings: false })
     },
-    addOutlookAccount: async (accountId) => {
-      check(accountId === undefined || Number.isSafeInteger(accountId))
-      const existing = accountId === undefined ? null : getAccount(db, accountId)
-      check(accountId === undefined || existing?.provider === 'outlook')
-      // Signing in again reuses the account's partition. A new account gets its own.
-      const saved = existing?.secret ? await readOutlookPassword(existing.secret) : undefined
-      const { partition, token, typed } = await signInOutlook(existing?.session ?? newOutlookPartition(), !existing?.session, saved)
-      if (existing && token.upn !== existing.email) {
-        await forgetOutlookSession(partition)
-        throw new Error(`You signed in as ${token.upn}. Sign in as ${existing.email}, or add ${token.upn} as a new account.`)
+    startSignIn: async (provider, accountId, from) => {
+      check(provider === 'google' || provider === 'outlook')
+      if (from === 'agent' && active && !active.target.error) throw new Error('The user is signing in. Try again later.')
+      if (accountId !== undefined) {
+        check(Number.isSafeInteger(accountId))
+        if (getAccount(db, accountId)?.provider !== provider) return
       }
-      // The same account added again moves to the new partition, so drop the old one.
-      const old = findAccount(db, 'outlook', token.upn)?.session
-      upsertAccount(db, 'outlook', token.upn, null, Date.now(), partition)
-      if (old && old !== partition) await forgetOutlookSession(old)
-      notifyDataChanged(ALL)
-      // Not awaited: the sign-in is done, and the sidebar must stop offering "Start over" now.
-      void scheduler.syncNow()
-      // Not awaited either: the question waits for the user. A filled password that worked is not asked again.
-      if (typed && typed.password !== saved?.password) void askToSavePassword(db, token.upn, typed).catch(() => {})
+      const target = { provider, accountId, reveal: from === 'outside' }
+      const controller = new AbortController()
+      const previous = active
+      active = { target, controller }
+      previous?.controller.abort()
+      notifySignIn(main().webContents, target)
+      trackWrite(connect(target, controller.signal))
     },
-    addGoogleAccount: async () => {
-      await addGoogle(db)
-      notifyDataChanged(ALL)
-      await scheduler.syncNow()
-    },
+    cancelSignIn: async () => cancelSignIn(),
+    questionOpen: async (open) => showOutlookWindow(main(), open),
     removeAccount: async (accountId) => {
       check(Number.isSafeInteger(accountId))
+      const row = getAccount(db, accountId)
+      if (!row) return false
+      const { provider, email } = row
+      if (!(await askApproval(main().webContents, { kind: 'remove', provider, email }, () => findAccount(db, provider, email)?.id === accountId))) return false
       const account = getAccount(db, accountId)
-      check(account !== null)
-      if (account!.provider === 'google') await forgetGoogle(accountId, account!.secret)
+      if (account?.email !== email || account.provider !== provider) return false
+      const target = active?.target
+      if (target?.provider === provider && (target.accountId === accountId || target.accountId === undefined)) cancelSignIn()
+      if (provider === 'google') {
+        const removal = forgetGoogle(accountId, account.secret)
+        removingGoogle.add(removal)
+        await removal
+        removingGoogle.delete(removal)
+      }
       deleteAccount(db, accountId)
       onAccountRemoved()
-      if (account!.session) {
-        // Sign out of Outlook on the web too, including the saved session cookies.
-        await forgetOutlookSession(account!.session)
-      }
       notifyDataChanged(ALL)
+      if (account.session) trackWrite(forgetOutlookSession(account.session))
+      return true
     },
     syncNow: () => scheduler.syncNow(),
     createEvent: async (input, notify) => {

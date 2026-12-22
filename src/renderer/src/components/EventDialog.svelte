@@ -7,6 +7,7 @@
   import { formats, prefs } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, dateKey, fromDateKey, localeWeekStart, pcZone, wallTime, zoneLabel, zoneOffset, zonedTime } from '../lib/time'
+  import ConfirmDialog from './ConfirmDialog.svelte'
   import GuestList, { type GuestRow } from './GuestList.svelte'
   import ReminderList from './ReminderList.svelte'
   import RepeatDialog from './RepeatDialog.svelte'
@@ -433,10 +434,14 @@
 
   // Set when Save or the user closes it, so the close event does not ask again.
   let closing = false
+  let discard = $state(false)
 
   // close() while the dialog is still in the page gives focus back to where it was (the row or chip).
   function close(): void {
-    if (dirty && !confirm('Discard your changes?')) return
+    if (dirty) {
+      discard = true
+      return
+    }
     closing = true
     dialog?.close()
   }
@@ -467,8 +472,10 @@
   onclose={() => {
     // Chromium closes without a stoppable cancel on a second Esc with no click or key in between.
     // Ask the same question, and open the dialog again to keep editing.
-    if (!closing && dirty && !confirm('Discard your changes?')) dialog?.showModal()
-    else onclose()
+    if (!closing && dirty) {
+      dialog?.showModal()
+      discard = true
+    } else onclose()
   }}
   onkeydown={(e) => {
     // requestSubmit, not save(): the form checks (required, min, max) must run first.
@@ -752,6 +759,16 @@
     />
   {/if}
 </dialog>
+
+{#if discard}
+  <ConfirmDialog onanswer={(yes) => {
+    discard = false
+    if (yes) {
+      closing = true
+      dialog?.close()
+    }
+  }} />
+{/if}
 
 <style>
   dialog {

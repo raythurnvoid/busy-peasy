@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { Api, CalendarEvent, DataChanged } from '../shared/api'
-import type { AccessLevel, ApprovalRequest } from '../shared/approval'
+import type { Api, CalendarEvent, DataChanged, SignIn } from '../shared/api'
+import type { AccessLevel, Question } from '../shared/approval'
 
 // Every Api method goes through the single 'api' channel. Main checks the name and the caller.
 const names: (keyof Api)[] = [
@@ -12,8 +12,9 @@ const names: (keyof Api)[] = [
   'getSeries',
   'listPeople',
   'setCalendarVisible',
-  'addOutlookAccount',
-  'addGoogleAccount',
+  'startSignIn',
+  'cancelSignIn',
+  'questionOpen',
   'removeAccount',
   'syncNow',
   'createEvent',
@@ -42,9 +43,8 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('data-changed', listener)
     return () => ipcRenderer.off('data-changed', listener)
   },
-  // The tray or a toast asks to sign this account in again.
-  onSignIn(callback: (accountId: number) => void): () => void {
-    const listener = (_: IpcRendererEvent, accountId: number): void => callback(accountId)
+  onSignIn(callback: (state: SignIn) => void): () => void {
+    const listener = (_: IpcRendererEvent, state: SignIn): void => callback(state)
     ipcRenderer.on('sign-in', listener)
     return () => ipcRenderer.off('sign-in', listener)
   },
@@ -72,15 +72,15 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.send('agent-ready')
     return () => ipcRenderer.off('agent-command', listener)
   },
-  // Main asks the user to allow a new agent (main/ipc.ts askApproval). null: close the prompt.
-  onAgentApproval(callback: (request: ApprovalRequest | null) => void): () => void {
-    const listener = (_: IpcRendererEvent, request: ApprovalRequest | null): void => callback(request)
+  // Only the user may answer these questions. null closes the prompt.
+  onAgentApproval(callback: (request: Question | null) => void): () => void {
+    const listener = (_: IpcRendererEvent, request: Question | null): void => callback(request)
     ipcRenderer.on('agent-approval', listener)
     // Main sends the open prompt again on this: after a start or a reload.
     ipcRenderer.send('agent-approval-ready')
     return () => ipcRenderer.off('agent-approval', listener)
   },
-  answerAgentApproval(id: string, answer: AccessLevel): void {
+  answerAgentApproval(id: string, answer: AccessLevel | boolean): void {
     ipcRenderer.send('agent-approval-answer', id, answer)
   }
 })

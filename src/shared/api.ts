@@ -3,6 +3,9 @@
 
 export type Provider = 'outlook' | 'google'
 
+// null means idle. While open the button stays usable. Only outside starts ask the sidebar to scroll.
+export type SignIn = { provider: Provider; accountId?: number; reveal: boolean; error?: string } | null
+
 export type AccountStatus = 'ok' | 'syncing' | 'needs-sign-in' | 'error'
 
 export interface Account {
@@ -287,9 +290,10 @@ export interface Api {
   getFreeBusy(accountId: number, emails: string[], range: Range): Promise<FreeBusy[]>
   setCalendarVisible(calendarId: number, visible: boolean): Promise<void>
   // With an account id: sign that account in again.
-  addOutlookAccount(accountId?: number): Promise<void>
-  addGoogleAccount(): Promise<void>
-  removeAccount(accountId: number): Promise<void>
+  startSignIn(provider: Provider, accountId?: number, from?: 'outside' | 'agent'): Promise<void>
+  cancelSignIn(): Promise<void>
+  questionOpen(open: boolean): Promise<void>
+  removeAccount(accountId: number): Promise<boolean>
   syncNow(): Promise<void>
   // notify false: guests get no email about this create, change or delete (Google only; Outlook always emails them).
   createEvent(input: EventInput, notify?: boolean): Promise<CalendarEvent>

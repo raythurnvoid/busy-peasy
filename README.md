@@ -128,7 +128,15 @@ The installed app ignores `--remote-debugging-port`, so no other program can tak
 tests, use a dev run: `pnpm dev --remoteDebuggingPort 9222`, then `playwriter session new --direct <webSocketDebuggerUrl>`
 (from `http://127.0.0.1:9222/json/version`).
 
-### Outlook sign-in
+### Account sign-in
+
+Click **Sign in** on an account, or use either Add button. Each click replaces any unfinished sign-in.
+Continue in the Microsoft window or your browser for Google. You can close the Microsoft window or click
+**Cancel** under a Google sign-in. If sign-in fails, the message appears beside the button.
+
+Removing an account takes its calendars and reminders out of Busy Peasy. It does not delete them at Microsoft
+or Google. Only you can confirm removal or saving a password. While either question is open, agents cannot
+click, type or send keys to the app.
 
 If Outlook needs you to sign in again, click **Sign in** on its Windows notification. Busy Peasy keeps the most
 recent background renewal timeout and its outcome in `%APPDATA%\busy-peasy\outlook-renewal-<account id>.log`.

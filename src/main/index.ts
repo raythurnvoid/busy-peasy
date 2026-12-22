@@ -3,16 +3,16 @@ import { join } from 'node:path'
 // Unpacked: an outside Node runs it, and it cannot read inside app.asar.
 import cli from '../../resources/busy-peasy.mjs?asset&asarUnpack'
 import icon from '../../resources/icon.png?asset'
-import type { CalendarEvent } from '../shared/api'
+import type { Api, CalendarEvent } from '../shared/api'
 import type { ApprovalAnswer, ApprovalRequest } from '../shared/approval'
 import { readAgentAccess, startAgent } from './agent'
 import { createApi } from './api'
-import { listAccounts, listSessions } from './db/accounts'
+import { getAccount, listAccounts, listSessions } from './db/accounts'
 import { openDb } from './db/db'
 import { getEvent, listProgramEvents } from './db/events'
 import { getSettings } from './db/settings'
 import { syncGoogle } from './google-session'
-import { askApproval, askPage, notifyDataChanged, registerApi, trackWrite, writesDone } from './ipc'
+import { askApproval, askingUser, askPage, notifyDataChanged, registerApi, trackWrite, writesDone } from './ipc'
 import {
   removeUnusedPartitions,
   restoreOutlookSessionCookies,
@@ -36,6 +36,7 @@ const devUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 let mainWindow: BrowserWindow | null = null
 
 let scheduler: SyncScheduler
+let api: Api
 // Starts after the tray, which first reads the saved access itself.
 let agent: ReturnType<typeof startAgent> | undefined
 let lastFocusSync = 0
@@ -114,12 +115,6 @@ function showMainWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
-}
-
-// The tray and the toast start the same sign-in as the sidebar. The page runs it, so it shows "Start over" and errors.
-function signInAgain(accountId: number): void {
-  showMainWindow()
-  mainWindow?.webContents.send('sign-in', accountId)
 }
 
 // A click on a reminder's text. The page goes to the event's day and opens its popover.
@@ -215,6 +210,12 @@ if (!app.requestSingleInstanceLock()) {
       restartToUpdate = true
       app.quit()
     }
+    const signInAgain = (accountId: number): void => {
+      if (quitting) return
+      showMainWindow()
+      const account = getAccount(db, accountId)
+      if (account?.status === 'needs-sign-in') void api.startSignIn(account.provider, account.id, 'outside')
+    }
     const tray = createTray({
       open: showMainWindow,
       signIn: signInAgain,
@@ -254,11 +255,11 @@ if (!app.requestSingleInstanceLock()) {
         showSignInNotice(account)
       }
     })
-    const api = createApi(db, scheduler, reminders, showSignedOut, showEvent, {
+    api = createApi(db, scheduler, reminders, showSignedOut, showEvent, {
       version: downloadedUpdate,
       check: checkForUpdates,
       install: restartAndUpdate
-    })
+    }, () => mainWindow!)
     registerApi(api, devUrl)
     agent = startAgent({
       api,
@@ -274,6 +275,7 @@ if (!app.requestSingleInstanceLock()) {
       encrypt: (text) => safeStorage.encryptStringAsync(text),
       decrypt: async (data) => (await safeStorage.decryptStringAsync(data)).result,
       ask: askToAllowAgent,
+      askingUser,
       agentsChanged: () => tray.showAgents()
     })
     exposeToUiAutomation()
@@ -288,7 +290,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     reminders.check()
     createMainWindow(!process.argv.includes(HIDDEN_ARG))
-    // Windows can launch the app from a notification. Wait for the page to listen for sign-in requests.
+    // Windows can launch the app from a notification. Wait for the main window to load.
     mainWindow?.webContents.once('did-finish-load', () => {
       handleSignInNotices(() => listAccounts(db), signInAgain, showMainWindow)
     })
@@ -313,6 +315,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     if (quitting) return
     quitting = true
+    void api?.cancelSignIn()
     // Also on a failed flush: else quitting stays true and every later Quit is ignored.
     const done = (): void => {
       flushed = true

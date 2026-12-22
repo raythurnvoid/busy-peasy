@@ -2,20 +2,25 @@ import { clipboard, nativeTheme } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Api, Settings } from '../shared/api'
 import { createApi } from './api'
-import { saveCategories, saveLabels, syncCalendarList, upsertAccount } from './db/accounts'
+import { getAccount, listAccounts, listCalendars, listSessions, saveCategories, saveLabels, setAccountStatus, syncCalendarList, upsertAccount } from './db/accounts'
 import { openDb, type Db } from './db/db'
 import { getEventByRemoteId, upsertEvents } from './db/events'
 import { getSettings } from './db/settings'
 import { createEvent, deleteEvent, respondEvent, updateEvent } from './event-writes'
-import { notifyDataChanged } from './ipc'
+import { addGoogle, forgetGoogle } from './google-session'
+import { askApproval, notifyDataChanged, notifySignIn } from './ipc'
+import { forgetOutlookSession, signInOutlook } from './outlook-session'
 import { toRecord } from './providers/google/map'
 import type { ReminderScheduler } from './reminders'
 
 vi.mock('electron', () => ({ nativeTheme: { themeSource: 'system' }, clipboard: { writeText: vi.fn() } }))
-vi.mock('./ipc', () => ({ notifyDataChanged: vi.fn() }))
-// These modules need a running Electron when they load. Only the event writes are used, as mocks.
-vi.mock('./google-session', () => ({}))
-vi.mock('./outlook-session', () => ({}))
+vi.mock('./ipc', () => ({ notifyDataChanged: vi.fn(), notifySignIn: vi.fn(), trackWrite: vi.fn(), askApproval: vi.fn(async () => true) }))
+// These modules need a running Electron when they load.
+vi.mock('./google-session', () => ({ addGoogle: vi.fn(), forgetGoogle: vi.fn() }))
+vi.mock('./outlook-session', () => ({
+  newOutlookPartition: () => 'persist:outlook-' + crypto.randomUUID(),
+  forgetOutlookSession: vi.fn(), readOutlookPassword: vi.fn(), signInOutlook: vi.fn()
+}))
 vi.mock('./event-writes', () => ({
   createEvent: vi.fn(),
   updateEvent: vi.fn(),
@@ -25,6 +30,7 @@ vi.mock('./event-writes', () => ({
 vi.mock('./security', () => ({}))
 
 let db: Db
+const main = (): Electron.BrowserWindow => ({ webContents: {} }) as Electron.BrowserWindow
 let api: Api
 let defaults: Settings
 let syncNow: () => Promise<void>
@@ -42,7 +48,7 @@ beforeEach(() => {
   showEvent = vi.fn()
   scheduler = { check, list: vi.fn(), answer: vi.fn(), dismiss: vi.fn() }
   update = { version: vi.fn(() => null), check: vi.fn(), install: vi.fn() }
-  api = createApi(db, { syncNow, syncAccount: vi.fn(async () => {}) }, scheduler, onAccountRemoved, showEvent, update)
+  api = createApi(db, { syncNow, syncAccount: vi.fn(async () => {}) }, scheduler, onAccountRemoved, showEvent, update, main)
   defaults = getSettings(db)
   nativeTheme.themeSource = 'system'
   vi.mocked(notifyDataChanged).mockClear()
@@ -56,6 +62,110 @@ describe('listEvents', () => {
     const start = Date.UTC(2026, 9, 24, 22)
     await expect(api.listEvents({ start, end: start + 425 * DAY + 3600_000 })).resolves.toEqual([])
     await expect(api.listEvents({ start, end: start + 431 * DAY })).rejects.toThrow('Invalid arguments')
+  })
+})
+
+describe('sign-in', () => {
+  const email = 'one@example.com'
+  const state = () => vi.mocked(notifySignIn).mock.lastCall?.[1]
+  const attempts = vi.mocked(signInOutlook)
+  const signedOut = (address = email): number => {
+    const id = upsertAccount(db, 'outlook', address, null, 0, 'persist:outlook-' + address)
+    setAccountStatus(db, id, 'needs-sign-in', null)
+    return id
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    attempts.mockImplementation(() => new Promise(() => {}))
+  })
+
+  it('leaves only the fifth attempt alive and uses a fresh session on returning to A', async () => {
+    const a = signedOut()
+    const b = signedOut('two@example.com')
+    for (const id of [a, b, a, a, a]) void api.startSignIn('outlook', id)
+    const calls = attempts.mock.calls
+    expect(calls.map(([, , signal]) => signal.aborted)).toEqual([true, true, true, true, false])
+    expect(new Set(calls.map(([partition]) => partition)).size).toBe(5)
+    expect(calls[0][0]).toBe('persist:outlook-' + email)
+    expect(calls[1][0]).toBe('persist:outlook-two@example.com')
+    expect(listSessions(db)).toEqual([])
+    expect(state()).toMatchObject({ provider: 'outlook', accountId: a })
+    await expect(api.startSignIn('google', undefined, 'agent')).rejects.toThrow('user is signing in')
+    expect(calls[4][2].aborted).toBe(false)
+  })
+
+  it('signs in, clicks twice more, removes, then adds the same address with no old sign-in left', async () => {
+    const id = signedOut()
+    const late = Promise.withResolvers<{ email: string }>()
+    attempts.mockReturnValue(late.promise)
+    for (let i = 0; i < 3; i++) await api.startSignIn('outlook', id)
+    await api.removeAccount(id)
+    expect(attempts.mock.calls.every(([, , signal]) => signal.aborted)).toBe(true)
+    expect(state()).toBeNull()
+    expect(listAccounts(db)).toEqual([])
+    attempts.mockResolvedValueOnce({ email })
+    await api.startSignIn('outlook')
+    late.resolve({ email })
+    await late.promise
+    expect(listSessions(db)).toEqual([attempts.mock.calls[3][0]])
+    expect(forgetOutlookSession).toHaveBeenCalledTimes(3)
+    expect(listAccounts(db).map((a) => a.email)).toEqual([email])
+    expect(state()).toBeNull()
+  })
+
+  it('takes only the signed-out session, leaving the secret and calendars', async () => {
+    const id = signedOut()
+    db.prepare('UPDATE accounts SET secret = ? WHERE id = ?').run(new Uint8Array([1]), id)
+    syncCalendarList(db, id, [{ remoteId: 'one', name: 'One', color: '#000', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }], 0)
+    await api.startSignIn('outlook', id)
+    expect(getAccount(db, id)).toMatchObject({ session: null, secret: new Uint8Array([1]) })
+    expect(listCalendars(db).map((c) => c.name)).toEqual(['One'])
+    expect(listSessions(db)).toEqual([])
+  })
+
+  it.each(['wrong account', 'closed', 'failed load'])('protects the working session on %s and reports only at the card', async (failure) => {
+    const id = upsertAccount(db, 'outlook', email, null, 0, 'persist:outlook')
+    if (failure === 'wrong account') attempts.mockResolvedValueOnce({ email: 'two@example.com' })
+    else attempts.mockRejectedValueOnce(failure === 'closed' ? new DOMException('Closed', 'AbortError') : new Error('offline'))
+    await api.startSignIn('outlook', id)
+    expect(attempts.mock.calls[0][0]).not.toBe('persist:outlook')
+    expect(listSessions(db)).toEqual(['persist:outlook'])
+    expect(forgetOutlookSession).toHaveBeenCalledExactlyOnceWith(attempts.mock.calls[0][0])
+    if (failure === 'closed') expect(state()).toBeNull()
+    else expect(state()).toMatchObject({ accountId: id, error: expect.stringMatching(/different account|Check your connection/) })
+    await api.startSignIn('outlook')
+    expect(state()).toEqual({ provider: 'outlook', accountId: undefined, reveal: false })
+  })
+
+  it('keeps another card open, cancels a matching Add and respects Cancel on removal', async () => {
+    const a = signedOut()
+    const b = signedOut('two@example.com')
+    await api.startSignIn('outlook', a, 'outside')
+    await api.removeAccount(b)
+    expect(state()).toMatchObject({ accountId: a, reveal: true })
+    await api.startSignIn('outlook')
+    vi.mocked(askApproval).mockResolvedValueOnce(false)
+    await api.removeAccount(a)
+    expect(state()?.provider).toBe('outlook')
+    await api.removeAccount(a)
+    expect(state()).toBeNull()
+  })
+
+  it('shows Google progress while removal finishes before re-adding', async () => {
+    const id = upsertAccount(db, 'google', email, null, 0)
+    const slow = Promise.withResolvers<void>()
+    vi.mocked(forgetGoogle).mockReturnValueOnce(slow.promise)
+    const removing = api.removeAccount(id)
+    await Promise.resolve()
+    vi.mocked(addGoogle).mockImplementationOnce(async () => { upsertAccount(db, 'google', email, null, 1) })
+    await api.startSignIn('google')
+    expect(addGoogle).not.toHaveBeenCalled()
+    expect(state()).toMatchObject({ provider: 'google' })
+    slow.resolve()
+    await removing
+    await vi.waitFor(() => expect(state()).toBeNull())
+    expect(listAccounts(db).map((a) => a.email)).toEqual([email])
   })
 })
 
@@ -465,7 +575,7 @@ describe('event writes', () => {
     const id = stored({ recurringEventId: 's1' })
     // The sync brings the series as the provider has it now.
     const syncAccount = vi.fn(async () => void db.prepare('UPDATE events SET title = ? WHERE id = ?').run('Synced', id))
-    api = createApi(db, { syncNow, syncAccount }, { check, list: vi.fn(), answer: vi.fn(), dismiss: vi.fn() }, onAccountRemoved, showEvent, update)
+    api = createApi(db, { syncNow, syncAccount }, { check, list: vi.fn(), answer: vi.fn(), dismiss: vi.fn() }, onAccountRemoved, showEvent, update, main)
     vi.mocked(updateEvent).mockClear().mockResolvedValue(null)
     await expect(api.updateEvent(id, { repeat: { ...weekly, extra: 1 } as never }, { scope: 'following' })).resolves.toMatchObject({ title: 'Synced' })
     expect(syncAccount).toHaveBeenCalledWith(1)

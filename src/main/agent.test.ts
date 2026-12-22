@@ -25,6 +25,7 @@ vi.mock('node:os', async (original) => {
 })
 
 let dir: string
+let protectedQuestion = false
 let api: Partial<Record<keyof Api, ReturnType<typeof vi.fn>>>
 let agent: ReturnType<typeof startAgent>
 let track: ReturnType<typeof vi.fn<(write: Promise<unknown>) => void>>
@@ -52,6 +53,7 @@ function start(access: AgentAccess): void {
     encrypt,
     decrypt: async (data) => data.toString(),
     ask,
+    askingUser: () => protectedQuestion,
     agentsChanged
   })
 }
@@ -131,6 +133,7 @@ const isForUser = (path: string): boolean =>
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 beforeEach(() => {
+  protectedQuestion = false
   // Also after a test that failed.
   vi.mocked(userInfo).mockReset()
   vi.unstubAllEnvs()
@@ -483,6 +486,21 @@ describe('startAgent', () => {
     const late = await call('/v1/press', { token, body: { key: 'Enter' }, beforeBody: () => register('new agent') })
     expect(late).toEqual({ status: 409, body: { error: ASKING } })
     expect(press).not.toHaveBeenCalled()
+  })
+
+  it('blocks clicks, old refs, keys and delayed input during an account question only', async () => {
+    start('full')
+    const { token } = await allowedAgent('full')
+    const late = await call('/v1/press', { token, body: { key: 'Enter' }, beforeBody: () => (protectedQuestion = true) })
+    expect(late.status).toBe(409)
+    for (const body of [{ ref: 1 }, { name: 'Remove account' }, { name: 'Save password' }]) {
+      expect((await call('/v1/click', { token, body })).status).toBe(409)
+    }
+    expect((await call('/v1/press', { token, body: { key: 'Enter' } })).status).toBe(409)
+    expect(press).not.toHaveBeenCalled()
+    expect((await call('/v1/snapshot', { token, body: {} })).status).toBe(200)
+    protectedQuestion = false
+    expect((await call('/v1/click', { token, body: { name: 'Sign in' } })).status).toBe(200)
   })
 
   it('leaves no gap between two prompts', async () => {

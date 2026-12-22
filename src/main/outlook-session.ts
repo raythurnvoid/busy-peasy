@@ -1,9 +1,9 @@
-import { app, BrowserWindow, dialog, Menu, safeStorage, session } from 'electron'
+import { app, BrowserWindow, Menu, safeStorage, screen, session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Account } from '../shared/api'
-import { findAccount, getAccount, upsertAccount } from './db/accounts'
+import { getAccount } from './db/accounts'
 import type { Db } from './db/db'
 import { OutlookAuthError, type OutlookDeps, type OutlookToken } from './providers/outlook/client'
 import { syncOutlookAccount } from './providers/outlook/sync'
@@ -110,7 +110,14 @@ export async function restoreOutlookSessionCookies(partition: string): Promise<v
 // Electron cannot delete a partition folder while its session is loaded. So folders nobody uses any more
 // (a sign-in that was closed, a removed account) are deleted at the next start, before any session opens.
 export async function removeUnusedPartitions(keep: string[]): Promise<void> {
-  const dir = join(app.getPath('userData'), 'Partitions')
+  const home = app.getPath('userData')
+  const dir = join(home, 'Partitions')
+  const saved = new Set(keep.map(sessionCookieFile))
+  for (const name of await readdir(home)) {
+    if (/^outlook-session(?:-[a-f0-9-]+)?\.bin(?:\.tmp)?$/.test(name) && !saved.has(join(home, name))) {
+      await rm(join(home, name), { force: true }).catch(() => {})
+    }
+  }
   const used = new Set(keep.map((partition) => partition.slice('persist:'.length)))
   for (const name of await readdir(dir).catch(() => [])) {
     if ((name === 'outlook' || name.startsWith('outlook-')) && !used.has(name)) {
@@ -121,8 +128,10 @@ export async function removeUnusedPartitions(keep: string[]): Promise<void> {
 
 export async function forgetOutlookSession(partition: string): Promise<void> {
   tokens.delete(partition)
-  await rm(sessionCookieFile(partition), { force: true })
-  await outlookSession(partition).clearStorageData()
+  await Promise.all([
+    rm(sessionCookieFile(partition), { force: true }),
+    outlookSession(partition).clearData()
+  ])
 }
 
 export async function readOutlookPassword(secret: Uint8Array): Promise<OutlookPassword | undefined> {
@@ -134,21 +143,13 @@ export async function readOutlookPassword(secret: Uint8Array): Promise<OutlookPa
   }
 }
 
-// Like a browser: after a sign-in with a typed password, offer to keep it for the next sign-in.
-export async function askToSavePassword(db: Db, email: string, password: OutlookPassword): Promise<void> {
+export async function offerPassword(
+  db: Db, id: number, partition: string, password: OutlookPassword, ask: (current: () => boolean) => Promise<boolean | null>
+): Promise<void> {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) return
-  const { response } = await dialog.showMessageBox({
-    type: 'question',
-    title: 'Busy Peasy',
-    message: `Save the Microsoft password for ${email}?`,
-    detail: 'Busy Peasy fills it in the next time Microsoft asks you to sign in. It is stored encrypted on this computer.',
-    buttons: ['Save', 'Not now'],
-    defaultId: 0,
-    cancelId: 1
-  })
-  // The account may be removed while the question is open.
-  if (response !== 0 || !findAccount(db, 'outlook', email)) return
-  upsertAccount(db, 'outlook', email, await safeStorage.encryptStringAsync(JSON.stringify(password)), Date.now())
+  if (!(await ask(() => getAccount(db, id)?.session === partition))) return
+  const secret = await safeStorage.encryptStringAsync(JSON.stringify(password))
+  db.prepare('UPDATE accounts SET secret = ? WHERE id = ? AND session = ?').run(secret, id, partition)
 }
 
 function captureTokens(partition: string, s: Electron.Session): void {
@@ -209,54 +210,44 @@ function fillScript({ login, password }: OutlookPassword): string {
   })()`
 }
 
-interface SignInResult {
-  partition: string
-  token: OutlookToken
-  // The password typed in this sign-in, to offer saving it.
-  typed?: OutlookPassword
-}
+// The interactive child is movable. Hidden renewal windows never have a parent.
+let questionOpen = false
 
-interface PendingSignIn {
-  window: BrowserWindow | null
-  partition: string
-  fresh: boolean
-  promise: Promise<SignInResult>
-}
-
-let signIn: PendingSignIn | null = null
-
-// Shows Outlook so the user can sign in. Resolves with the first calendar token.
-// Only one sign-in window at a time. Calling it again while the window is open starts over in the same
-// window (e.g. after a Microsoft error page), so the result may be for the partition of the first call.
-// Only the same sign-in may start over: a new account (fresh) or the same account's partition.
-// Anyone else would share the result and save or wipe the wrong account's cookies.
-// A fresh partition is wiped if the sign-in fails, so no half signed-in cookie jar stays on disk.
-// saved: the account's saved password, filled in the sign-in form.
-export function signInOutlook(partition: string, fresh: boolean, saved?: OutlookPassword): Promise<SignInResult> {
-  if (signIn?.window && !signIn.window.isDestroyed()) {
-    if (fresh !== signIn.fresh || (!fresh && partition !== signIn.partition)) {
-      return Promise.reject(new Error('Finish or close the open Microsoft sign-in first.'))
-    }
-    void signIn.window.loadURL(OUTLOOK_URL)
-    signIn.window.show()
-    signIn.window.focus()
-    return signIn.promise
+export function showOutlookWindow(parent: BrowserWindow, asking: boolean): void {
+  questionOpen = asking
+  for (const child of parent.getChildWindows()) {
+    if (asking) child.hide()
+    else showChild(parent, child)
   }
-  const pending: PendingSignIn = { window: null, partition, fresh, promise: null! }
-  pending.promise = openOutlook(partition, { show: true, fill: saved, accept: () => true, onWindow: (w) => (pending.window = w) })
-    .then(
-      (token) => ({ partition, token, typed: typed.get(partition) }),
-      async (error) => {
-        if (fresh) await forgetOutlookSession(partition)
-        throw error
-      }
-    )
-    .finally(() => {
-      typed.delete(partition)
-      if (signIn === pending) signIn = null
-    })
-  signIn = pending
-  return pending.promise
+}
+
+function showChild(parent: BrowserWindow, child: BrowserWindow): void {
+  if (questionOpen || !parent.isVisible() || parent.isMinimized()) return
+  const bounds = parent.getBounds()
+  const area = screen.getDisplayMatching(bounds).workArea
+  const width = Math.min(600, bounds.width - 240, area.width)
+  const height = Math.min(720, bounds.height, area.height)
+  const x = Math.round(bounds.x + (bounds.width - width) / 2)
+  const y = Math.round(bounds.y + (bounds.height - height) / 2)
+  child.setBounds({
+    width, height,
+    x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(y, area.y + area.height - height))
+  })
+  child.show()
+  child.focus()
+}
+
+export async function signInOutlook(
+  partition: string, parent: BrowserWindow, signal: AbortSignal, saved?: OutlookPassword
+): Promise<{ email: string; password?: OutlookPassword }> {
+  try {
+    signal.throwIfAborted()
+    const token = await openOutlook(partition, { parent, signal, fill: saved, accept: () => true })
+    return { email: token.upn, password: typed.get(partition) }
+  } finally {
+    typed.delete(partition)
+  }
 }
 
 export function syncOutlook(db: Db, account: Account): Promise<void> {
@@ -305,7 +296,6 @@ async function renewOutlookToken(partition: string, account: Pick<Account, 'id' 
   const old = tokens.get(partition)
   const load = (timeout: number): Promise<OutlookToken> =>
     openOutlook(partition, {
-      show: false,
       timeout,
       accept: (token) => token.upn === account.email && (!old || token.exp > old.exp)
     })
@@ -340,11 +330,11 @@ async function renewOutlookToken(partition: string, account: Pick<Account, 'id' 
 function openOutlook(
   partition: string,
   options: {
-    show: boolean
+    parent?: BrowserWindow
+    signal?: AbortSignal
     timeout?: number
     fill?: OutlookPassword
     accept(token: OutlookToken): boolean
-    onWindow?(window: BrowserWindow): void
   }
 ): Promise<OutlookToken> {
   return new Promise((resolve, reject) => {
@@ -353,7 +343,8 @@ function openOutlook(
     const window = new BrowserWindow({
       width: 1100,
       height: 800,
-      show: options.show,
+      parent: options.parent,
+      show: false,
       title: 'Sign in to Microsoft 365 - Busy Peasy',
       autoHideMenuBar: true,
       webPreferences: {
@@ -387,7 +378,10 @@ function openOutlook(
         void window.webContents.executeJavaScriptInIsolatedWorld(FILL_WORLD, [{ code: fillScript(fill) }]).catch(() => {})
       })
     }
-    options.onWindow?.(window)
+    const { parent, signal } = options
+    const hide = (): void => window.hide()
+    const show = (): void => showChild(parent!, window)
+    const cancel = (): void => finish(new DOMException('Sign-in closed', 'AbortError'))
 
     let timer: NodeJS.Timeout | undefined
     let done = false
@@ -396,6 +390,10 @@ function openOutlook(
       done = true
       listeners.delete(onToken)
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
+      parent?.off('hide', hide)
+      parent?.off('show', show)
+      parent?.off('restore', show)
       if (!window.isDestroyed()) window.destroy()
       if (error) reject(error)
       else resolve(token!)
@@ -404,7 +402,18 @@ function openOutlook(
       if (from === partition && options.accept(token)) finish(null, token)
     }
     listeners.add(onToken)
-    window.on('closed', () => finish(new Error('Microsoft sign-in was closed')))
+    window.on('closed', cancel)
+    if (parent) {
+      signal!.addEventListener('abort', cancel)
+      parent.on('hide', hide)
+      parent.on('show', show)
+      parent.on('restore', show)
+      window.webContents.on('did-fail-load', (_, code, reason, _url, mainFrame) => {
+        if (mainFrame && code !== -3) finish(new Error(reason))
+      })
+      window.webContents.on('render-process-gone', () => finish(new Error('Microsoft window closed unexpectedly')))
+      show()
+    }
     if (options.timeout) {
       timer = setTimeout(() => {
         const host = URL.parse(window.webContents.getURL())?.hostname ?? ''
@@ -416,6 +425,8 @@ function openOutlook(
         )
       }, options.timeout)
     }
-    void window.loadURL(OUTLOOK_URL)
+    void window.loadURL(OUTLOOK_URL).catch((error) => {
+      if (parent && error.code !== 'ERR_ABORTED') finish(error)
+    })
   })
 }

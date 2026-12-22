@@ -14,11 +14,12 @@
     Settings,
     Times
   } from '../../shared/api'
-  import { refuseWhileAsking, type ApprovalRequest } from '../../shared/approval'
+  import { refuseWhileAsking, type Question } from '../../shared/approval'
   import { ANSWER_LABELS, canChangeTime, hasGuests, isInvite, isOwnSeries } from '../../shared/events'
   import { mergeReminders } from '../../shared/reminders'
   import AgentApproval from './components/AgentApproval.svelte'
   import ColorMenu from './components/ColorMenu.svelte'
+  import ConfirmDialog from './components/ConfirmDialog.svelte'
   import EventDialog from './components/EventDialog.svelte'
   import EventPopover from './components/EventPopover.svelte'
   import GoToDate from './components/GoToDate.svelte'
@@ -35,7 +36,7 @@
   import { scheduleDays } from './lib/layout'
   import { asksScope, choicesFor } from './lib/repeat'
   import { formats, loadSettings, prefs } from './lib/settings.svelte'
-  import { errorMessage, signIn, signInGoogle, signInOutlook } from './lib/sign-in.svelte'
+  import { errorMessage, signIn } from './lib/sign-in.svelte'
   import {
     addDays,
     addMonths,
@@ -151,8 +152,7 @@
   // The "which events" question for a drag or a delete of one event of the user's own series, asked first. guests: the
   // note says they get mail. color: a color pick waits for the answer (key null: Default).
   let scoping: { event: CalendarEvent; times: Times | null; choices: Scope[]; guests: boolean; color?: { key: string | null } } | null = $state(null)
-  // The prompt that asks the user to allow a new agent (main/ipc.ts askApproval).
-  let approval: ApprovalRequest | null = $state(null)
+  let approval: Question | null = $state(null)
 
   const weekStartDay = $derived(settings.weekStart ?? localeWeekStart())
   const showWeekends = $derived(settings.showWeekends)
@@ -265,25 +265,7 @@
     })
   })
 
-  // The color menu, the tray and the toast share the same retry.
-  function signInAgain(account: Account): void {
-    if (signIn.busy) return
-    void (account.provider === 'outlook' ? signInOutlook(account.id) : signInGoogle())
-  }
-
-  // An old tray item or toast for an account that is signed in again does nothing.
-  $effect(() => {
-    return window.api.onSignIn((accountId) => {
-      // The notification may have started the app before the account list loaded.
-      void window.api
-        .listAccounts()
-        .then((fresh) => {
-          const account = fresh.find((a) => a.id === accountId && a.status === 'needs-sign-in')
-          if (account && !signIn.outlookOpen && !signIn.googleAttempt) signInAgain(account)
-        })
-        .catch(() => {})
-    })
-  })
+  $effect(() => window.api.onSignIn((state) => (signIn.current = state)))
 
   // Like Only Whispers: a downloaded update installs on quit anyway, and the card offers a restart now. Asked at the
   // start too: the update may have come before this page.
@@ -351,9 +333,7 @@
         settingsOpen = true
       } else if (name === 'addAccount') {
         if (args.provider !== 'google' && args.provider !== 'outlook') throw new Error('provider must be "google" or "outlook".')
-        if (signIn.busy || signIn.googleAttempt) throw new Error('A sign-in is running in Busy Peasy. Wait until the user finishes it.')
-        // Not awaited: the user signs in now, which can take minutes. getState shows how it goes.
-        void (args.provider === 'google' ? signInGoogle() : signInOutlook())
+        await window.api.startSignIn(args.provider, undefined, 'agent')
       } else {
         throw new Error('Unknown command')
       }
@@ -373,8 +353,8 @@
       quickCreate: draft !== null,
       search: search ? { text: search.ran, found: found?.length ?? null } : null,
       toast: toast?.text ?? null,
-      signIn: { running: signIn.busy || !!signIn.googleAttempt || signIn.outlookOpen, error: signIn.error || null },
-      approval: approval ? `Busy Peasy is asking the user whether to allow "${approval.name}". Wait until the user answers.` : null
+      signIn: { running: !!signIn.current && !signIn.current.error, error: signIn.current?.error ?? null },
+      approval: approval ? 'Busy Peasy is waiting for the user to answer a question.' : null
     }
   }
 
@@ -1224,7 +1204,7 @@
       onsignin={() => {
         const account = accountOf(calendar.id)!
         colorMenu = null
-        signInAgain(account)
+        void window.api.startSignIn(account.provider, account.id, 'outside')
       }}
     />
   {/if}
@@ -1286,10 +1266,12 @@
 <!-- A new prompt, also for the next agent: the arm time starts again. -->
 {#if approval}
   {#key approval.id}
-    <AgentApproval
-      request={approval}
-      onanswer={(answer) => window.api.answerAgentApproval(approval!.id, answer)}
-    />
+    {@const request = approval}
+    {#if 'kind' in request}
+      <ConfirmDialog question={request} onanswer={(yes) => window.api.answerAgentApproval(request.id, yes)} />
+    {:else}
+      <AgentApproval {request} onanswer={(answer) => window.api.answerAgentApproval(request.id, answer)} />
+    {/if}
   {/key}
 {/if}
 

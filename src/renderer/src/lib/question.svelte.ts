@@ -1,0 +1,42 @@
+import { onMount } from 'svelte'
+import { APPROVAL_ARM_MS, mayAnswer } from '../../../shared/approval'
+
+// Account and agent questions share the same protection against scripted clicks and keys already on their way.
+export function questionGate(protectedAnswer: boolean) {
+  let armedSince: number | null = null
+  let armed = $state(!protectedAnswer)
+  let timer: ReturnType<typeof setTimeout>
+
+  function rearm(): void {
+    if (!protectedAnswer) return
+    clearTimeout(timer)
+    armed = false
+    armedSince = document.hasFocus() ? Date.now() : null
+    if (armedSince !== null) timer = setTimeout(() => (armed = true), APPROVAL_ARM_MS)
+  }
+
+  onMount(() => {
+    void window.api.questionOpen(true)
+    rearm()
+    window.addEventListener('focus', rearm)
+    window.addEventListener('blur', rearm)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', rearm)
+      window.removeEventListener('blur', rearm)
+      void window.api.questionOpen(!!document.querySelector('dialog[open][role="alertdialog"]'))
+    }
+  })
+
+  return {
+    get armed() { return armed },
+    rearm,
+    keydown(e: KeyboardEvent): void {
+      e.stopPropagation()
+      if (!e.isTrusted || !['Enter', ' ', 'Escape'].includes(e.key)) rearm()
+    },
+    allows(e: Event): boolean {
+      return !protectedAnswer || mayAnswer(e, armedSince, Date.now())
+    }
+  }
+}

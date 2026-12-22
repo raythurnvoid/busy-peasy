@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
-import type { Api, DataChanged } from '../shared/api'
-import { APPROVAL_ARM_MS, levelsOf, type AccessLevel, type ApprovalAnswer, type ApprovalRequest } from '../shared/approval'
+import type { Api, DataChanged, SignIn } from '../shared/api'
+import { APPROVAL_ARM_MS, levelsOf, type AccessLevel, type AccountQuestion, type ApprovalAnswer, type ApprovalRequest, type Question } from '../shared/approval'
 import { isAppOrigin } from './security'
 
 // An agent command waits this long for the page.
@@ -21,11 +21,23 @@ let lastCommand = 0
 const listening = new WeakSet<WebContents>()
 // The open prompt of askApproval. sentAt: when main last sent it to the page.
 let approval: {
-  request: ApprovalRequest
+  request: Question
   contents: WebContents
   sentAt: number
-  done(answer: ApprovalAnswer): void
+  closed: Promise<void>
+  done(answer: ApprovalAnswer | boolean): void
 } | null = null
+
+export function askingUser(): boolean {
+  return approval !== null
+}
+
+let signIn: { contents: WebContents; state: SignIn } | null = null
+
+export function notifySignIn(contents: WebContents, state: SignIn): void {
+  signIn = state && { contents, state }
+  if (!contents.isDestroyed()) contents.send('sign-in', state)
+}
 
 // Agent writes come here too (agent.ts), so Quit waits for them as well.
 export function trackWrite(write: Promise<unknown>): void {
@@ -49,12 +61,13 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
     }
     const method = api[name as keyof Api] as (...a: unknown[]) => Promise<unknown>
     const result = method(...args)
-    if (['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent'].includes(name)) trackWrite(result)
+    if (['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'removeAccount'].includes(name)) trackWrite(result)
     return result
   })
   // The page listens now: send what waited for it. A command sent before that would be lost.
   ipcMain.on('agent-ready', (event) => {
     listening.add(event.sender)
+    if (signIn?.contents === event.sender) event.sender.send('sign-in', signIn.state)
     for (const command of commands.values()) if (command.contents === event.sender && !command.sent) command.send()
   })
   // The answer to askPage. Only the page that was asked may answer.
@@ -73,9 +86,11 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
   ipcMain.on('agent-approval-answer', (event, id: unknown, answer: unknown) => {
     const origin = event.senderFrame?.origin ?? 'null'
     if (!approval || event.sender !== approval.contents || origin === 'null' || !isAppOrigin(origin, devUrl)) return
-    if (id !== approval.request.id || !levelsOf(approval.request).includes(answer as AccessLevel)) return
+    if ('kind' in approval.request) {
+      if (id !== approval.request.id || typeof answer !== 'boolean') return
+    } else if (id !== approval.request.id || !levelsOf(approval.request).includes(answer as AccessLevel)) return
     if (Date.now() - approval.sentAt < APPROVAL_ARM_MS) return
-    approval.done(answer as ApprovalAnswer)
+    approval.done(answer as ApprovalAnswer | boolean)
   })
 }
 
@@ -85,25 +100,34 @@ function sendApproval(): void {
   approval.contents.send('agent-approval', approval.request)
 }
 
-// Shows the prompt that asks the user to allow a new agent (AgentApproval.svelte) and returns the answer. null: the
-// signal closed the prompt, or the page is gone. It has no time limit and no Not now: only the user answers it. One at
-// a time: agent.ts asks in turn.
-export function askApproval(contents: WebContents, asked: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer> {
+// One protected question at a time. A password offer can arrive while the user is answering another question.
+export function askApproval(contents: WebContents, asked: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer>
+export function askApproval(contents: WebContents, asked: Omit<AccountQuestion, 'id'>, current: () => boolean): Promise<boolean | null>
+export async function askApproval(
+  contents: WebContents,
+  asked: Omit<ApprovalRequest, 'id'> | Omit<AccountQuestion, 'id'>,
+  guard: AbortSignal | (() => boolean)
+): Promise<ApprovalAnswer | boolean> {
+  while (approval) await approval.closed
+  if (contents.isDestroyed() || (typeof guard === 'function' ? !guard() : guard.aborted)) return null
+  const signal = typeof guard === 'function' ? undefined : guard
   return new Promise((resolve) => {
-    const done = (answer: ApprovalAnswer): void => {
+    const closed = Promise.withResolvers<void>()
+    const done = (answer: ApprovalAnswer | boolean): void => {
       approval = null
-      signal.removeEventListener('abort', closed)
-      contents.off('destroyed', closed)
+      signal?.removeEventListener('abort', cancel)
+      contents.off('destroyed', cancel)
       if (!contents.isDestroyed()) contents.send('agent-approval', null)
       resolve(answer)
+      // Let the caller apply the answer (such as removing the account) before checking the next question.
+      setImmediate(closed.resolve)
     }
-    const closed = (): void => {
+    const cancel = (): void => {
       done(null)
     }
-    // Its own id: a late answer to an older question of the same agent must not count.
-    approval = { request: { ...asked, id: randomUUID() }, contents, sentAt: 0, done }
-    signal.addEventListener('abort', closed)
-    contents.once('destroyed', closed)
+    approval = { request: { ...asked, id: randomUUID() }, contents, sentAt: 0, done, closed: closed.promise }
+    signal?.addEventListener('abort', cancel)
+    contents.once('destroyed', cancel)
     // A page that is not listening yet gets it on agent-approval-ready.
     sendApproval()
   })
@@ -115,7 +139,6 @@ export function askPage(contents: WebContents, name: string, args: Record<string
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       commands.delete(id)
-      // A native question ("Discard your changes?") stops the page until the user answers it.
       reject(new Error('The app did not answer. It may be starting, or waiting for the user to answer a question in its window.'))
     }, COMMAND_MS)
     const command = {
