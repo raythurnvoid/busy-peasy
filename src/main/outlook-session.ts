@@ -416,7 +416,11 @@ function openOutlook(
       parent?.off('hide', hide)
       parent?.off('show', show)
       parent?.off('restore', show)
-      if (!window.isDestroyed()) window.destroy()
+      if (!window.isDestroyed()) {
+        const focused = window.isFocused()
+        window.destroy()
+        if (focused) parent?.focus()
+      }
       if (error) reject(error)
       else resolve(token!)
     }

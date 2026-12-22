@@ -50,6 +50,7 @@ class FakeWindow extends EventEmitter {
   loadURL = vi.fn().mockResolvedValue(undefined)
   show = vi.fn()
   focus = vi.fn()
+  isFocused = vi.fn(() => false)
   hide = vi.fn()
   setBounds = vi.fn()
   getBounds = vi.fn(() => this.setBounds.mock.lastCall![0])
@@ -73,6 +74,7 @@ const email = 'me@example.com'
 
 describe('interactive Outlook', () => {
   const parent = Object.assign(new EventEmitter(), {
+    focus: vi.fn(),
     getBounds: () => ({ x: 1200, y: 0, width: 1200, height: 800 }),
     isVisible: () => true,
     isMinimized: () => false,
@@ -108,6 +110,19 @@ describe('interactive Outlook', () => {
     expect(w.getBounds()).toEqual({ x: 1500, y: 40, width: 600, height: 720 })
     w.destroy()
     await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('returns focus to main only when the sign-in window had it', async () => {
+    for (const focused of [false, true]) {
+      vi.mocked(parent.focus).mockClear()
+      const result = signInOutlook(newOutlookPartition(), parent, new AbortController().signal)
+      const w = windows.at(-1)!
+      w.isFocused.mockReturnValue(focused)
+      w.emit('close')
+      w.destroy()
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+      expect(parent.focus).toHaveBeenCalledTimes(focused ? 1 : 0)
+    }
   })
 
   it('cancels on close before the pending navigation fails', async () => {

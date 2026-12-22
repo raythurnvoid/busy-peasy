@@ -38,6 +38,9 @@
       // Main can remove the dialog before close() has returned focus.
       if (previous instanceof HTMLElement && document.activeElement === document.body)
         previous.focus()
+      // The signed-out card loses its Sign in button on success.
+      if (save && document.activeElement === document.body)
+        document.querySelector<HTMLButtonElement>('[data-add="outlook"]')?.focus()
     }
   })
 
