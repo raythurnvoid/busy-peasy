@@ -154,6 +154,19 @@ describe('sign-in', () => {
     expect(state()).toBeNull()
   })
 
+  it('runs only one removal for a row even if a second question is answered', async () => {
+    const id = upsertAccount(db, 'google', email, null, 0)
+    const slow = Promise.withResolvers<void>()
+    vi.mocked(forgetGoogle).mockReturnValueOnce(slow.promise)
+    const first = api.removeAccount(id)
+    await Promise.resolve()
+    const second = api.removeAccount(id)
+    await Promise.resolve()
+    slow.resolve()
+    expect(await Promise.all([first, second])).toEqual([true, false])
+    expect(forgetGoogle).toHaveBeenCalledOnce()
+  })
+
   it('shows Google progress while removal finishes before re-adding', async () => {
     const id = upsertAccount(db, 'google', email, null, 0)
     const slow = Promise.withResolvers<void>()

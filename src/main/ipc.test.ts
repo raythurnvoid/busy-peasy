@@ -152,6 +152,21 @@ describe('askApproval', () => {
     expect(askingUser()).toBe(false)
   })
 
+  it('clears a lost discard on reload but keeps a protected question above Microsoft', async () => {
+    const questionOpen = vi.fn()
+    registerApi({ questionOpen } as unknown as Api, 'http://localhost:5173/')
+    const contents = page()
+    const ready = ipc.on.mock.calls.findLast(([name]) => name === 'agent-ready')![1]
+    const event = { sender: contents, senderFrame: appFrame }
+    ready(event)
+    expect(questionOpen).toHaveBeenLastCalledWith(false)
+    const prompt = askApproval(contents as never, request, new AbortController().signal)
+    ready(event)
+    contents.destroy()
+    await prompt
+    expect(questionOpen).toHaveBeenLastCalledWith(true)
+  })
+
   it('drops a queued password question after removal', async () => {
     vi.useFakeTimers()
     registerApi({} as Api, 'http://localhost:5173/')

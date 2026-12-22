@@ -67,6 +67,8 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
   // The page listens now: send what waited for it. A command sent before that would be lost.
   ipcMain.on('agent-ready', (event) => {
     listening.add(event.sender)
+    // A reload closes a local discard dialog without sending its close event.
+    if (isAppOrigin(event.senderFrame?.origin ?? 'null', devUrl)) void api.questionOpen(askingUser())
     if (signIn?.contents === event.sender) event.sender.send('sign-in', signIn.state)
     for (const command of commands.values()) if (command.contents === event.sender && !command.sent) command.send()
   })

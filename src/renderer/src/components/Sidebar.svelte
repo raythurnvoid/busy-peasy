@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity'
   import type { Account, Calendar, Provider } from '../../../shared/api'
   import { labelsHint } from '../../../shared/events'
   import { formats } from '../lib/settings.svelte'
@@ -24,12 +25,13 @@
   const PROVIDER_NAMES = { outlook: 'Microsoft 365', google: 'Google' }
   const current = $derived(signIn.current)
   let actionError = $state<{ id: number; message: string } | null>(null)
-  let removing = $state<number | null>(null)
+  const removing = new SvelteSet<number>()
   let side: HTMLDivElement
 
   async function remove(account: Account): Promise<void> {
+    if (removing.has(account.id)) return
     actionError = null
-    removing = account.id
+    removing.add(account.id)
     try {
       if (await window.api.removeAccount(account.id)) {
         side.querySelector<HTMLButtonElement>(`[data-add="${account.provider}"]`)?.focus()
@@ -37,7 +39,7 @@
     } catch (e) {
       actionError = { id: account.id, message: errorMessage(e) }
     } finally {
-      removing = null
+      removing.delete(account.id)
     }
   }
 
@@ -128,7 +130,7 @@
           <span>{calendar.name}</span>
         </label>
       {/each}
-      <button class="link-btn" disabled={removing === account.id} onclick={() => remove(account)}>Remove account</button>
+      <button class="link-btn" aria-disabled={removing.has(account.id)} onclick={() => remove(account)}>Remove account</button>
       {#if actionError?.id === account.id}<div class="status warn" role="alert">{actionError.message}</div>{/if}
     </section>
   {:else}

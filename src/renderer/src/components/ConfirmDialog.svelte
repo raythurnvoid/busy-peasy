@@ -17,11 +17,14 @@
   let closing = false
 
   $effect(() => {
+    const previous = document.activeElement
     dialog.showModal()
     safe.focus()
     return () => {
       closing = true
       dialog.close()
+      // Main can remove the dialog before close() has returned focus.
+      if (previous instanceof HTMLElement && document.activeElement === document.body) previous.focus()
     }
   })
 

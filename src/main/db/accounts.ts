@@ -74,6 +74,9 @@ export function listSessions(db: Db): string[] {
   return rows.map((r) => r.session)
 }
 
+// SQLite can reuse the last deleted id. Old requests may still refer to it until this run ends.
+const lastRemoved = new WeakMap<Db, number>()
+
 // Adding an account that already exists keeps its id and calendars.
 export function upsertAccount(
   db: Db,
@@ -84,10 +87,11 @@ export function upsertAccount(
   session: string | null = null
 ): number {
   db.prepare(
-    `INSERT INTO accounts (provider, email, secret, session, created_at) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO accounts (id, provider, email, secret, session, created_at)
+     VALUES (max(?, (SELECT coalesce(max(id), 0) FROM accounts)) + 1, ?, ?, ?, ?, ?)
      ON CONFLICT (provider, email) DO UPDATE SET
        secret = COALESCE(excluded.secret, secret), session = COALESCE(excluded.session, session), status = 'ok'`
-  ).run(provider, email, secret, session, now)
+  ).run(lastRemoved.get(db) ?? 0, provider, email, secret, session, now)
   return findAccount(db, provider, email)!.id
 }
 
@@ -136,6 +140,7 @@ export function listStaleAccounts(db: Db, syncedBefore: number): { id: number; e
 
 export function deleteAccount(db: Db, id: number): void {
   db.prepare('DELETE FROM accounts WHERE id = ?').run(id)
+  lastRemoved.set(db, Math.max(lastRemoved.get(db) ?? 0, id))
 }
 
 export function listCalendars(db: Db): Calendar[] {
@@ -200,6 +205,7 @@ export function getCalendarAccount(db: Db, id: number): (CalendarSyncState & { p
 
 // Mirrors the provider's calendar list: new ones are added, gone ones removed (with their events).
 export function syncCalendarList(db: Db, accountId: number, remote: RemoteCalendar[]): void {
+  if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId)) return
   const upsert = db.prepare(
     `INSERT INTO calendars (account_id, remote_id, name, color, can_edit, is_primary, default_reminders, conference, time_zone)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -188,7 +188,7 @@ export function createApi(
   main: () => BrowserWindow
 ): Api {
   let active: { target: NonNullable<SignIn>; controller: AbortController } | null = null
-  const removingGoogle = new Set<Promise<void>>()
+  const removingGoogle = new Map<number, Promise<void>>()
 
   function cancelSignIn(): void {
     if (!active) return
@@ -204,7 +204,7 @@ export function createApi(
     let trial: string | undefined
     try {
       if (provider === 'google' && removingGoogle.size) {
-        await Promise.all(removingGoogle)
+        await Promise.all(removingGoogle.values())
         signal.throwIfAborted()
       }
       const account = accountId === undefined ? null : getAccount(db, accountId)
@@ -313,16 +313,17 @@ export function createApi(
       const row = getAccount(db, accountId)
       if (!row) return false
       const { provider, email } = row
-      if (!(await askApproval(main().webContents, { kind: 'remove', provider, email }, () => findAccount(db, provider, email)?.id === accountId))) return false
+      const current = (): boolean => !removingGoogle.has(accountId) && findAccount(db, provider, email)?.id === accountId
+      if (!(await askApproval(main().webContents, { kind: 'remove', provider, email }, current))) return false
       const account = getAccount(db, accountId)
-      if (account?.email !== email || account.provider !== provider) return false
+      if (account?.email !== email || account.provider !== provider || removingGoogle.has(accountId)) return false
       const target = active?.target
       if (target?.provider === provider && (target.accountId === accountId || target.accountId === undefined)) cancelSignIn()
       if (provider === 'google') {
         const removal = forgetGoogle(accountId, account.secret)
-        removingGoogle.add(removal)
+        removingGoogle.set(accountId, removal)
         await removal
-        removingGoogle.delete(removal)
+        removingGoogle.delete(accountId)
       }
       deleteAccount(db, accountId)
       onAccountRemoved()
