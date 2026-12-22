@@ -491,7 +491,11 @@ describe('startAgent', () => {
   it('blocks clicks, old refs, keys and delayed input during an account question only', async () => {
     start('full')
     const { token } = await allowedAgent('full')
-    const late = await call('/v1/press', { token, body: { key: 'Enter' }, beforeBody: () => (protectedQuestion = true) })
+    const late = await call('/v1/press', {
+      token,
+      body: { key: 'Enter' },
+      beforeBody: () => (protectedQuestion = true)
+    })
     expect(late.status).toBe(409)
     for (const body of [{ ref: 1 }, { name: 'Remove account' }, { name: 'Save password' }]) {
       expect((await call('/v1/click', { token, body })).status).toBe(409)

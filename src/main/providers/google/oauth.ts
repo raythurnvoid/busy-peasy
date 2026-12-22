@@ -48,20 +48,33 @@ export async function signInGoogle(
 ): Promise<GoogleTokens> {
   const verifier = randomBytes(32).toString('base64url')
   const state = randomBytes(32).toString('base64url')
-  const { code, redirectUri } = await waitForCode(state, createHash('sha256').update(verifier).digest('base64url'), client, deps, signal)
-  const tokens = await tokenRequest(deps, {
-    code,
-    client_id: client.id,
-    client_secret: client.secret,
-    code_verifier: verifier,
-    grant_type: 'authorization_code',
-    redirect_uri: redirectUri
-  }, signal)
+  const { code, redirectUri } = await waitForCode(
+    state,
+    createHash('sha256').update(verifier).digest('base64url'),
+    client,
+    deps,
+    signal
+  )
+  const tokens = await tokenRequest(
+    deps,
+    {
+      code,
+      client_id: client.id,
+      client_secret: client.secret,
+      code_verifier: verifier,
+      grant_type: 'authorization_code',
+      redirect_uri: redirectUri
+    },
+    signal
+  )
   // The consent screen lets the user untick scopes.
   const granted = (tokens.scope ?? '').split(' ')
-  if (!GOOGLE_SCOPES.every((s) => granted.includes(s))) throw new SignInError('Please allow access to your calendars.')
+  if (!GOOGLE_SCOPES.every((s) => granted.includes(s)))
+    throw new SignInError('Please allow access to your calendars.')
   const email = idTokenEmail(tokens.id_token)
-  if (!tokens.refresh_token || !tokens.access_token || !email) throw new Error('Google sign-in did not return a token')
+  if (!tokens.refresh_token || !tokens.access_token || !email) {
+    throw new SignInError(undefined, 'Incomplete Google response')
+  }
   return {
     refreshToken: tokens.refresh_token,
     accessToken: tokens.access_token,
@@ -84,14 +97,32 @@ export async function refreshGoogleToken(
   return { accessToken: tokens.access_token!, expiresAt: deps.now() + (tokens.expires_in ?? 0) * 1000 }
 }
 
-export async function revokeGoogleToken(token: string, deps: { fetch: typeof fetch }): Promise<void> {
-  await deps.fetch(REVOKE_URL, { method: 'POST', body: new URLSearchParams({ token }), signal: AbortSignal.timeout(5000) })
+export async function revokeGoogleToken(
+  token: string,
+  deps: { fetch: typeof fetch }
+): Promise<void> {
+  await deps.fetch(REVOKE_URL, {
+    method: 'POST',
+    body: new URLSearchParams({ token }),
+    signal: AbortSignal.timeout(5000)
+  })
 }
 
-async function tokenRequest(deps: { fetch: typeof fetch }, body: Record<string, string>, signal?: AbortSignal): Promise<TokenResponse> {
-  const res = await deps.fetch(TOKEN_URL, { method: 'POST', body: new URLSearchParams(body), signal })
+async function tokenRequest(
+  deps: { fetch: typeof fetch },
+  body: Record<string, string>,
+  signal?: AbortSignal
+): Promise<TokenResponse> {
+  const res = await deps.fetch(TOKEN_URL, {
+    method: 'POST',
+    body: new URLSearchParams(body),
+    signal
+  })
   const json = (await res.json()) as TokenResponse
   // invalid_grant: the refresh token was revoked or expired (7 days while the Google app is in testing).
+  if (signal && (!res.ok || !json.access_token)) {
+    throw new SignInError(undefined, `Google rejected token request (HTTP ${res.status})`)
+  }
   if (json.error === 'invalid_grant') throw new NeedsSignInError('Google sign-in needed')
   if (!res.ok || !json.access_token) throw new Error('Google token request failed: ' + (json.error ?? res.status))
   return json
@@ -128,9 +159,12 @@ function waitForCode(
       const code = url.searchParams.get('code')
       if (code) finish(null, code)
       else if (url.searchParams.get('error') === 'access_denied') onAbort()
-      else finish(new Error('Google sign-in failed'))
+      else if (url.searchParams.get('error') === 'admin_policy_enforced') {
+        finish(new SignInError(undefined, 'Google administrator policy'))
+      } else finish(new SignInError(undefined, 'Google rejected the sign-in request'))
     })
-    const onAbort = (): void => finish(new DOMException('Google sign-in was cancelled', 'AbortError'))
+    const onAbort = (): void =>
+      finish(new DOMException('Google sign-in was cancelled', 'AbortError'))
     const timer = setTimeout(onAbort, SIGN_IN_TIMEOUT)
     signal.addEventListener('abort', onAbort)
 

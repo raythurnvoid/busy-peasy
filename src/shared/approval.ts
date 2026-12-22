@@ -45,6 +45,11 @@ export const ASKING =
 // "Claude Code (2)" -> "Claude Code".
 export const baseName = (name: string): string => name.replace(/ \(\d+\)$/, '')
 
+export function rearmOnKey(e: { isTrusted: boolean; key: string }, agent: boolean): boolean {
+  // Esc cancels an account question. An agent question stays open and restarts the wait.
+  return !e.isTrusted || (e.key !== 'Enter' && e.key !== ' ' && (agent || e.key !== 'Escape'))
+}
+
 // Only the user's own click or key: an agent's click() is a script event (isTrusted false). A mouse click (detail: the
 // click count) answers at once, also the one that brings the window to the front. A key, or a click from a key
 // (detail 0), only once the window has had the focus for APPROVAL_ARM_MS. armedSince: when the window got the focus,

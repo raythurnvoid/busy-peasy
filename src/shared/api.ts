@@ -4,7 +4,12 @@
 export type Provider = 'outlook' | 'google'
 
 // null means idle. While open the button stays usable. Only outside starts ask the sidebar to scroll.
-export type SignIn = { provider: Provider; accountId?: number; reveal: boolean; error?: string } | null
+export type SignIn = {
+  provider: Provider
+  accountId?: number
+  reveal: boolean
+  error?: string
+} | null
 
 export type AccountStatus = 'ok' | 'syncing' | 'needs-sign-in' | 'error'
 

@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { NeedsSignInError } from '../../sync/scheduler'
-import { GOOGLE_SCOPES, LABELS_SCOPE, refreshGoogleToken, revokeGoogleToken, signInGoogle } from './oauth'
+import {
+  GOOGLE_SCOPES,
+  LABELS_SCOPE,
+  refreshGoogleToken,
+  revokeGoogleToken,
+  signInGoogle
+} from './oauth'
 
 const client = { id: 'cid', secret: 'secret' }
 const idToken = `x.${Buffer.from(JSON.stringify({ email: 'Me@Gmail.com' })).toString('base64url')}.sig`
@@ -73,13 +79,34 @@ describe('signInGoogle', () => {
     let response!: Promise<string>
     const openBrowser = (url: string): void => {
       const params = new URL(url).searchParams
-      response = fetch(params.get('redirect_uri') + '?error=access_denied&state=' + params.get('state')).then((res) => res.text())
+      response = fetch(
+        params.get('redirect_uri') + '?error=access_denied&state=' + params.get('state')
+      ).then((res) => res.text())
     }
-    await expect(signInGoogle(client, { openBrowser, fetch: tokenEndpoint({}), now: Date.now }, new AbortController().signal))
-      .rejects.toMatchObject({ name: 'AbortError' })
+    await expect(
+      signInGoogle(
+        client,
+        { openBrowser, fetch: tokenEndpoint({}), now: Date.now },
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
     const page = await response
     expect(page).not.toContain('Signed in')
     expect(page).toContain('return to Busy Peasy')
+  })
+
+  it('reports a policy failure without exposing the redirect data', async () => {
+    const b = browser((u) => `error=admin_policy_enforced&state=${u.searchParams.get('state')}`)
+    await expect(
+      signInGoogle(
+        client,
+        { fetch: tokenEndpoint({}), openBrowser: b.openBrowser, now: Date.now },
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({
+      message: 'Sign-in failed. Try again.',
+      reason: 'Google administrator policy'
+    })
   })
 
   it('reports a browser launch failure and closes the listener', async () => {
@@ -88,8 +115,13 @@ describe('signInGoogle', () => {
       callback = new URL(url).searchParams.get('redirect_uri')!
       throw new Error('offline')
     }
-    await expect(signInGoogle(client, { openBrowser, fetch: tokenEndpoint({}), now: Date.now }, new AbortController().signal))
-      .rejects.toThrow('open your browser')
+    await expect(
+      signInGoogle(
+        client,
+        { openBrowser, fetch: tokenEndpoint({}), now: Date.now },
+        new AbortController().signal
+      )
+    ).rejects.toThrow('open your browser')
     await expect(fetch(callback)).rejects.toThrow()
   })
 
@@ -99,7 +131,10 @@ describe('signInGoogle', () => {
       const fetch = vi.fn(async () => new Response())
       await revokeGoogleToken('fixture', { fetch })
       expect(timeout).toHaveBeenCalledWith(5000)
-      expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: timeout.mock.results[0].value }))
+      expect(fetch).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ signal: timeout.mock.results[0].value })
+      )
     } finally {
       timeout.mockRestore()
     }

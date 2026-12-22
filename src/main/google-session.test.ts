@@ -8,7 +8,8 @@ import { revokeGoogleToken, signInGoogle } from './providers/google/oauth'
 vi.hoisted(() => vi.stubEnv('MAIN_VITE_GOOGLE_CLIENT_ID', 'fixture'))
 vi.mock('./providers/google/oauth', () => ({ signInGoogle: vi.fn(), revokeGoogleToken: vi.fn() }))
 vi.mock('electron', () => ({
-  net: {}, shell: {},
+  net: {},
+  shell: {},
   safeStorage: {
     isAsyncEncryptionAvailable: async () => true,
     encryptStringAsync: vi.fn(),
@@ -24,7 +25,9 @@ describe('Google sign-in', () => {
     const db = openDb(':memory:')
     upsertAccount(db, 'google', email, null, 0)
     vi.mocked(signInGoogle).mockResolvedValueOnce({ ...result, email: 'two@example.com' })
-    await expect(addGoogle(db, new AbortController().signal, email)).rejects.toThrow('different account')
+    await expect(addGoogle(db, new AbortController().signal, email)).rejects.toThrow(
+      'different account'
+    )
     expect(listAccounts(db).map((a) => a.email)).toEqual([email])
   })
 

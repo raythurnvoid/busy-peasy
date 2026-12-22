@@ -12,7 +12,15 @@ import { openDb } from './db/db'
 import { getEvent, listProgramEvents } from './db/events'
 import { getSettings } from './db/settings'
 import { syncGoogle } from './google-session'
-import { askApproval, askingUser, askPage, notifyDataChanged, registerApi, trackWrite, writesDone } from './ipc'
+import {
+  askApproval,
+  askingUser,
+  askPage,
+  notifyDataChanged,
+  registerApi,
+  trackWrite,
+  writesDone
+} from './ipc'
 import {
   removeUnusedPartitions,
   restoreOutlookSessionCookies,
@@ -214,7 +222,8 @@ if (!app.requestSingleInstanceLock()) {
       if (quitting) return
       showMainWindow()
       const account = getAccount(db, accountId)
-      if (account?.status === 'needs-sign-in') void api.startSignIn(account.provider, account.id, 'outside')
+      if (account?.status === 'needs-sign-in')
+        void api.startSignIn(account.provider, account.id, 'outside')
     }
     const tray = createTray({
       open: showMainWindow,
@@ -255,11 +264,19 @@ if (!app.requestSingleInstanceLock()) {
         showSignInNotice(account)
       }
     })
-    api = createApi(db, scheduler, reminders, showSignedOut, showEvent, {
-      version: downloadedUpdate,
-      check: checkForUpdates,
-      install: restartAndUpdate
-    }, () => mainWindow!)
+    api = createApi(
+      db,
+      scheduler,
+      reminders,
+      showSignedOut,
+      showEvent,
+      {
+        version: downloadedUpdate,
+        check: checkForUpdates,
+        install: restartAndUpdate
+      },
+      () => mainWindow!
+    )
     registerApi(api, devUrl)
     agent = startAgent({
       api,

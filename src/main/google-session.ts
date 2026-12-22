@@ -22,8 +22,13 @@ const fetchFn = net.fetch as typeof fetch
 
 export async function addGoogle(db: Db, signal: AbortSignal, email?: string): Promise<void> {
   if (!client.id) throw new SignInError('Google sign-in is not set up in this build.')
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new SignInError('Secure storage is not available on this system.')
-  const tokens = await signInGoogle(client, { fetch: fetchFn, openBrowser: shell.openExternal, now: Date.now }, signal)
+  if (!(await safeStorage.isAsyncEncryptionAvailable()))
+    throw new SignInError('Secure storage is not available on this system.')
+  const tokens = await signInGoogle(
+    client,
+    { fetch: fetchFn, openBrowser: shell.openExternal, now: Date.now },
+    signal
+  )
   checkSignInEmail(email, tokens.email)
   const secret = await safeStorage.encryptStringAsync(tokens.refreshToken)
   signal.throwIfAborted()
@@ -67,10 +72,15 @@ async function accessToken(db: Db, accountId: number): Promise<string> {
   const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(secret))
   if (shouldReEncrypt) {
     const encrypted = await safeStorage.encryptStringAsync(result)
-    db.prepare('UPDATE accounts SET secret = ? WHERE id = ? AND secret = ?').run(encrypted, accountId, secret)
+    db.prepare('UPDATE accounts SET secret = ? WHERE id = ? AND secret = ?').run(
+      encrypted,
+      accountId,
+      secret
+    )
   }
   const fresh = await refreshGoogleToken(client, result, { fetch: fetchFn, now: Date.now })
   // A new sign-in may have installed a different token during the refresh.
-  if (accessTokens.get(accountId) === cached) accessTokens.set(accountId, { token: fresh.accessToken, expiresAt: fresh.expiresAt })
+  if (accessTokens.get(accountId) === cached)
+    accessTokens.set(accountId, { token: fresh.accessToken, expiresAt: fresh.expiresAt })
   return fresh.accessToken
 }

@@ -265,7 +265,11 @@
     })
   })
 
-  $effect(() => window.api.onSignIn((state) => (signIn.current = state)))
+  $effect(() =>
+    window.api.onSignIn((state) => {
+      signIn.current = state
+    })
+  )
 
   // Like Only Whispers: a downloaded update installs on quit anyway, and the card offers a restart now. Asked at the
   // start too: the update may have come before this page.
@@ -353,7 +357,10 @@
       quickCreate: draft !== null,
       search: search ? { text: search.ran, found: found?.length ?? null } : null,
       toast: toast?.text ?? null,
-      signIn: { running: !!signIn.current && !signIn.current.error, error: signIn.current?.error ?? null },
+      signIn: {
+        running: !!signIn.current && !signIn.current.error,
+        error: signIn.current?.error ?? null
+      },
       approval: approval ? 'Busy Peasy is waiting for the user to answer a question.' : null
     }
   }
@@ -1268,9 +1275,15 @@
   {#key approval.id}
     {@const request = approval}
     {#if 'kind' in request}
-      <ConfirmDialog question={request} onanswer={(yes) => window.api.answerAgentApproval(request.id, yes)} />
+      <ConfirmDialog
+        question={request}
+        onanswer={(yes) => window.api.answerAgentApproval(request.id, yes)}
+      />
     {:else}
-      <AgentApproval {request} onanswer={(answer) => window.api.answerAgentApproval(request.id, answer)} />
+      <AgentApproval
+        {request}
+        onanswer={(answer) => window.api.answerAgentApproval(request.id, answer)}
+      />
     {/if}
   {/key}
 {/if}

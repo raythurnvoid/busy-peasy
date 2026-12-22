@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { deleteAccount, listCalendars, setAccountStatus, syncCalendarList, upsertAccount } from '../db/accounts'
+import {
+  deleteAccount,
+  listCalendars,
+  setAccountStatus,
+  syncCalendarList,
+  upsertAccount
+} from '../db/accounts'
 import { openDb, type Db } from '../db/db'
 import { createSyncScheduler, NeedsSignInError, type SyncScheduler } from './scheduler'
 
@@ -55,11 +61,22 @@ describe('sign-in notice', () => {
     const db = openDb(':memory:')
     const id = upsertAccount(db, 'google', 'one@example.com', null, 0)
     const sync = createSyncScheduler({
-      db, now: Date.now, notify: vi.fn(), onNeedsSignIn: vi.fn(),
+      db,
+      now: Date.now,
+      notify: vi.fn(),
+      onNeedsSignIn: vi.fn(),
       syncAccount: async (account) => {
         await Promise.resolve()
         syncCalendarList(db, account.id, [
-          { remoteId: 'old', name: 'Old', color: '#000', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }
+          {
+            remoteId: 'old',
+            name: 'Old',
+            color: '#000',
+            canEdit: true,
+            isPrimary: true,
+            defaultReminders: [],
+            conference: null
+          }
         ])
       }
     })
@@ -75,8 +92,17 @@ describe('sign-in notice', () => {
     const signIn = (): number => upsertAccount(db, 'outlook', 'me@example.com', null, 0)
     signIn()
     const onNeedsSignIn = vi.fn()
-    const syncAccount = vi.fn().mockRejectedValueOnce(new NeedsSignInError('Old session')).mockResolvedValue(undefined)
-    const scheduler = createSyncScheduler({ db, now: Date.now, notify: vi.fn(), onNeedsSignIn, syncAccount })
+    const syncAccount = vi
+      .fn()
+      .mockRejectedValueOnce(new NeedsSignInError('Old session'))
+      .mockResolvedValue(undefined)
+    const scheduler = createSyncScheduler({
+      db,
+      now: Date.now,
+      notify: vi.fn(),
+      onNeedsSignIn,
+      syncAccount
+    })
     void scheduler.syncNow()
     signIn()
     await scheduler.syncNow()

@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import type { Api, DataChanged, SignIn } from '../shared/api'
-import { APPROVAL_ARM_MS, levelsOf, type AccessLevel, type AccountQuestion, type ApprovalAnswer, type ApprovalRequest, type Question } from '../shared/approval'
+import {
+  APPROVAL_ARM_MS,
+  levelsOf,
+  type AccessLevel,
+  type AccountQuestion,
+  type ApprovalAnswer,
+  type ApprovalRequest,
+  type Question
+} from '../shared/approval'
 import { isAppOrigin } from './security'
 
 // An agent command waits this long for the page.
@@ -61,14 +69,18 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
     }
     const method = api[name as keyof Api] as (...a: unknown[]) => Promise<unknown>
     const result = method(...args)
-    if (['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'removeAccount'].includes(name)) trackWrite(result)
+    if (
+      ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'removeAccount'].includes(name)
+    )
+      trackWrite(result)
     return result
   })
   // The page listens now: send what waited for it. A command sent before that would be lost.
   ipcMain.on('agent-ready', (event) => {
     listening.add(event.sender)
     // A reload closes a local discard dialog without sending its close event.
-    if (isAppOrigin(event.senderFrame?.origin ?? 'null', devUrl)) void api.questionOpen(askingUser())
+    if (isAppOrigin(event.senderFrame?.origin ?? 'null', devUrl))
+      void api.questionOpen(askingUser())
     if (signIn?.contents === event.sender) event.sender.send('sign-in', signIn.state)
     for (const command of commands.values()) if (command.contents === event.sender && !command.sent) command.send()
   })
@@ -90,7 +102,11 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
     if (!approval || event.sender !== approval.contents || origin === 'null' || !isAppOrigin(origin, devUrl)) return
     if ('kind' in approval.request) {
       if (id !== approval.request.id || typeof answer !== 'boolean') return
-    } else if (id !== approval.request.id || !levelsOf(approval.request).includes(answer as AccessLevel)) return
+    } else if (
+      id !== approval.request.id ||
+      !levelsOf(approval.request).includes(answer as AccessLevel)
+    )
+      return
     if (Date.now() - approval.sentAt < APPROVAL_ARM_MS) return
     approval.done(answer as ApprovalAnswer | boolean)
   })
@@ -103,15 +119,24 @@ function sendApproval(): void {
 }
 
 // One protected question at a time. A password offer can arrive while the user is answering another question.
-export function askApproval(contents: WebContents, asked: Omit<ApprovalRequest, 'id'>, signal: AbortSignal): Promise<ApprovalAnswer>
-export function askApproval(contents: WebContents, asked: Omit<AccountQuestion, 'id'>, current: () => boolean): Promise<boolean | null>
+export function askApproval(
+  contents: WebContents,
+  asked: Omit<ApprovalRequest, 'id'>,
+  signal: AbortSignal
+): Promise<ApprovalAnswer>
+export function askApproval(
+  contents: WebContents,
+  asked: Omit<AccountQuestion, 'id'>,
+  current: () => boolean
+): Promise<boolean | null>
 export async function askApproval(
   contents: WebContents,
   asked: Omit<ApprovalRequest, 'id'> | Omit<AccountQuestion, 'id'>,
   guard: AbortSignal | (() => boolean)
 ): Promise<ApprovalAnswer | boolean> {
   while (approval) await approval.closed
-  if (contents.isDestroyed() || (typeof guard === 'function' ? !guard() : guard.aborted)) return null
+  if (contents.isDestroyed() || (typeof guard === 'function' ? !guard() : guard.aborted))
+    return null
   const signal = typeof guard === 'function' ? undefined : guard
   return new Promise((resolve) => {
     const closed = Promise.withResolvers<void>()
@@ -127,7 +152,13 @@ export async function askApproval(
     const cancel = (): void => {
       done(null)
     }
-    approval = { request: { ...asked, id: randomUUID() }, contents, sentAt: 0, done, closed: closed.promise }
+    approval = {
+      request: { ...asked, id: randomUUID() },
+      contents,
+      sentAt: 0,
+      done,
+      closed: closed.promise
+    }
     signal?.addEventListener('abort', cancel)
     contents.once('destroyed', cancel)
     // A page that is not listening yet gets it on agent-approval-ready.

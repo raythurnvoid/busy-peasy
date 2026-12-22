@@ -147,10 +147,15 @@
             {/if}
           </p>
           {#if installVersion}
-            <button type="button" class="filled-btn" disabled={restarting || saving} onclick={() => {
-              if (dirty) discard = 'restart'
-              else void restartToUpdate()
-            }}>
+            <button
+              type="button"
+              class="filled-btn"
+              disabled={restarting || saving}
+              onclick={() => {
+                if (dirty) discard = 'restart'
+                else void restartToUpdate()
+              }}
+            >
               {restarting ? 'Restarting…' : 'Restart to update'}
             </button>
           {:else if update?.status !== 'dev'}
@@ -260,13 +265,16 @@
 </dialog>
 
 {#if discard}
-  <ConfirmDialog restart={discard === 'restart'} onanswer={(yes) => {
-    const action = discard
-    discard = null
-    if (!yes) return
-    if (action === 'restart') void restartToUpdate()
-    else onclose()
-  }} />
+  <ConfirmDialog
+    restart={discard === 'restart'}
+    onanswer={(yes) => {
+      const action = discard
+      discard = null
+      if (!yes) return
+      if (action === 'restart') void restartToUpdate()
+      else onclose()
+    }}
+  />
 {/if}
 
 <style>

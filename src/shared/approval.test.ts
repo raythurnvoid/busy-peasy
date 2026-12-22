@@ -1,9 +1,24 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { APPROVAL_ARM_MS, approvalText, ASKING, mayAnswer, refuseWhileAsking } from './approval'
+import {
+  APPROVAL_ARM_MS,
+  approvalText,
+  ASKING,
+  mayAnswer,
+  rearmOnKey,
+  refuseWhileAsking
+} from './approval'
 
 describe('mayAnswer', () => {
+  it('restarts the wait on Escape in an agent question only', () => {
+    const escape = { isTrusted: true, key: 'Escape' }
+    expect(rearmOnKey(escape, true)).toBe(true)
+    expect(rearmOnKey(escape, false)).toBe(false)
+    expect(rearmOnKey({ ...escape, key: 'Tab' }, true)).toBe(true)
+    expect(rearmOnKey({ ...escape, key: 'Enter' }, true)).toBe(false)
+  })
+
   it('never takes a script click', () => {
     expect(mayAnswer({ isTrusted: false }, 0, 10_000)).toBe(false)
     expect(mayAnswer({ isTrusted: false, detail: 1 }, 0, 10_000)).toBe(false)

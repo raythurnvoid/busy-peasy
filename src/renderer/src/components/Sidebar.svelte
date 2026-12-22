@@ -47,6 +47,15 @@
     if (current?.reveal || current?.error) node.scrollIntoView({ block: 'nearest' })
   }
 
+  async function retry(id: number): Promise<void> {
+    actionError = null
+    try {
+      await window.api.syncNow()
+    } catch (e) {
+      actionError = { id, message: errorMessage(e) }
+    }
+  }
+
   // Same limit as STALE_AFTER in src/main/db/reminders.ts.
   const STALE = 15 * 60_000
 
@@ -72,7 +81,8 @@
       class:add={id === undefined}
       data-add={id === undefined ? provider : undefined}
       onclick={() => window.api.startSignIn(provider, id)}
-    >{id === undefined ? `Add ${PROVIDER_NAMES[provider]} account` : 'Sign in'}</button>
+      >{id === undefined ? `Add ${PROVIDER_NAMES[provider]} account` : 'Sign in'}</button
+    >
     {#if here && current}
       {#if current.error}
         <div class="status extra warn" role="alert">{current.error}</div>
@@ -80,7 +90,10 @@
         <div class="status extra" role="status">Continue in the Microsoft window.</div>
       {:else}
         <div class="status extra" role="status">
-          Continue in your browser. <button class="link-btn" onclick={() => window.api.cancelSignIn()}>Cancel</button>
+          Continue in your browser. <button
+            class="link-btn"
+            onclick={() => window.api.cancelSignIn()}>Cancel</button
+          >
         </div>
       {/if}
     {/if}
@@ -110,13 +123,12 @@
           <div class="status warn">Its events may be out of date.</div>
           {@render signInButton(account.provider, account.id)}
         {:else if current?.accountId === account.id || calendars.some((c) => c.accountId === account.id && labelsHint(c, account))}
-          {#if current?.accountId !== account.id}<div class="status">Sign in again to see all event colors.</div>{/if}
+          {#if current?.accountId !== account.id}
+            <div class="status">Sign in again to see all event colors.</div>
+          {/if}
           {@render signInButton(account.provider, account.id)}
         {:else if account.status === 'error'}
-          <button class="pill-btn small" onclick={() => {
-            actionError = null
-            void window.api.syncNow().catch((e) => (actionError = { id: account.id, message: errorMessage(e) }))
-          }}>Retry</button>
+          <button class="pill-btn small" onclick={() => retry(account.id)}>Retry</button>
         {/if}
       </div>
       {#each calendars.filter((c) => c.accountId === account.id) as calendar (calendar.id)}
@@ -130,8 +142,14 @@
           <span>{calendar.name}</span>
         </label>
       {/each}
-      <button class="link-btn" aria-disabled={removing.has(account.id)} onclick={() => remove(account)}>Remove account</button>
-      {#if actionError?.id === account.id}<div class="status warn" role="alert">{actionError.message}</div>{/if}
+      <button
+        class="link-btn"
+        aria-disabled={removing.has(account.id)}
+        onclick={() => remove(account)}>Remove account</button
+      >
+      {#if actionError?.id === account.id}
+        <div class="status warn" role="alert">{actionError.message}</div>
+      {/if}
     </section>
   {:else}
     <p class="hint">Connect your calendars</p>

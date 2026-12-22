@@ -99,15 +99,32 @@ export function takeOutlookSession(db: Db, id: number): void {
   db.prepare("UPDATE accounts SET session = NULL WHERE id = ? AND status = 'needs-sign-in'").run(id)
 }
 
-export function setAccountStatus(db: Db, id: number, status: AccountStatus, error: string | null, now?: number): void {
-  db.prepare('UPDATE accounts SET status = ?, last_error = ?, last_sync_at = COALESCE(?, last_sync_at) WHERE id = ?')
-    .run(status, error, now ?? null, id)
+export function setAccountStatus(
+  db: Db,
+  id: number,
+  status: AccountStatus,
+  error: string | null,
+  now?: number
+): void {
+  db.prepare(
+    'UPDATE accounts SET status = ?, last_error = ?, last_sync_at = COALESCE(?, last_sync_at) WHERE id = ?'
+  ).run(status, error, now ?? null, id)
 }
 
 // A sign-in sets the status back to ok. A sync that started before it must not overwrite that result.
-export function finishSync(db: Db, id: number, status: AccountStatus, error: string | null, now?: number): boolean {
-  return !!db.prepare(`UPDATE accounts SET status = ?, last_error = ?, last_sync_at = COALESCE(?, last_sync_at)
-    WHERE id = ? AND status = 'syncing'`).run(status, error, now ?? null, id).changes
+export function finishSync(
+  db: Db,
+  id: number,
+  status: AccountStatus,
+  error: string | null,
+  now?: number
+): boolean {
+  return !!db
+    .prepare(
+      `UPDATE accounts SET status = ?, last_error = ?, last_sync_at = COALESCE(?, last_sync_at)
+    WHERE id = ? AND status = 'syncing'`
+    )
+    .run(status, error, now ?? null, id).changes
 }
 
 // Outlook's category colors: { name: "PresetN" }.

@@ -4,14 +4,22 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { upsertAccount } from './db/accounts'
 import { openDb, type Db } from './db/db'
-import { newOutlookPartition, removeUnusedPartitions, showOutlookWindow, signInOutlook, withOutlook } from './outlook-session'
+import {
+  newOutlookPartition,
+  removeUnusedPartitions,
+  showOutlookWindow,
+  signInOutlook,
+  withOutlook
+} from './outlook-session'
 import type { OutlookDeps } from './providers/outlook/client'
 import { OWA_APP_ID } from './providers/outlook/token'
 import { NeedsSignInError } from './sync/scheduler'
 
 const beforeSend = vi.hoisted(() => vi.fn())
 vi.mock('node:fs/promises', () => ({
-  writeFile: vi.fn().mockResolvedValue(undefined), readdir: vi.fn(), rm: vi.fn().mockResolvedValue(undefined)
+  writeFile: vi.fn().mockResolvedValue(undefined),
+  readdir: vi.fn(),
+  rm: vi.fn().mockResolvedValue(undefined)
 }))
 vi.mock('./security', () => ({
   hardenOutlookSession: vi.fn(),
@@ -109,11 +117,18 @@ describe('interactive Outlook', () => {
   })
 
   it('removes abandoned Outlook directories and saved files at startup only', async () => {
-    vi.mocked(readdir).mockResolvedValueOnce(['outlook-session.bin', 'outlook-session-ab.bin', 'outlook-session-ab.bin.tmp', 'other'] as never)
+    vi.mocked(readdir)
+      .mockResolvedValueOnce([
+        'outlook-session.bin',
+        'outlook-session-ab.bin',
+        'outlook-session-ab.bin.tmp',
+        'other'
+      ] as never)
       .mockResolvedValueOnce(['outlook', 'outlook-ab', 'other'] as never)
     await removeUnusedPartitions(['persist:outlook'])
     expect(vi.mocked(rm).mock.calls.map(([file]) => file)).toEqual([
-      join('dev-data', 'outlook-session-ab.bin'), join('dev-data', 'outlook-session-ab.bin.tmp'),
+      join('dev-data', 'outlook-session-ab.bin'),
+      join('dev-data', 'outlook-session-ab.bin.tmp'),
       join('dev-data', 'Partitions', 'outlook-ab')
     ])
   })

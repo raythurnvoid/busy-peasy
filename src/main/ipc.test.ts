@@ -132,25 +132,32 @@ describe('askApproval', () => {
     prompt.contents.destroy()
   })
 
-  it.each(['remove', 'password'] as const)('protects %s from early, wrong-page and stale answers', async (kind) => {
-    vi.useFakeTimers()
-    registerApi({} as Api, 'http://localhost:5173/')
-    const contents = page()
-    const answer = ipc.on.mock.calls.findLast(([name]) => name === 'agent-approval-answer')![1]
-    const result = askApproval(contents as never, { kind, provider: 'outlook', email: 'me@example.com' }, () => true)
-    const id = contents.send.mock.lastCall![1].id
-    const event = { sender: contents, senderFrame: appFrame }
-    answer(event, id, true)
-    expect(askingUser()).toBe(true)
-    vi.advanceTimersByTime(1000)
-    answer(event, 'previous', true)
-    answer({ ...event, sender: page() }, id, true)
-    answer(event, id, 'full')
-    expect(askingUser()).toBe(true)
-    answer(event, id, false)
-    expect(await result).toBe(false)
-    expect(askingUser()).toBe(false)
-  })
+  it.each(['remove', 'password'] as const)(
+    'protects %s from early, wrong-page and stale answers',
+    async (kind) => {
+      vi.useFakeTimers()
+      registerApi({} as Api, 'http://localhost:5173/')
+      const contents = page()
+      const answer = ipc.on.mock.calls.findLast(([name]) => name === 'agent-approval-answer')![1]
+      const result = askApproval(
+        contents as never,
+        { kind, provider: 'outlook', email: 'me@example.com' },
+        () => true
+      )
+      const id = contents.send.mock.lastCall![1].id
+      const event = { sender: contents, senderFrame: appFrame }
+      answer(event, id, true)
+      expect(askingUser()).toBe(true)
+      vi.advanceTimersByTime(1000)
+      answer(event, 'previous', true)
+      answer({ ...event, sender: page() }, id, true)
+      answer(event, id, 'full')
+      expect(askingUser()).toBe(true)
+      answer(event, id, false)
+      expect(await result).toBe(false)
+      expect(askingUser()).toBe(false)
+    }
+  )
 
   it('clears a lost discard on reload but keeps a protected question above Microsoft', async () => {
     const questionOpen = vi.fn()
@@ -174,8 +181,13 @@ describe('askApproval', () => {
     const answer = ipc.on.mock.calls.findLast(([name]) => name === 'agent-approval-answer')![1]
     let present = true
     const account = { provider: 'outlook', email: 'me@example.com' } as const
-    const remove = askApproval(contents as never, { ...account, kind: 'remove' }, () => present)
-      .then((yes) => { if (yes) present = false })
+    const remove = askApproval(
+      contents as never,
+      { ...account, kind: 'remove' },
+      () => present
+    ).then((yes) => {
+      if (yes) present = false
+    })
     const password = askApproval(contents as never, { ...account, kind: 'password' }, () => present)
     vi.advanceTimersByTime(1000)
     answer({ sender: contents, senderFrame: appFrame }, contents.send.mock.lastCall![1].id, true)

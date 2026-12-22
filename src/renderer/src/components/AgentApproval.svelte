@@ -12,7 +12,7 @@
 
   let dialog: HTMLDialogElement | undefined = $state()
   let deny: HTMLButtonElement | undefined = $state()
-  const gate = questionGate(true)
+  const gate = questionGate('agent')
   let closing = false
 
   $effect(() => {
@@ -59,17 +59,35 @@
     {/each}
   </div>
   <div class="buttons">
-    <button bind:this={deny} type="button" class="filled-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, request.upgrade ? 'read' : 'off')}
+    <button
+      bind:this={deny}
+      type="button"
+      class="filled-btn"
+      aria-disabled={!gate.armed}
+      onclick={(e) => answer(e, request.upgrade ? 'read' : 'off')}
       >{request.upgrade ? 'Keep read only' : 'Deny'}</button
     >
     {#if request.program}
-      <button type="button" class="pill-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, 'calendar')}>Allow</button>
+      <button
+        type="button"
+        class="pill-btn"
+        aria-disabled={!gate.armed}
+        onclick={(e) => answer(e, 'calendar')}>Allow</button
+      >
     {:else}
       {#if !request.upgrade}
-        <button type="button" class="pill-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, 'read')}>Allow read only</button>
+        <button
+          type="button"
+          class="pill-btn"
+          aria-disabled={!gate.armed}
+          onclick={(e) => answer(e, 'read')}>Allow read only</button
+        >
       {/if}
-      <button type="button" class="pill-btn" aria-disabled={!gate.armed} onclick={(e) => answer(e, 'full')}
-        >Allow full access</button
+      <button
+        type="button"
+        class="pill-btn"
+        aria-disabled={!gate.armed}
+        onclick={(e) => answer(e, 'full')}>Allow full access</button
       >
     {/if}
   </div>

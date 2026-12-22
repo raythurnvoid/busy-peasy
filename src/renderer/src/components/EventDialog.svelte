@@ -761,13 +761,15 @@
 </dialog>
 
 {#if discard}
-  <ConfirmDialog onanswer={(yes) => {
-    discard = false
-    if (yes) {
-      closing = true
-      dialog?.close()
-    }
-  }} />
+  <ConfirmDialog
+    onanswer={(yes) => {
+      discard = false
+      if (yes) {
+        closing = true
+        dialog?.close()
+      }
+    }}
+  />
 {/if}
 
 <style>

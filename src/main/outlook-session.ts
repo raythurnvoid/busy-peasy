@@ -9,6 +9,7 @@ import { OutlookAuthError, type OutlookDeps, type OutlookToken } from './provide
 import { syncOutlookAccount } from './providers/outlook/sync'
 import { parseOutlookToken } from './providers/outlook/token'
 import { hardenOutlookSession, OUTLOOK_PARTITION } from './security'
+import { SignInError } from './sign-in'
 import { NeedsSignInError } from './sync/scheduler'
 
 // Outlook on the web runs in its own session. We open it only to sign in or to get a fresh token,
@@ -114,7 +115,10 @@ export async function removeUnusedPartitions(keep: string[]): Promise<void> {
   const dir = join(home, 'Partitions')
   const saved = new Set(keep.map(sessionCookieFile))
   for (const name of await readdir(home)) {
-    if (/^outlook-session(?:-[a-f0-9-]+)?\.bin(?:\.tmp)?$/.test(name) && !saved.has(join(home, name))) {
+    if (
+      /^outlook-session(?:-[a-f0-9-]+)?\.bin(?:\.tmp)?$/.test(name) &&
+      !saved.has(join(home, name))
+    ) {
       await rm(join(home, name), { force: true }).catch(() => {})
     }
   }
@@ -144,12 +148,20 @@ export async function readOutlookPassword(secret: Uint8Array): Promise<OutlookPa
 }
 
 export async function offerPassword(
-  db: Db, id: number, partition: string, password: OutlookPassword, ask: (current: () => boolean) => Promise<boolean | null>
+  db: Db,
+  id: number,
+  partition: string,
+  password: OutlookPassword,
+  ask: (current: () => boolean) => Promise<boolean | null>
 ): Promise<void> {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) return
   if (!(await ask(() => getAccount(db, id)?.session === partition))) return
   const secret = await safeStorage.encryptStringAsync(JSON.stringify(password))
-  db.prepare('UPDATE accounts SET secret = ? WHERE id = ? AND session = ?').run(secret, id, partition)
+  db.prepare('UPDATE accounts SET secret = ? WHERE id = ? AND session = ?').run(
+    secret,
+    id,
+    partition
+  )
 }
 
 function captureTokens(partition: string, s: Electron.Session): void {
@@ -230,7 +242,8 @@ function showChild(parent: BrowserWindow, child: BrowserWindow): void {
   const x = Math.round(bounds.x + (bounds.width - width) / 2)
   const y = Math.round(bounds.y + (bounds.height - height) / 2)
   child.setBounds({
-    width, height,
+    width,
+    height,
     x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
     y: Math.max(area.y, Math.min(y, area.y + area.height - height))
   })
@@ -239,7 +252,10 @@ function showChild(parent: BrowserWindow, child: BrowserWindow): void {
 }
 
 export async function signInOutlook(
-  partition: string, parent: BrowserWindow, signal: AbortSignal, saved?: OutlookPassword
+  partition: string,
+  parent: BrowserWindow,
+  signal: AbortSignal,
+  saved?: OutlookPassword
 ): Promise<{ email: string; password?: OutlookPassword }> {
   try {
     signal.throwIfAborted()
@@ -411,7 +427,9 @@ function openOutlook(
       window.webContents.on('did-fail-load', (_, code, reason, _url, mainFrame) => {
         if (mainFrame && code !== -3) finish(new Error(reason))
       })
-      window.webContents.on('render-process-gone', () => finish(new Error('Microsoft window closed unexpectedly')))
+      window.webContents.on('render-process-gone', (_, details) => {
+        finish(new SignInError(undefined, `Microsoft window ${details.reason}`))
+      })
       show()
     }
     if (options.timeout) {

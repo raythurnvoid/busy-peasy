@@ -2,16 +2,28 @@
   import type { AccountQuestion } from '../../../shared/approval'
   import { questionGate } from '../lib/question.svelte'
 
-  let { question, restart = false, onanswer }: {
+  let {
+    question,
+    restart = false,
+    onanswer
+  }: {
     question?: AccountQuestion
     restart?: boolean
     onanswer: (yes: boolean) => void
   } = $props()
 
   // svelte-ignore state_referenced_locally
-  const gate = questionGate(!!question)
+  const gate = questionGate(question ? 'account' : 'discard')
   const save = $derived(question?.kind === 'password')
-  const action = $derived(save ? 'Save password' : question ? 'Remove account' : restart ? 'Discard and restart' : 'Discard changes')
+  const action = $derived(
+    save
+      ? 'Save password'
+      : question
+        ? 'Remove account'
+        : restart
+          ? 'Discard and restart'
+          : 'Discard changes'
+  )
   let dialog: HTMLDialogElement
   let safe: HTMLButtonElement
   let closing = false
@@ -24,7 +36,8 @@
       closing = true
       dialog.close()
       // Main can remove the dialog before close() has returned focus.
-      if (previous instanceof HTMLElement && document.activeElement === document.body) previous.focus()
+      if (previous instanceof HTMLElement && document.activeElement === document.body)
+        previous.focus()
     }
   })
 
@@ -66,18 +79,32 @@
     {#if question}
       <strong>{question.email}</strong>
       {#if save}
-        Busy Peasy will save your Microsoft password in encrypted form on this computer and fill it in next time.
+        Busy Peasy will save your Microsoft password in encrypted form on this computer and fill it
+        in next time.
       {:else}
-        Its calendars and reminders will leave Busy Peasy. Nothing is deleted from {question.provider === 'outlook' ? 'Microsoft' : 'Google'}.
+        Its calendars and reminders will leave Busy Peasy. Nothing is deleted from {question.provider ===
+        'outlook'
+          ? 'Microsoft'
+          : 'Google'}.
       {/if}
     {:else}
       You’ll lose your unsaved changes.
     {/if}
   </div>
   <div class="buttons">
-    <button class="pill-btn" bind:this={safe} aria-disabled={!gate.armed} onclick={(e) => answer(e, false)}
-      >{save ? 'Not now' : question ? 'Cancel' : 'Keep editing'}</button>
-    <button class="filled-btn" class:danger={!save} aria-disabled={!gate.armed} onclick={(e) => answer(e, true)}>{action}</button>
+    <button
+      class="pill-btn"
+      bind:this={safe}
+      aria-disabled={!gate.armed}
+      onclick={(e) => answer(e, false)}
+      >{save ? 'Not now' : question ? 'Cancel' : 'Keep editing'}</button
+    >
+    <button
+      class="filled-btn"
+      class:danger={!save}
+      aria-disabled={!gate.armed}
+      onclick={(e) => answer(e, true)}>{action}</button
+    >
   </div>
 </dialog>
 

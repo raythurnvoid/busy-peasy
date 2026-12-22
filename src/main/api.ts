@@ -1,5 +1,15 @@
 import { clipboard, nativeTheme, type BrowserWindow } from 'electron'
-import type { Api, CalendarEvent, EventInput, EventReminder, GuestEdit, GuestInput, Repeat, Scope, SignIn } from '../shared/api'
+import type {
+  Api,
+  CalendarEvent,
+  EventInput,
+  EventReminder,
+  GuestEdit,
+  GuestInput,
+  Repeat,
+  Scope,
+  SignIn
+} from '../shared/api'
 import { GOOGLE_COLORS } from '../shared/colors'
 import { GUEST_FLAGS, MAX_GUESTS, canChangeTime, hasOwnCall, isEmail, isInvite, isOwnSeries } from '../shared/events'
 import { MAX_REMINDER_MINUTES, MIN_ALL_DAY_MINUTES, SNOOZE_CHOICES } from '../shared/reminders'
@@ -36,7 +46,7 @@ import { getOutlookSchedule } from './providers/outlook/schedule'
 import { OWN_KEYS, type EventChange } from './providers/write'
 import type { ReminderScheduler } from './reminders'
 import { openExternal } from './security'
-import { checkSignInEmail, SignInError } from './sign-in'
+import { checkSignInEmail, signInFailure } from './sign-in'
 import type { SyncScheduler } from './sync/scheduler'
 
 // Schedule reads from its start day to the end of the synced dates at once. The sync window (WINDOW_PAST and
@@ -240,10 +250,7 @@ export function createApi(
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof Error && error.name === 'AbortError') return cancelSignIn()
-      const name = provider === 'google' ? 'Google' : 'Microsoft'
-      target.error = error instanceof SignInError
-        ? error.message
-        : `Can’t reach ${name}. Check your connection and try again.`
+      target.error = signInFailure(provider === 'google' ? 'Google' : 'Microsoft', error)
       notifySignIn(window.webContents, target)
     } finally {
       if (trial) await forgetOutlookSession(trial)
@@ -293,7 +300,8 @@ export function createApi(
     },
     startSignIn: async (provider, accountId, from) => {
       check(provider === 'google' || provider === 'outlook')
-      if (from === 'agent' && active && !active.target.error) throw new Error('The user is signing in. Try again later.')
+      if (from === 'agent' && active && !active.target.error)
+        throw new Error('The user is signing in. Try again later.')
       if (accountId !== undefined) {
         check(Number.isSafeInteger(accountId))
         if (getAccount(db, accountId)?.provider !== provider) return
@@ -313,12 +321,23 @@ export function createApi(
       const row = getAccount(db, accountId)
       if (!row) return false
       const { provider, email } = row
-      const current = (): boolean => !removingGoogle.has(accountId) && findAccount(db, provider, email)?.id === accountId
-      if (!(await askApproval(main().webContents, { kind: 'remove', provider, email }, current))) return false
+      const current = (): boolean =>
+        !removingGoogle.has(accountId) && findAccount(db, provider, email)?.id === accountId
+      if (!(await askApproval(main().webContents, { kind: 'remove', provider, email }, current)))
+        return false
       const account = getAccount(db, accountId)
-      if (account?.email !== email || account.provider !== provider || removingGoogle.has(accountId)) return false
+      if (
+        account?.email !== email ||
+        account.provider !== provider ||
+        removingGoogle.has(accountId)
+      )
+        return false
       const target = active?.target
-      if (target?.provider === provider && (target.accountId === accountId || target.accountId === undefined)) cancelSignIn()
+      if (
+        target?.provider === provider &&
+        (target.accountId === accountId || target.accountId === undefined)
+      )
+        cancelSignIn()
       if (provider === 'google') {
         const removal = forgetGoogle(accountId, account.secret)
         removingGoogle.set(accountId, removal)
