@@ -2,7 +2,12 @@ import { onMount } from 'svelte'
 import { APPROVAL_ARM_MS, mayAnswer } from '../../../shared/approval'
 
 // Account and agent questions share the same protection against scripted clicks and keys already on their way.
-export function questionGate(protectedAnswer: boolean) {
+export function questionGate(protectedAnswer: boolean): {
+  readonly armed: boolean
+  rearm(): void
+  keydown(e: KeyboardEvent): void
+  allows(e: Event): boolean
+} {
   let armedSince: number | null = null
   let armed = $state(!protectedAnswer)
   let timer: ReturnType<typeof setTimeout>
@@ -29,7 +34,9 @@ export function questionGate(protectedAnswer: boolean) {
   })
 
   return {
-    get armed() { return armed },
+    get armed() {
+      return armed
+    },
     rearm,
     keydown(e: KeyboardEvent): void {
       e.stopPropagation()

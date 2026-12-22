@@ -1,6 +1,6 @@
 import { clipboard, nativeTheme } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Api, Settings } from '../shared/api'
+import type { Api, Settings, SignIn } from '../shared/api'
 import { createApi } from './api'
 import { getAccount, listAccounts, listCalendars, listSessions, saveCategories, saveLabels, setAccountStatus, syncCalendarList, upsertAccount } from './db/accounts'
 import { openDb, type Db } from './db/db'
@@ -67,7 +67,7 @@ describe('listEvents', () => {
 
 describe('sign-in', () => {
   const email = 'one@example.com'
-  const state = () => vi.mocked(notifySignIn).mock.lastCall?.[1]
+  const state = (): SignIn | undefined => vi.mocked(notifySignIn).mock.lastCall?.[1]
   const attempts = vi.mocked(signInOutlook)
   const signedOut = (address = email): number => {
     const id = upsertAccount(db, 'outlook', address, null, 0, 'persist:outlook-' + address)
@@ -117,7 +117,9 @@ describe('sign-in', () => {
   it('takes only the signed-out session, leaving the secret and calendars', async () => {
     const id = signedOut()
     db.prepare('UPDATE accounts SET secret = ? WHERE id = ?').run(new Uint8Array([1]), id)
-    syncCalendarList(db, id, [{ remoteId: 'one', name: 'One', color: '#000', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }], 0)
+    syncCalendarList(db, id, [
+      { remoteId: 'one', name: 'One', color: '#000', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }
+    ])
     await api.startSignIn('outlook', id)
     expect(getAccount(db, id)).toMatchObject({ session: null, secret: new Uint8Array([1]) })
     expect(listCalendars(db).map((c) => c.name)).toEqual(['One'])
