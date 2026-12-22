@@ -429,7 +429,7 @@ function methods(o: AgentOptions): Record<string, Method> {
   }
 }
 
-// 32 days: a month and a clock change. Finding copies compares every pair of events, so a year would block main.
+// 32 days: a month and a clock change. It keeps one answer small: the read runs in the main process.
 const MAX_PROGRAM_RANGE = 32 * 24 * 3600_000
 
 // What programs can call, under /api/v1. Their contract is resources/program-api.md.

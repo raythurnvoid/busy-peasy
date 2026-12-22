@@ -405,6 +405,13 @@ describe('listProgramEvents', () => {
     expect(titles(T0, T0 + DAY)).toEqual(['Sync', 'Review'])
   })
 
+  it('keeps a meeting at UTC midnight next to an all-day event with the same title in another account', () => {
+    const allDay = { title: 'On call', allDay: true, startDate: '2026-11-16', endDate: '2026-11-17' }
+    upsertEvents(db, cal, [record('a', T0, T0 + DAY, allDay)], 1)
+    upsertEvents(db, workCalendar(), [record('b', T0, T0 + H, { title: 'On call' })], 1)
+    expect(listProgramEvents(db, { start: T0, end: T0 + H }).map((e) => e.allDay)).toEqual([true, false])
+  })
+
   it('returns each event of a series, with its own id', () => {
     const event = (id: string, start: number): EventRecord =>
       record(id, start, start + H, { title: 'Daily', kind: 'occurrence', seriesRemoteId: 'm', icalUid: 'uid' })
