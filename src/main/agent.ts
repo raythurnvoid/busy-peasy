@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -492,10 +492,14 @@ function allowOnlyThisUser(path: string): void {
 
 // Windows ignores the mode, and %APPDATA% can let other accounts read (seen: CodexSandboxUsers), so the file gets its
 // ACL before the secret is in it. Throws if that fails.
-// An old file gets the ACL before any write: up to 0.5.0, the PC could get the right to it (see above), and then this
-// user can only change its ACL.
+// An old file is emptied first: /reset lets others read it for a moment.
 function writePrivate(path: string, data: string | Buffer): void {
-  if (!existsSync(path)) writeFileSync(path, '', { mode: 0o600 })
+  try {
+    writeFileSync(path, '', { mode: 0o600 })
+  } catch {
+    // Up to 0.5.0, the PC could get the right to the file (see above). It is empty then, and this user can only change
+    // its ACL.
+  }
   allowOnlyThisUser(path)
   writeFileSync(path, data)
 }

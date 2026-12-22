@@ -13,6 +13,11 @@ import type { Api } from '../shared/api'
 import { ASKING, type AgentAccess, type ApprovalAnswer } from '../shared/approval'
 import { readAgentAccess, startAgent, type AgentOptions } from './agent'
 
+// Tests can watch the calls to icacls.
+vi.mock('node:child_process', async (original) => {
+  const childProcess = await original<typeof import('node:child_process')>()
+  return { ...childProcess, execFileSync: vi.fn(childProcess.execFileSync) }
+})
 // Tests can make the user name mean another account.
 vi.mock('node:os', async (original) => {
   const os = await original<typeof import('node:os')>()
@@ -715,6 +720,22 @@ describe('startAgent', () => {
     expect((await apiFile()).access).toBe('read')
     await register('a')
     for (const file of ['agent-api.json', 'agents.bin']) expect(isForUser(join(dir, file))).toBe(true)
+  })
+
+  onWindows('empties an old address file before others may read it for a moment', async () => {
+    start('read')
+    await apiFile()
+    const path = join(dir, 'agent-api.json')
+    const { execFileSync: real } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+    const atReset: string[] = []
+    vi.mocked(execFileSync).mockImplementation(((file: string, args: string[], options: object) => {
+      if (args[0] === path && args[1] === '/reset') atReset.push(readFileSync(path, 'utf8'))
+      return real(file, args, options)
+    }) as typeof execFileSync)
+    agent.setAccess('full')
+    vi.mocked(execFileSync).mockReset()
+    expect(atReset).toEqual([''])
+    expect((await apiFile()).access).toBe('full')
   })
 
   onWindows('repairs files that this user may not open', async () => {
