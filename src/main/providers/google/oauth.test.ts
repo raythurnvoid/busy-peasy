@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { NeedsSignInError } from '../../sync/scheduler'
-import { GOOGLE_SCOPES, LABELS_SCOPE, refreshGoogleToken, signInGoogle } from './oauth'
+import { GOOGLE_SCOPES, LABELS_SCOPE, refreshGoogleToken, revokeGoogleToken, signInGoogle } from './oauth'
 
 const client = { id: 'cid', secret: 'secret' }
 const idToken = `x.${Buffer.from(JSON.stringify({ email: 'Me@Gmail.com' })).toString('base64url')}.sig`
@@ -67,6 +67,42 @@ describe('signInGoogle', () => {
     await expect(
       signInGoogle(client, { fetch: fetchToken, openBrowser: b.openBrowser, now: () => 0 }, new AbortController().signal)
     ).rejects.toThrow('Please allow access to your calendars')
+  })
+
+  it('does not tell the browser that a denied request succeeded', async () => {
+    let response!: Promise<string>
+    const openBrowser = (url: string): void => {
+      const params = new URL(url).searchParams
+      response = fetch(params.get('redirect_uri') + '?error=access_denied&state=' + params.get('state')).then((res) => res.text())
+    }
+    await expect(signInGoogle(client, { openBrowser, fetch: tokenEndpoint({}), now: Date.now }, new AbortController().signal))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    const page = await response
+    expect(page).not.toContain('Signed in')
+    expect(page).toContain('return to Busy Peasy')
+  })
+
+  it('reports a browser launch failure and closes the listener', async () => {
+    let callback = ''
+    const openBrowser = async (url: string): Promise<void> => {
+      callback = new URL(url).searchParams.get('redirect_uri')!
+      throw new Error('offline')
+    }
+    await expect(signInGoogle(client, { openBrowser, fetch: tokenEndpoint({}), now: Date.now }, new AbortController().signal))
+      .rejects.toThrow('open your browser')
+    await expect(fetch(callback)).rejects.toThrow()
+  })
+
+  it('bounds remote cleanup to five seconds even when offline', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      const fetch = vi.fn(async () => new Response())
+      await revokeGoogleToken('fixture', { fetch })
+      expect(timeout).toHaveBeenCalledWith(5000)
+      expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: timeout.mock.results[0].value }))
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('stops when the user denies access', async () => {
