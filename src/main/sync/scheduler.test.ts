@@ -51,6 +51,20 @@ describe('syncAccount', () => {
 })
 
 describe('sign-in notice', () => {
+  it('ignores a failed sync from before a new sign-in and runs the queued sync', async () => {
+    const db = openDb(':memory:')
+    const signIn = (): number => upsertAccount(db, 'outlook', 'me@example.com', null, 0)
+    signIn()
+    const onNeedsSignIn = vi.fn()
+    const syncAccount = vi.fn().mockRejectedValueOnce(new NeedsSignInError('Old session')).mockResolvedValue(undefined)
+    const scheduler = createSyncScheduler({ db, now: Date.now, notify: vi.fn(), onNeedsSignIn, syncAccount })
+    void scheduler.syncNow()
+    signIn()
+    await scheduler.syncNow()
+    expect(onNeedsSignIn).not.toHaveBeenCalled()
+    expect(syncAccount).toHaveBeenCalledTimes(2)
+  })
+
   // One account whose sync always needs a sign-in. The clock is local time. calls: the `first` flag of each notice.
   // With a db: the same app data after a restart.
   function setup(db?: Db): { scheduler: SyncScheduler; db: Db; calls: boolean[]; at: (time: Date) => void } {

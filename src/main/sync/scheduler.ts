@@ -1,5 +1,5 @@
 import type { Account, DataChanged } from '../../shared/api'
-import { listAccounts, setAccountStatus } from '../db/accounts'
+import { finishSync, listAccounts, setAccountStatus } from '../db/accounts'
 import type { Db } from '../db/db'
 
 // The account must be signed in again by the user. Polls skip it until then.
@@ -52,13 +52,13 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       deps.notify({ accounts: true, calendars: false, events: false, reminders: false, settings: false })
       try {
         await deps.syncAccount(account)
-        setAccountStatus(deps.db, account.id, 'ok', null, deps.now())
+        finishSync(deps.db, account.id, 'ok', null, deps.now())
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         const needsSignIn = error instanceof NeedsSignInError
-        setAccountStatus(deps.db, account.id, needsSignIn ? 'needs-sign-in' : 'error', message)
+        const current = finishSync(deps.db, account.id, needsSignIn ? 'needs-sign-in' : 'error', message)
         console.error(`Sync failed for account ${account.id}:`, message)
-        if (needsSignIn) {
+        if (current && needsSignIn) {
           notices.set(account.id, deps.now())
           deps.onNeedsSignIn(account, true)
         }
