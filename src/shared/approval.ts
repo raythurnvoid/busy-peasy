@@ -20,7 +20,7 @@ export interface ApprovalRequest {
   twin: boolean
   trayAccess: AgentAccess
   upgrade?: boolean
-  // A program, not an agent.
+  // A program, not an agent. People see the word "app". In the code, app already means Electron's app or Busy Peasy.
   program?: true
 }
 
@@ -48,10 +48,10 @@ export function mayAnswer(e: { isTrusted: boolean; detail?: number }, armedSince
 export function approvalText(request: ApprovalRequest): { title: string; lines: string[] } {
   if (request.program) {
     const lines = [
-      'A program on this computer asks to read the titles and times of your events, from the calendars you show in Busy ' +
+      'An app on this computer asks to read the titles and times of your events, from the calendars you show in Busy ' +
         'Peasy. This covers past and future events of all those calendars, until you turn it off in the tray menu: Agents ' +
-        'and programs. It gives no guests, places or notes, no changes, and no view of the app window. The program decides ' +
-        'what it does with the titles. Allow it only if you just asked for this in that program.'
+        'and apps. It gives no guests, places or notes, no changes, and no view of the Busy Peasy window. The app decides ' +
+        'what it does with the titles. Allow it only if you just asked for this in that app.'
     ]
     if (request.twin) {
       lines.push(`"${baseName(request.name)}" is already in Busy Peasy's list. If you did not just connect it, click Deny.`)

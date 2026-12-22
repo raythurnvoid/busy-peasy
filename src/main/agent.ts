@@ -52,7 +52,7 @@ const PAGE_INPUT = new Set(['click', 'fill', 'press', 'navigate', 'openEvent', '
 const waiting = (name: string): string =>
   `Busy Peasy is waiting for the user to allow "${name}". Answer the prompt in the Busy Peasy window, then try again.`
 const turnedOff = (name: string): string =>
-  `The user turned off "${name}" in Busy Peasy. The user can change it in the tray menu: Agents and programs > ${name}.`
+  `The user turned off "${name}" in Busy Peasy. The user can change it in the tray menu: Agents and apps > ${name}.`
 const readOnly = (name: string): string =>
   `Busy Peasy gives "${name}" Read only access. The change was blocked.`
 const TOO_OLD =
@@ -432,7 +432,7 @@ function methods(o: AgentOptions): Record<string, Method> {
 // 32 days: a month and a clock change. It keeps one answer small: the read runs in the main process.
 const MAX_PROGRAM_RANGE = 32 * 24 * 3600_000
 
-// What programs can call, under /api/v1. Their contract is resources/program-api.md.
+// What programs can call, under /api/v1. Their contract is resources/app-api.md.
 function programMethods(o: AgentOptions): Record<string, Pick<Method, 'write' | 'run'>> {
   return {
     listEvents: {
@@ -680,17 +680,17 @@ export function startAgent(o: AgentOptions): {
     const denied = program && agents.find((a) => a.program && a.level === 'off' && sameName(baseName(a.name), baseName(name)))
     if (denied) {
       return send(response, 429, {
-        error: `"${denied.name}" is off in Busy Peasy. Remove it in the tray menu: Agents and programs. Then connect again.`
+        error: `"${denied.name}" is off in Busy Peasy. Remove it in the tray menu: Agents and apps. Then connect again.`
       })
     }
     // From here to the push, no await: two registers at once cannot both pass a limit.
     if (agents.filter((a) => a.level === 'pending').length >= MAX_PENDING) {
       return send(response, 429, {
-        error: 'Too many agents or programs are waiting to be allowed in Busy Peasy. The user must answer them first, in the prompt or in the tray menu: Agents and programs.'
+        error: 'Too many agents or apps are waiting to be allowed in Busy Peasy. The user must answer them first, in the prompt or in the tray menu: Agents and apps.'
       })
     }
     if (agents.length >= MAX_AGENTS) {
-      return send(response, 429, { error: `Busy Peasy has ${MAX_AGENTS} agents and programs. The user must remove one first, in the tray menu: Agents and programs.` })
+      return send(response, 429, { error: `Busy Peasy has ${MAX_AGENTS} agents and apps. The user must remove one first, in the tray menu: Agents and apps.` })
     }
     // A second agent with the same name gets " (2)", and the prompt warns. Also for "Claude Code (2)" sent on purpose.
     const twin = isTwin(name)

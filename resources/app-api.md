@@ -1,10 +1,10 @@
-# Busy Peasy Program API
+# Busy Peasy App API
 
-For programs that read the calendar. AI agents use the MCP server or the CLI (`busy-peasy.mjs`) instead. The Program API
-needs Busy Peasy 0.5.0 or newer.
+For apps and scripts that read the calendar. AI agents use the MCP server or the CLI (`busy-peasy.mjs`) instead. The App
+API needs Busy Peasy 0.5.0 or newer.
 
 Busy Peasy is a calendar app on the user's Windows PC. It syncs all their Google and Microsoft 365 calendars. Your
-program can ask to read the titles and times of the events. The user must allow it once.
+app can ask to read the titles and times of the events. The user must allow it once.
 
 ## Rules
 
@@ -63,11 +63,11 @@ Authorization: Bearer <start token>
   only after `register`, the user sees a question for a token that nobody has.
 - Store your own token in a file that only this Windows user can read. "Keep the token" below shows how in plain Node.
   Never put it in a log, a command line, a repo or a synced folder.
-- It works until the user removes your program, also after a restart of Busy Peasy. Two exceptions: it is lost if Busy
+- It works until the user removes your app, also after a restart of Busy Peasy. Two exceptions: it is lost if Busy
   Peasy closes before the user answers, and if Busy Peasy loses its own list (rare).
 - If you lose your token, register again on a click. The old entry stays until the user removes it.
 - `401`: Busy Peasy restarted a moment ago. Let the user click again.
-- `429`: the user said no to this name before, or too many programs are waiting or saved. Show the `error` text. It says
+- `429`: the user said no to this name before, or too many apps are waiting or saved. Show the `error` text. It says
   what the user can do.
 
 ## Step 4. Read events
@@ -114,7 +114,7 @@ itself tells the user about sign-in problems. So write "No events found in Busy 
 
 ## While the user has not answered
 
-- Reading is safe. Busy Peasy shows one question for each program, and a read never adds a second one. The user cannot
+- Reading is safe. Busy Peasy shows one question for each app, and a read never adds a second one. The user cannot
   close the question without an answer, and after Deny no read opens it again.
 - While your screen is open and the answer is `waiting`, you may ask every 2 seconds. This is the only exception to "at
   most once a minute". When your screen closes, stop asking.
@@ -125,11 +125,11 @@ itself tells the user about sign-in problems. So write "No events found in Busy 
 
 | What happens | Meaning | What to do |
 | --- | --- | --- |
-| No file, no connection, or wrong proof | Closed, or access is off | Show "Open Busy Peasy. If it is open, check that Agents and programs is not Off in its tray menu". Keep your token. Try again at the next normal read. Do not start the app yourself |
+| No file, no connection, or wrong proof | Closed, or access is off | Show "Open Busy Peasy. If it is open, check that Agents and apps is not Off in its tray menu". Keep your token. Try again at the next normal read. Do not start Busy Peasy yourself |
 | `hello` gives `401` | Too old | Show "Update Busy Peasy" |
 | `403` with `"code": "waiting"` | The user has not answered yet | Show "Answer the question in Busy Peasy". Ask again every 2 seconds, but only while your screen is open |
-| `403` with `"code": "denied"` | The user said no, or turned it off later | Show "Access is off. Change it in the Busy Peasy tray menu: Agents and programs". Keep the token: it works again if the user allows it there |
-| `401` on `listEvents` | Your token is unknown: the user removed your program, Busy Peasy closed before the user answered, or it lost its list | Delete the token. Show the Connect button again. **Do not register by yourself** |
+| `403` with `"code": "denied"` | The user said no, or turned it off later | Show "Access is off. Change it in the Busy Peasy tray menu: Agents and apps". Keep the token: it works again if the user allows it there |
+| `401` on `listEvents` | Your token is unknown: the user removed your app, Busy Peasy closed before the user answered, or it lost its list | Delete the token. Show the Connect button again. **Do not register by yourself** |
 | `400` | A bad value, or Busy Peasy could not read its data | Read the `error` text. Do not ask faster than normal |
 | `403` without `code` | You sent an `Origin` header, another host, or the wrong kind of token | Fix your code |
 | `404` | Unknown method | Fix your code |

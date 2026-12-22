@@ -8,7 +8,7 @@
 
 - Start dev with `env -u ELECTRON_RUN_AS_NODE pnpm dev` (Git Bash). Agent shells can inherit `ELECTRON_RUN_AS_NODE=1`
   from an Electron host, and then Electron starts as plain Node and crashes on `electron.net`. Seen 2026-11-09.
-- To check a change in the running dev app, use the agent API (README, "Agents and programs"): put `{"access":"full"}` in
+- To check a change in the running dev app, use the agent API (README, "Agents and apps"): put `{"access":"full"}` in
   `%APPDATA%\busy-peasy-dev\agent-access.json` before the start, then `node resources/busy-peasy.mjs --dev snapshot`,
   `click`, `fill`, `press`, `screenshot`. The dev data folder has no real accounts unless someone signed in there.
 - Each agent has its own token. A `--dev` call from a new agent waits for the user's answer. Name it with

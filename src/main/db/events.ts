@@ -389,7 +389,7 @@ export function listEventsInRange(db: Db, range: Range): CalendarEvent[] {
   return rows.map((row) => toEvent(row, settings))
 }
 
-// An event as programs get it (resources/program-api.md). A public contract: never change or remove a field.
+// An event as programs get it (resources/app-api.md). A public contract: never change or remove a field.
 export interface ProgramEvent {
   id: number
   title: string

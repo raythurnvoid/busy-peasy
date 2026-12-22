@@ -40,7 +40,7 @@ describe('approvalText', () => {
     expect(plain.title).toBe('Allow "Example app" to read your calendar?')
     expect(plain.lines).toHaveLength(1)
     expect(plain.lines[0]).toContain('asks to read the titles and times of your events')
-    expect(plain.lines[0]).toContain('It gives no guests, places or notes, no changes, and no view of the app window.')
+    expect(plain.lines[0]).toContain('It gives no guests, places or notes, no changes, and no view of the Busy Peasy window.')
     const { lines } = approvalText({ id: 'a', name: 'Example app (2)', twin: true, trayAccess: 'full', program: true })
     expect(lines[1]).toBe('"Example app" is already in Busy Peasy\'s list. If you did not just connect it, click Deny.')
   })

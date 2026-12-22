@@ -271,7 +271,7 @@ describe('startAgent', () => {
     for (const name of ['a', 'b', 'c']) await register(name)
     const fourth = await call('/v1/register', { body: { name: 'd' } })
     expect(fourth.status).toBe(429)
-    expect(fourth.body.error).toContain('Too many agents or programs are waiting')
+    expect(fourth.body.error).toContain('Too many agents or apps are waiting')
     expect(ask).toHaveBeenCalledOnce()
     answers[0]('off')
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
@@ -282,7 +282,7 @@ describe('startAgent', () => {
     start('full')
     for (let i = 0; i < 20; i++) await allowedAgent(i < 17 ? 'off' : 'full', `agent ${i}`)
     const response = await call('/v1/register', { body: { name: 'one more' } })
-    expect(response).toEqual({ status: 429, body: { error: 'Busy Peasy has 20 agents and programs. The user must remove one first, in the tray menu: Agents and programs.' } })
+    expect(response).toEqual({ status: 429, body: { error: 'Busy Peasy has 20 agents and apps. The user must remove one first, in the tray menu: Agents and apps.' } })
   })
 
   it('keeps allowed agents after a restart, and none from a broken file', async () => {
@@ -821,7 +821,7 @@ describe('programs', () => {
     const asked = ask.mock.calls.length
     expect(await connect('example app')).toEqual({
       status: 429,
-      body: { error: '"Example app (2)" is off in Busy Peasy. Remove it in the tray menu: Agents and programs. Then connect again.' }
+      body: { error: '"Example app (2)" is off in Busy Peasy. Remove it in the tray menu: Agents and apps. Then connect again.' }
     })
     expect(ask).toHaveBeenCalledTimes(asked)
     // Agents are not stopped by it.

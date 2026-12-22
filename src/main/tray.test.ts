@@ -29,7 +29,7 @@ const actions = (): Parameters<typeof createTray>[0] => ({
   quit: vi.fn()
 })
 const agentMenu = (): MenuItemConstructorOptions[] =>
-  lastMenu().find((item) => item.label === 'Agents and programs')!.submenu as MenuItemConstructorOptions[]
+  lastMenu().find((item) => item.label === 'Agents and apps')!.submenu as MenuItemConstructorOptions[]
 
 describe('createTray', () => {
   it('offers a sign-in for each signed-out account and says so in the tooltip', () => {
@@ -121,7 +121,7 @@ describe('createTray', () => {
       'separator',
       'Claude Code: Full access',
       'separator',
-      'Programs',
+      'Apps',
       'Example app: Read events'
     ])
     const program = agentMenu()[7].submenu as MenuItemConstructorOptions[]

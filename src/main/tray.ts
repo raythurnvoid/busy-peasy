@@ -55,7 +55,7 @@ export function createTray(actions: {
       { label: 'Open Busy Peasy', click: actions.open },
       { label: 'Sync now', click: actions.syncNow },
       {
-        label: 'Agents and programs',
+        label: 'Agents and apps',
         submenu: [
           // The tray access: the upper limit for every agent. Off also stops programs.
           ...(['off', 'read', 'full'] as const).map((access) => ({
@@ -67,7 +67,7 @@ export function createTray(actions: {
           { type: 'separator' as const },
           ...(agents.length === 0 ? [{ label: 'No agents yet', enabled: false }] : []),
           ...agents.map(entry),
-          ...(programs.length ? [{ type: 'separator' as const }, { label: 'Programs', enabled: false }] : []),
+          ...(programs.length ? [{ type: 'separator' as const }, { label: 'Apps', enabled: false }] : []),
           ...programs.map(entry)
         ]
       },
