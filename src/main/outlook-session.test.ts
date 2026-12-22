@@ -52,6 +52,7 @@ class FakeWindow extends EventEmitter {
   focus = vi.fn()
   hide = vi.fn()
   setBounds = vi.fn()
+  getBounds = vi.fn(() => this.setBounds.mock.lastCall![0])
 
   constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
     super()
@@ -96,6 +97,25 @@ describe('interactive Outlook', () => {
     w.destroy()
     await expect(result).rejects.toMatchObject({ name: 'AbortError' })
     expect(parent.listenerCount('show')).toBe(0)
+  })
+
+  it('corrects the size if Windows rescales the child on another display', async () => {
+    const result = signInOutlook(newOutlookPartition(), parent, new AbortController().signal)
+    const w = windows.at(-1)!
+    w.getBounds.mockReturnValueOnce({ width: 900, height: 1080 })
+    parent.emit('restore')
+    expect(w.setBounds).toHaveBeenCalledTimes(3)
+    expect(w.getBounds()).toEqual({ x: 1500, y: 40, width: 600, height: 720 })
+    w.destroy()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('cancels on close before the pending navigation fails', async () => {
+    const result = signInOutlook(newOutlookPartition(), parent, new AbortController().signal)
+    const w = windows.at(-1)!
+    w.emit('close')
+    w.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', '', true)
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('ends a failed main frame load but ignores a subframe', async () => {

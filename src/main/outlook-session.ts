@@ -241,12 +241,18 @@ function showChild(parent: BrowserWindow, child: BrowserWindow): void {
   const height = Math.min(720, bounds.height, area.height)
   const x = Math.round(bounds.x + (bounds.width - width) / 2)
   const y = Math.round(bounds.y + (bounds.height - height) / 2)
-  child.setBounds({
+  const target = {
     width,
     height,
     x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
     y: Math.max(area.y, Math.min(y, area.y + area.height - height))
-  })
+  }
+  child.setBounds(target)
+  // Windows can resize the child as it crosses to a display with a different scale.
+  const actual = child.getBounds()
+  if (Math.abs(actual.width - width) > 2 || Math.abs(actual.height - height) > 2) {
+    child.setBounds(target)
+  }
   child.show()
   child.focus()
 }
@@ -420,6 +426,8 @@ function openOutlook(
     listeners.add(onToken)
     window.on('closed', cancel)
     if (parent) {
+      // A pending navigation can fail between close and closed.
+      window.on('close', cancel)
       signal!.addEventListener('abort', cancel)
       parent.on('hide', hide)
       parent.on('show', show)
