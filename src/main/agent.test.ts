@@ -706,10 +706,12 @@ describe('startAgent', () => {
 
   // Like a user and a PC with the same name: icacls takes the name for the PC. Here it is the Guests group.
   const guests = '*S-1-5-32-546'
-  // What 0.5.0 left on such a PC: an empty file that this user owns, but may not open or remove.
-  const lock = (file: string): void => {
+  // What 0.5.0 left on such a PC: an empty file that this user owns, but may not open or remove. Skips the test on
+  // GitHub's Windows runners: their user, the built-in Administrator, can open it anyway.
+  const lock = (file: string, skip: (note: string) => void): void => {
     writeFileSync(join(dir, file), '')
     execFileSync('icacls', [join(dir, file), '/inheritance:r', '/grant:r', `${guests}:F`], { stdio: 'ignore' })
+    if (process.env.GITHUB_ACTIONS) skip('This user can open every file.')
     expect(() => writeFileSync(join(dir, file), '')).toThrow('EPERM')
     expect(() => rmSync(join(dir, file), { force: true })).toThrow('EPERM')
   }
@@ -738,29 +740,29 @@ describe('startAgent', () => {
     expect((await apiFile()).access).toBe('full')
   })
 
-  onWindows('repairs files that this user may not open', async () => {
-    lock('agent-api.json')
-    lock('agents.bin.tmp')
+  onWindows('repairs files that this user may not open', async ({ skip }) => {
+    lock('agent-api.json', skip)
+    lock('agents.bin.tmp', skip)
     start('read')
     await vi.waitFor(() => expect(readFileSync(join(dir, 'agent-api.json'), 'utf8')).toContain('"access": "read"'))
     await register('a')
     expect(saved()).toContain('"name":"a"')
   })
 
-  onWindows('removes an address file that this user may not open while off', () => {
-    lock('agent-api.json')
+  onWindows('removes an address file that this user may not open while off', ({ skip }) => {
+    lock('agent-api.json', skip)
     start('off')
     expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
   })
 
-  onWindows('leaves no address file and does not throw when the ACL cannot be set', async () => {
+  onWindows('leaves no address file and does not throw when the ACL cannot be set', async ({ skip }) => {
     start('read')
     await apiFile()
     // No whoami.exe and icacls.exe there.
     vi.stubEnv('SystemRoot', dir)
     agent.setAccess('full')
     expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
-    lock('agent-api.json')
+    lock('agent-api.json', skip)
     expect(() => agent.setAccess('read')).not.toThrow()
     expect(() => agent.setAccess('off')).not.toThrow()
     vi.unstubAllEnvs()
