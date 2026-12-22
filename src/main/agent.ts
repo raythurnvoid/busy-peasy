@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import type { Api, CalendarEvent, Range } from '../shared/api'
 import { ASKING, baseName, levelsOf, type AccessLevel, type AgentAccess, type ApprovalAnswer, type ApprovalRequest } from '../shared/approval'
@@ -479,16 +478,25 @@ function send(response: ServerResponse, status: number, body: unknown): void {
   response.end(JSON.stringify(body))
 }
 
-// Windows ignores the mode, and %APPDATA% can let other accounts read (seen: CodexSandboxUsers), so only this user may
-// read the file. The ACL is set on the empty file, before the secret is in it. Throws if that fails.
+// Windows: only this user may open the file. Throws if that fails. By SID, not by user name: if the PC has the same name
+// as the user, icacls gives the right to the PC.
 // /reset first: in a folder that passes nothing down, a new file gets its own entries (Administrators, SYSTEM), and
 // /inheritance:r keeps those.
+function allowOnlyThisUser(path: string): void {
+  if (process.platform !== 'win32') return
+  const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+  const sid = execFileSync(join(system, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).match(/S-1-[\d-]+/)![0]
+  execFileSync(join(system, 'icacls.exe'), [path, '/reset'], { stdio: 'ignore' })
+  execFileSync(join(system, 'icacls.exe'), [path, '/inheritance:r', '/grant:r', `*${sid}:F`], { stdio: 'ignore' })
+}
+
+// Windows ignores the mode, and %APPDATA% can let other accounts read (seen: CodexSandboxUsers), so the file gets its
+// ACL before the secret is in it. Throws if that fails.
+// An old file gets the ACL before any write: up to 0.5.0, the PC could get the right to it (see above), and then this
+// user can only change its ACL.
 function writePrivate(path: string, data: string | Buffer): void {
-  writeFileSync(path, '', { mode: 0o600 })
-  if (process.platform === 'win32') {
-    execFileSync('icacls', [path, '/reset'], { stdio: 'ignore' })
-    execFileSync('icacls', [path, '/inheritance:r', '/grant:r', `${userInfo().username}:F`], { stdio: 'ignore' })
-  }
+  if (!existsSync(path)) writeFileSync(path, '', { mode: 0o600 })
+  allowOnlyThisUser(path)
   writeFileSync(path, data)
 }
 
@@ -528,14 +536,30 @@ export function startAgent(o: AgentOptions): {
     methods: Object.fromEntries(Object.entries(table).map(([name, { about, params, write }]) => [name, { about, params, write }]))
   })
 
+  const apiFile = join(o.dir, API_FILE)
+
+  // Never throws: that would crash the app at start. A file that this user may not open needs its ACL first (see
+  // writePrivate).
+  const removeApiFile = (): void => {
+    try {
+      rmSync(apiFile, { force: true })
+    } catch {
+      try {
+        allowOnlyThisUser(apiFile)
+        rmSync(apiFile)
+      } catch {
+        // It stays, but gives no access: its server is gone, or this user cannot open it.
+      }
+    }
+  }
+
   // If the ACL cannot be set, no file: no access.
   const writeApiFile = (): void => {
-    const path = join(o.dir, API_FILE)
     const file = { url: `http://127.0.0.1:${port}`, token, access, pid: process.pid, version: o.version, cli: o.cli }
     try {
-      writePrivate(path, JSON.stringify(file, null, 2))
+      writePrivate(apiFile, JSON.stringify(file, null, 2))
     } catch {
-      rmSync(path, { force: true })
+      removeApiFile()
     }
   }
 
@@ -817,7 +841,7 @@ export function startAgent(o: AgentOptions): {
     server?.closeAllConnections()
     server?.close()
     server = null
-    rmSync(join(o.dir, API_FILE), { force: true })
+    removeApiFile()
     toAsk.length = 0
     asking?.abort.abort()
   }

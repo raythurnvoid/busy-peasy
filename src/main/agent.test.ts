@@ -13,6 +13,12 @@ import type { Api } from '../shared/api'
 import { ASKING, type AgentAccess, type ApprovalAnswer } from '../shared/approval'
 import { readAgentAccess, startAgent, type AgentOptions } from './agent'
 
+// Tests can make the user name mean another account.
+vi.mock('node:os', async (original) => {
+  const os = await original<typeof import('node:os')>()
+  return { ...os, userInfo: vi.fn(os.userInfo) }
+})
+
 let dir: string
 let api: Partial<Record<keyof Api, ReturnType<typeof vi.fn>>>
 let agent: ReturnType<typeof startAgent>
@@ -110,9 +116,19 @@ function heldAsk(): ((answer: ApprovalAnswer) => void)[] {
 
 const saved = (): string => readFileSync(join(dir, 'agents.bin'), 'utf8')
 const logText = (): string => readFileSync(join(dir, 'agent-log.jsonl'), 'utf8')
+// Windows: this user's SID, and whether the file has an entry for it. whoami by full path: Git Bash has its own.
+const userSid = (): string =>
+  execFileSync(join(process.env.SystemRoot!, 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).match(
+    /S-1-[\d-]+/
+  )![0]
+const isForUser = (path: string): boolean =>
+  execFileSync('icacls', [path, '/findsid', `*${userSid()}`], { encoding: 'utf8' }).includes(path)
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 beforeEach(() => {
+  // Also after a test that failed.
+  vi.mocked(userInfo).mockReset()
+  vi.unstubAllEnvs()
   dir = mkdtempSync(join(tmpdir(), 'busy-peasy-agent-'))
   api = { listEvents: vi.fn(async () => []), createEvent: vi.fn(async () => ({})), updateEvent: vi.fn(async () => ({})) }
   track = vi.fn()
@@ -669,8 +685,7 @@ describe('startAgent', () => {
   onWindows.each([false, true])(
     'only this user can read the token file and the agent list (bare folder: %s)',
     async (bare) => {
-      const grant = ['/inheritance:r', '/grant:r', `${userInfo().username}:F`]
-      if (bare) execFileSync('icacls', [dir, ...grant], { stdio: 'ignore' })
+      if (bare) execFileSync('icacls', [dir, '/inheritance:r', '/grant:r', `*${userSid()}:F`], { stdio: 'ignore' })
       start('read')
       await register('a')
       for (const file of ['agent-api.json', 'agents.bin']) {
@@ -679,9 +694,58 @@ describe('startAgent', () => {
         expect(acl).not.toContain('(I)')
         // One entry: this user, full control.
         expect(acl.match(/:\(\w+\)/g)).toEqual([':(F)'])
+        expect(isForUser(join(dir, file))).toBe(true)
       }
     }
   )
+
+  // Like a user and a PC with the same name: icacls takes the name for the PC. Here it is the Guests group.
+  const guests = '*S-1-5-32-546'
+  // What 0.5.0 left on such a PC: an empty file that this user owns, but may not open or remove.
+  const lock = (file: string): void => {
+    writeFileSync(join(dir, file), '')
+    execFileSync('icacls', [join(dir, file), '/inheritance:r', '/grant:r', `${guests}:F`], { stdio: 'ignore' })
+    expect(() => writeFileSync(join(dir, file), '')).toThrow('EPERM')
+    expect(() => rmSync(join(dir, file), { force: true })).toThrow('EPERM')
+  }
+
+  onWindows('gives the files to this user when the user name means another account', async () => {
+    vi.mocked(userInfo).mockReturnValue({ ...userInfo(), username: guests })
+    start('read')
+    expect((await apiFile()).access).toBe('read')
+    await register('a')
+    for (const file of ['agent-api.json', 'agents.bin']) expect(isForUser(join(dir, file))).toBe(true)
+  })
+
+  onWindows('repairs files that this user may not open', async () => {
+    lock('agent-api.json')
+    lock('agents.bin.tmp')
+    start('read')
+    await vi.waitFor(() => expect(readFileSync(join(dir, 'agent-api.json'), 'utf8')).toContain('"access": "read"'))
+    await register('a')
+    expect(saved()).toContain('"name":"a"')
+  })
+
+  onWindows('removes an address file that this user may not open while off', () => {
+    lock('agent-api.json')
+    start('off')
+    expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
+  })
+
+  onWindows('leaves no address file and does not throw when the ACL cannot be set', async () => {
+    start('read')
+    await apiFile()
+    // No whoami.exe and icacls.exe there.
+    vi.stubEnv('SystemRoot', dir)
+    agent.setAccess('full')
+    expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
+    lock('agent-api.json')
+    expect(() => agent.setAccess('read')).not.toThrow()
+    expect(() => agent.setAccess('off')).not.toThrow()
+    vi.unstubAllEnvs()
+    agent.setAccess('off')
+    expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
+  })
 })
 
 describe('programs', () => {
@@ -938,7 +1002,7 @@ describe('busy-peasy.mjs', () => {
         .split('\n')
         .filter((line) => line.includes(':('))
       expect(entries).toHaveLength(1)
-      expect(entries[0]).toContain(`${userInfo().username}:`)
+      expect(isForUser(path)).toBe(true)
       expect(entries[0]).toContain('(F)')
     }
   })
