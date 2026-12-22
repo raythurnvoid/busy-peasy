@@ -35,12 +35,12 @@ describe('approvalText', () => {
     expect(lines).toContain('The access in the tray is Read only, so every agent can only read until you change it there.')
   })
 
-  it('asks for a program only to read titles and times, and says nothing about the tray access', () => {
+  it('asks for a program only to read titles, times and guest names, and says nothing about the tray access', () => {
     const plain = approvalText({ id: 'a', name: 'Example app', twin: false, trayAccess: 'read', program: true })
     expect(plain.title).toBe('Allow "Example app" to read your calendar?')
     expect(plain.lines).toHaveLength(1)
-    expect(plain.lines[0]).toContain('asks to read the titles and times of your events')
-    expect(plain.lines[0]).toContain('It gives no guests, places or notes, no changes, and no view of the Busy Peasy window.')
+    expect(plain.lines[0]).toContain('asks to read the titles and times of your events and the names of the invited people')
+    expect(plain.lines[0]).toContain('It gives no email addresses of guests, no places or notes, no changes, and no view of the Busy Peasy window.')
     const { lines } = approvalText({ id: 'a', name: 'Example app (2)', twin: true, trayAccess: 'full', program: true })
     expect(lines[1]).toBe('"Example app" is already in Busy Peasy\'s list. If you did not just connect it, click Deny.')
   })

@@ -7,7 +7,7 @@ export const APPROVAL_ARM_MS = 1000
 
 // The access in the tray, and the level the user gives an agent.
 export type AgentAccess = 'off' | 'read' | 'full'
-// calendar: the only level of a program. It reads titles and times of events, nothing else.
+// calendar: the only level of a program. It reads titles, times and guest names of events, nothing else.
 export type AccessLevel = AgentAccess | 'calendar'
 // null: the prompt closed without an answer (the user answered in the tray or removed the agent, agent access was
 // turned off, or the app quit).
@@ -48,10 +48,11 @@ export function mayAnswer(e: { isTrusted: boolean; detail?: number }, armedSince
 export function approvalText(request: ApprovalRequest): { title: string; lines: string[] } {
   if (request.program) {
     const lines = [
-      'An app on this computer asks to read the titles and times of your events, from the calendars you show in Busy ' +
-        'Peasy. This covers past and future events of all those calendars, until you turn it off in the tray menu: Agents ' +
-        'and apps. It gives no guests, places or notes, no changes, and no view of the Busy Peasy window. The app decides ' +
-        'what it does with the titles. Allow it only if you just asked for this in that app.'
+      'An app on this computer asks to read the titles and times of your events and the names of the invited people, ' +
+        'from the calendars you show in Busy Peasy. This covers past and future events of all those calendars, until you ' +
+        'turn it off in the tray menu: Agents and apps. It gives no email addresses of guests, no places or notes, no ' +
+        'changes, and no view of the Busy Peasy window. The app decides what it does with the titles and names. Allow it ' +
+        'only if you just asked for this in that app.'
     ]
     if (request.twin) {
       lines.push(`"${baseName(request.name)}" is already in Busy Peasy's list. If you did not just connect it, click Deny.`)

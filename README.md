@@ -36,8 +36,8 @@ $ pnpm build:linux
 ### Agents and apps
 
 - **Agents** (AI helpers such as Claude Code or Codex) use the MCP server, or the CLI when MCP is not loaded. See below.
-- **Apps** (other apps and scripts, normal code with no AI) use the App API: titles and times of events, nothing else.
-  You allow each app once, in the same window. The contract, with example code, is in
+- **Apps** (other apps and scripts, normal code with no AI) use the App API: titles and times of events and
+  the names of guests, nothing else. You allow each app once, in the same window. The contract, with example code, is in
   [`resources/app-api.md`](resources/app-api.md).
 
 Agents can read and change the calendar and use the Busy Peasy window. Everything stays on this PC. An agent with Full access

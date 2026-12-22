@@ -695,7 +695,7 @@ describe('programs', () => {
   }
 
   it('asks the user once, and gives the events once allowed', async () => {
-    programEvents.mockReturnValue([{ id: 1, title: 'Sync', start: 1000, end: 1500, allDay: false }])
+    programEvents.mockReturnValue([{ id: 1, title: 'Sync', start: 1000, end: 1500, allDay: false, guests: ['Ann Lee'] }])
     ask.mockResolvedValueOnce('calendar')
     start('full')
     const { token } = await program()
@@ -707,7 +707,7 @@ describe('programs', () => {
     // Exactly the fields of the contract: no startLocal and endLocal.
     expect(await read(token)).toEqual({
       status: 200,
-      body: { result: { events: [{ id: 1, title: 'Sync', start: 1000, end: 1500, allDay: false }] } }
+      body: { result: { events: [{ id: 1, title: 'Sync', start: 1000, end: 1500, allDay: false, guests: ['Ann Lee'] }] } }
     })
     expect(programEvents).toHaveBeenCalledWith(range)
     expect(api.listEvents).not.toHaveBeenCalled()

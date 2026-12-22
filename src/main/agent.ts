@@ -19,7 +19,7 @@ import { findFreeSlots } from './free-slots'
 // tray's access is the upper limit for every agent's level. Names are labels, not identity: a program running as the
 // user can use an allowed agent's name or token, or edit agent-access.json.
 // Programs (normal code, no AI) are in the same list and register the same way, but call /api/v1, where they get only
-// titles and times of events (programMethods).
+// titles, times and guest names of events (programMethods).
 // pending: Waiting for the user's answer. It gives nothing.
 export type AgentLevel = AccessLevel | 'pending'
 

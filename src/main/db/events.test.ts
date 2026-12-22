@@ -427,10 +427,103 @@ describe('listProgramEvents', () => {
     upsertEvents(db, cal, [allDay('2026-11-15', '2026-11-16'), allDay('2026-11-16', '2026-11-17'), allDay('2027-03-28', '2027-03-29')], 1)
     const midnight = new Date(2026, 10, 16).getTime()
     expect(listProgramEvents(db, { start: midnight, end: midnight + DAY })).toEqual([
-      { id: expect.any(Number), title: '2026-11-16', start: midnight, end: midnight + DAY, allDay: true }
+      { id: expect.any(Number), title: '2026-11-16', start: midnight, end: midnight + DAY, allDay: true, guests: [] }
     ])
     const change = new Date(2027, 2, 28).getTime()
     expect(listProgramEvents(db, { start: change, end: change + H })).toMatchObject([{ start: change, end: change + 23 * H }])
+  })
+
+  describe('guests', () => {
+    const guest = (email: string, name?: string, extra: Partial<Guest> = {}): Guest => ({ email, name, response: 'accepted', ...extra })
+    const invite = (attendees: Guest[], extra: Partial<EventRecord> = {}): EventRecord =>
+      record('a', T0, T0 + H, { title: 'Sync', isOrganizer: false, response: 'accepted', attendees, ...extra })
+    const guests = (): string[] => {
+      const events = listProgramEvents(db, { start: T0, end: T0 + H })
+      expect(events).toHaveLength(1)
+      return events[0].guests
+    }
+
+    it('lists names, also of people who answered maybe or nothing, without declined guests and rooms', () => {
+      const attendees = [
+        guest('ann@x.com', ' Ann Lee '),
+        guest('bob@x.com', 'Bob Stone', { response: 'tentative' }),
+        guest('cat@x.com', 'Cat Reed', { response: 'none', optional: true }),
+        guest('dan@x.com', 'Dan Hill', { response: 'declined' }),
+        guest('room@x.com', 'Room 1', { resource: true }),
+        guest('team@group.calendar.google.com', 'Team calendar')
+      ]
+      upsertEvents(db, cal, [invite(attendees)], 1)
+      expect(guests()).toEqual(['Ann Lee', 'Bob Stone', 'Cat Reed'])
+    })
+
+    it('leaves out the user: the account address, the entry Google marks, and as organizer', () => {
+      workCalendar()
+      const attendees = [guest('ME@example.com', 'Me Myself'), guest('me@work.com', 'Me Work'), guest('alias@x.com', 'Me Alias', { self: true }), guest('ann@x.com', 'Ann Lee')]
+      upsertEvents(db, cal, [invite(attendees)], 1)
+      expect(guests()).toEqual(['Ann Lee'])
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee')], { isOrganizer: true, organizerEmail: 'alias@x.com', organizerName: 'Me Alias' })], 2)
+      expect(guests()).toEqual(['Ann Lee'])
+    })
+
+    it('keeps the owner of a shared calendar, whom Google marks as self there', () => {
+      db.prepare('UPDATE calendars SET is_primary = 0').run()
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee', { self: true }), guest('bob@x.com', 'Bob Stone')], { isOrganizer: true, organizerEmail: 'ann@x.com' })], 1)
+      expect(guests()).toEqual(['Ann Lee', 'Bob Stone'])
+    })
+
+    it('puts the organizer first, also one who is not in the list', () => {
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee'), guest('boss@x.com', 'Boss Hart', { organizer: true })], { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart' })], 1)
+      expect(guests()).toEqual(['Boss Hart', 'Ann Lee'])
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee')], { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart' })], 2)
+      expect(guests()).toEqual(['Boss Hart', 'Ann Lee'])
+      // A hidden guest list.
+      upsertEvents(db, cal, [invite([], { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart', attendeesOmitted: true })], 3)
+      expect(guests()).toEqual(['Boss Hart'])
+    })
+
+    it('shows no organizer for an event without guests, or when a calendar organizes it', () => {
+      upsertEvents(db, cal, [invite([], { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart' })], 1)
+      expect(guests()).toEqual([])
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee')], { organizerEmail: 'h@group.v.calendar.google.com', organizerName: 'Holidays' })], 2)
+      expect(guests()).toEqual(['Ann Lee'])
+    })
+
+    it('never gives an email address or a part of one', () => {
+      const attendees = [
+        guest('ann.lee@x.com', 'ann.lee@x.com'),
+        guest('Bob.Stone@x.com', 'bob.stone'),
+        guest('cat@x.com', 'Cat Reed (cat@x.com)'),
+        guest('dan@x.com', 'x.com'),
+        guest('eve@x.com'),
+        guest('fay@x.com', 'Fay Moss')
+      ]
+      const organizer = { organizerEmail: 'boss@x.com', organizerName: "'boss@x.com'" }
+      upsertEvents(db, cal, [invite(attendees, organizer)], 1)
+      expect(guests()).toEqual(['Fay Moss'])
+    })
+
+    it('takes a missing name from other events, but only for a guest of this one, and never an address', () => {
+      const other = (id: string, attendees: Guest[]): EventRecord => record(id, T0 + DAY, T0 + DAY + H, { attendees })
+      upsertEvents(db, workCalendar(), [other('b', [guest('Ann@x.com', 'Ann Lee'), guest('zed@x.com', 'Zed Other'), guest('bob@x.com', 'bob'), guest('cat@x.com', 'cat@x.com')])], 1)
+      upsertEvents(db, cal, [invite([guest('ann@x.com'), guest('bob@x.com'), guest('cat@x.com')])], 1)
+      expect(guests()).toEqual(['Ann Lee'])
+    })
+
+    it('gives each name once, at most 50, and keeps the organizer', () => {
+      const many = Array.from({ length: 60 }, (_, i) => guest(`p${i}@x.com`, `Person ${i}`))
+      const twice = guest('second@x.com', 'Person 0')
+      upsertEvents(db, cal, [invite([twice, ...many], { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart' })], 1)
+      const names = guests()
+      expect(names.slice(0, 3)).toEqual(['Boss Hart', 'Person 0', 'Person 1'])
+      expect(names).toHaveLength(50)
+    })
+
+    it('joins the guests of all copies, each person once, without who declined in one of them', () => {
+      upsertEvents(db, cal, [invite([guest('ann@x.com', 'Ann Lee'), guest('dan@x.com', 'Dan Hill', { response: 'none' })])], 1)
+      const work = [guest('ann@x.com', 'Lee, Ann'), guest('bob@x.com', 'Bob Stone'), guest('dan@x.com', 'Dan Hill', { response: 'declined' })]
+      upsertEvents(db, workCalendar(), [invite(work, { organizerEmail: 'boss@x.com', organizerName: 'Boss Hart' })], 1)
+      expect(guests()).toEqual(['Boss Hart', 'Ann Lee', 'Bob Stone'])
+    })
   })
 })
 

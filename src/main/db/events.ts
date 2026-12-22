@@ -397,6 +397,50 @@ export interface ProgramEvent {
   start: number
   end: number
   allDay: boolean
+  // Names of the other people, organizer first. Never an email address.
+  guests: string[]
+}
+
+const MAX_GUEST_NAMES = 50
+
+// null also for an email address or a part of one: calendars store those as names too.
+function realName(name: string | null | undefined, email: string): string | null {
+  const text = name?.trim() ?? ''
+  return text && !text.includes('@') && !email.toLowerCase().split('@').includes(text.toLowerCase()) ? text : null
+}
+
+type GuestsRow = Pick<EventRow, 'attendees' | 'attendees_omitted' | 'organizer_email' | 'organizer_name' | 'is_organizer'> & {
+  is_primary: number
+}
+
+// The names for ProgramEvent.guests, from all copies of the meeting: one copy can miss guests or names. own: the
+// addresses of the user's accounts. known: names from other events, as Google often sends only the address.
+function guestNames(copies: GuestsRow[], own: Set<string>, known: Map<string, string>): string[] {
+  // The user, and who declined in any copy.
+  const out = new Set(own)
+  const organizers: Pick<Guest, 'email' | 'name'>[] = []
+  const guests: Guest[] = []
+  for (const r of copies) {
+    const listed = JSON.parse(r.attendees) as Guest[]
+    // An event without guests has no organizer to show: that is only the calendar's owner.
+    if (r.organizer_email && (listed.length > 0 || r.attendees_omitted)) {
+      organizers.push({ email: r.organizer_email, name: r.organizer_name ?? undefined })
+      // Another address of the user. Only in the primary calendar: in a shared one it is the calendar's owner.
+      if (r.is_organizer && r.is_primary) out.add(r.organizer_email.toLowerCase())
+    }
+    for (const g of listed) {
+      if (g.response === 'declined' || (g.self && r.is_primary)) out.add(g.email.toLowerCase())
+      if (!g.resource) guests.push(g)
+    }
+  }
+  const names = new Map<string, string>()
+  for (const { email, name } of [...organizers, ...guests]) {
+    const key = email.toLowerCase()
+    if (out.has(key) || names.has(key) || !isPerson(key)) continue
+    const found = realName(name, key) ?? known.get(key)
+    if (found) names.set(key, found)
+  }
+  return [...new Set(names.values())].slice(0, MAX_GUEST_NAMES)
 }
 
 // The events that touch the range, for programs. Unlike listEventsInRange: exact, without cancelled and declined
@@ -404,7 +448,8 @@ export interface ProgramEvent {
 export function listProgramEvents(db: Db, range: Range): ProgramEvent[] {
   const rows = db
     .prepare(
-      `SELECT e.id, c.account_id, e.ical_uid, e.title, e.start_utc, e.end_utc, e.all_day, e.start_date, e.end_date
+      `SELECT e.id, c.account_id, e.ical_uid, e.title, e.start_utc, e.end_utc, e.all_day, e.start_date, e.end_date,
+         e.attendees, e.attendees_omitted, e.organizer_email, e.organizer_name, e.is_organizer, c.is_primary
        FROM events e JOIN calendars c ON c.id = e.calendar_id
        WHERE e.start_utc < ? AND e.end_utc > ?
          AND e.kind != 'master' AND e.cancelled = 0 AND e.response != 'declined' AND c.visible = 1
@@ -413,7 +458,8 @@ export function listProgramEvents(db: Db, range: Range): ProgramEvent[] {
     .all(range.end + ALL_DAY_SLACK, range.start - ALL_DAY_SLACK) as unknown as (Pick<
     EventRow,
     'id' | 'ical_uid' | 'title' | 'start_utc' | 'end_utc' | 'all_day' | 'start_date' | 'end_date'
-  > & { account_id: number })[]
+  > &
+    GuestsRow & { account_id: number })[]
   const inRange = rows
     .map((r) => ({
       ...r,
@@ -422,8 +468,18 @@ export function listProgramEvents(db: Db, range: Range): ProgramEvent[] {
     }))
     // The first check on start also keeps an event with no length at the start of the range.
     .filter((r) => r.start < range.end && (r.start >= range.start || r.end > range.start))
+  const own = new Set((db.prepare('SELECT lower(email) AS email FROM accounts').all() as { email: string }[]).map((a) => a.email))
+  const known = new Map<string, string>()
+  const people = db.prepare('SELECT email, name FROM people WHERE name IS NOT NULL ORDER BY last_seen').all()
+  for (const { email, name } of people as { email: string; name: string }[]) {
+    const real = realName(name, email)
+    if (real) known.set(email, real)
+  }
   return groupCopies(inRange)
-    .map(([r]) => ({ id: r.id, title: r.title, start: r.start, end: r.end, allDay: r.all_day === 1 }))
+    .map((copies) => {
+      const [r] = copies
+      return { id: r.id, title: r.title, start: r.start, end: r.end, allDay: r.all_day === 1, guests: guestNames(copies, own, known) }
+    })
     .sort((a, b) => a.start - b.start || a.id - b.id)
 }
 

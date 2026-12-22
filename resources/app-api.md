@@ -4,7 +4,7 @@ For apps and scripts that read the calendar. AI agents use the MCP server or the
 API needs Busy Peasy 0.5.0 or newer.
 
 Busy Peasy is a calendar app on the user's Windows PC. It syncs all their Google and Microsoft 365 calendars. Your
-app can ask to read the titles and times of the events. The user must allow it once.
+app can ask to read the titles and times of the events, and the names of the guests. The user must allow it once.
 
 ## Rules
 
@@ -78,9 +78,10 @@ Authorization: Bearer <your own token>
 {"start": 1797951600000, "end": 1798038000000}
 
 200 {"result": {"events": [
-  {"id": 4182, "title": "Design review", "start": 1797949800000, "end": 1797953400000, "allDay": false},
-  {"id": 4190, "title": "Weekly sync",   "start": 1797955200000, "end": 1797957000000, "allDay": false},
-  {"id": 3977, "title": "Company holiday", "start": 1797980400000, "end": 1798066800000, "allDay": true}
+  {"id": 4182, "title": "Design review", "start": 1797949800000, "end": 1797953400000, "allDay": false,
+   "guests": ["Ann Lee", "Bob Stone"]},
+  {"id": 4190, "title": "Weekly sync", "start": 1797955200000, "end": 1797957000000, "allDay": false, "guests": []},
+  {"id": 3977, "title": "Company holiday", "start": 1797980400000, "end": 1798066800000, "allDay": true, "guests": []}
 ]}}
 ```
 
@@ -100,7 +101,12 @@ What you get:
   day. Show only the date.
 - **Repeated events**: one entry for each time it happens, each with its own `id`.
 - **The same meeting in two calendars** comes once: same start, and the same calendar UID or, across two accounts, the
-  same title.
+  same title. `guests` then has the names from all copies.
+- **`guests`** is a list of names, as plain text: the organizer first, then the other people. It leaves out the user,
+  people who declined, rooms, and people whose name Busy Peasy does not know. It never has an email address or a part of
+  one. Each name comes once, and there are at most 50 for each event.
+- **An empty `guests` list is normal**: the event has no guests, or no name is known. Google calendars often give only the
+  email address of a guest. So names are only hints: some can be missing. Do not count them, and do not show "no guests".
 - **Not in the list**: cancelled events, events the user declined, and calendars the user hides in Busy Peasy. Invites
   with no answer yet, or "maybe", are in the list.
 - `title` can be empty. Show "(No title)".
