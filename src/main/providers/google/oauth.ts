@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { createServer } from 'node:http'
-import { SignInError } from '../../sign-in'
+import { createServer, type ServerResponse } from 'node:http'
+import { safeSignInError, SignInError } from '../../sign-in'
 import { NeedsSignInError } from '../../sync/scheduler'
 
 // Google sign-in for installed apps: system browser + loopback redirect + PKCE.
@@ -17,8 +17,22 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 const SIGN_IN_TIMEOUT = 5 * 60_000
 
-const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>Busy Peasy</title>
-<body style="font:16px system-ui;margin:4rem;text-align:center">You can close this tab and return to Busy Peasy.</body>`
+function resultPage(message: string, retry: boolean): string {
+  const text = message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Busy Peasy</title>
+<style>
+body { margin:0; min-height:100vh; display:grid; place-items:center; background:#f6efe3; color:#2a1e16; font:18px/1.5 Georgia,serif }
+main { max-width:32rem; margin:2rem; text-align:center; overflow-wrap:anywhere }
+strong { color:#b5590c; letter-spacing:.12em; text-transform:uppercase; font-size:14px }
+h1 { font-size:26px; line-height:1.3; margin:1rem 0 .5rem }
+@media (prefers-color-scheme:dark) {
+  body { background:#1c150f; color:#f1e6d3 }
+  strong { color:#f6a55a }
+}
+</style>
+<main><strong>Busy Peasy</strong><h1>${text}</h1>
+${retry ? 'Go back to Busy Peasy to try again.' : 'You can close this tab.'}</main></html>`
+}
 
 export interface GoogleClient {
   id: string
@@ -41,22 +55,14 @@ interface TokenResponse {
   error?: string
 }
 
-export async function signInGoogle(
+async function exchangeCode(
   client: GoogleClient,
-  deps: { fetch: typeof fetch; openBrowser(url: string): Promise<void> | void; now(): number },
-  signal: AbortSignal,
-  loginHint?: string
+  deps: { fetch: typeof fetch; now(): number },
+  code: string,
+  redirectUri: string,
+  verifier: string,
+  signal: AbortSignal
 ): Promise<GoogleTokens> {
-  const verifier = randomBytes(32).toString('base64url')
-  const state = randomBytes(32).toString('base64url')
-  const { code, redirectUri } = await waitForCode(
-    state,
-    createHash('sha256').update(verifier).digest('base64url'),
-    client,
-    deps,
-    signal,
-    loginHint
-  )
   const tokens = await tokenRequest(
     deps,
     {
@@ -140,43 +146,84 @@ function idTokenEmail(idToken: string | undefined): string | null {
   }
 }
 
-function waitForCode(
-  state: string,
-  challenge: string,
+export async function signInGoogle(
   client: GoogleClient,
-  deps: { openBrowser(url: string): Promise<void> | void },
-  signal: AbortSignal,
+  deps: {
+    fetch: typeof fetch
+    openBrowser(url: string): Promise<void> | void
+    now(): number
+    save(tokens: GoogleTokens, signal: AbortSignal): Promise<void>
+  },
+  cancel: AbortSignal,
   loginHint?: string
-): Promise<{ code: string; redirectUri: string }> {
-  signal.throwIfAborted()
+): Promise<void> {
+  cancel.throwIfAborted()
+  const verifier = randomBytes(32).toString('base64url')
+  const state = randomBytes(32).toString('base64url')
+  const timeout = new AbortController()
+  const signal = AbortSignal.any([cancel, timeout.signal])
   return new Promise((resolve, reject) => {
     let redirectUri = ''
-    const server = createServer((req, res) => {
+    let response: ServerResponse | undefined
+    let done = false
+    const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (req.method !== 'GET' || url.pathname !== '/callback' || url.searchParams.get('state') !== state) {
+      if (
+        done ||
+        response ||
+        req.method !== 'GET' ||
+        url.pathname !== '/callback' ||
+        url.searchParams.get('state') !== state
+      ) {
         res.writeHead(404).end()
         return
       }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" })
-      res.end(DONE_PAGE)
+      // Only the first matching callback can save. Keep its page waiting through the save.
+      response = res
       const code = url.searchParams.get('code')
-      if (code) finish(null, code)
-      else if (url.searchParams.get('error') === 'access_denied') onAbort()
-      else if (url.searchParams.get('error') === 'admin_policy_enforced') {
-        finish(new SignInError(undefined, 'Google administrator policy'))
-      } else finish(new SignInError(undefined, 'Google rejected the sign-in request'))
+      if (!code) {
+        const error = url.searchParams.get('error')
+        if (error === 'access_denied') return onAbort()
+        const reason =
+          error === 'admin_policy_enforced'
+            ? 'Google administrator policy'
+            : 'Google rejected the sign-in request'
+        return finish(new SignInError(undefined, reason))
+      }
+      try {
+        const tokens = await exchangeCode(client, deps, code, redirectUri, verifier, signal)
+        signal.throwIfAborted()
+        await deps.save(tokens, signal)
+        finish(null, tokens.email)
+      } catch (error) {
+        finish(error)
+      }
     })
     const onAbort = (): void =>
       finish(new DOMException('Google sign-in was cancelled', 'AbortError'))
-    const timer = setTimeout(onAbort, SIGN_IN_TIMEOUT)
+    const timer = setTimeout(() => timeout.abort(), SIGN_IN_TIMEOUT)
     signal.addEventListener('abort', onAbort)
 
-    function finish(error: Error | null, code?: string | null): void {
+    function finish(error: unknown, email?: string): void {
+      if (done) return
+      done = true
       clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
       server.close()
-      if (error) reject(error)
-      else resolve({ code: code!, redirectUri })
+      if (response) {
+        response.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+          'Cache-Control': 'no-store',
+          Connection: 'close'
+        })
+        if (email) response.end(resultPage(`${email} is connected.`, false))
+        else if (error instanceof Error && error.name === 'AbortError')
+          response.end(resultPage('Sign-in was cancelled.', false))
+        else response.end(resultPage(safeSignInError('Google', error).message, true))
+      }
+      if (email) resolve()
+      else reject(error)
     }
 
     server.on('error', (error) => finish(error))
@@ -191,7 +238,7 @@ function waitForCode(
         redirect_uri: redirectUri,
         response_type: 'code',
         scope: [...GOOGLE_SCOPES, LABELS_SCOPE, 'openid', 'email'].join(' '),
-        code_challenge: challenge,
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
         code_challenge_method: 'S256',
         state,
         access_type: 'offline',
@@ -202,7 +249,7 @@ function waitForCode(
       try {
         await deps.openBrowser(auth.toString())
       } catch {
-        finish(new SignInError('Couldn’t open your browser. Try again.'))
+        if (!response) finish(new SignInError('Couldn’t open your browser. Try again.'))
       }
     })
   })

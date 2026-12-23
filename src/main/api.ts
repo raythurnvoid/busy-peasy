@@ -257,6 +257,15 @@ export function createApi(
       target.error = signInFailure(provider === 'google' ? 'Google' : 'Microsoft', error)
       notifySignIn(window.webContents, target)
     } finally {
+      if (provider === 'google' && !signal.aborted) {
+        if (window.isMinimized()) window.restore()
+        window.show()
+        window.focus()
+        if (!window.isFocused()) {
+          window.flashFrame(true)
+          window.once('focus', () => window.flashFrame(false))
+        }
+      }
       if (trial) await forgetOutlookSession(trial)
     }
   }

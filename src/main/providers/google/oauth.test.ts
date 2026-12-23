@@ -13,19 +13,28 @@ const client = { id: 'cid', secret: 'secret' }
 const idToken = `x.${Buffer.from(JSON.stringify({ email: 'Me@Gmail.com' })).toString('base64url')}.sig`
 
 // Plays the browser: opens the auth URL by calling our loopback redirect, like Google would.
-function browser(respond: (auth: URL) => string): { openBrowser(url: string): void; auth: Promise<URL> } {
+function browser(respond: (auth: URL) => string): {
+  openBrowser(url: string): void
+  auth: Promise<URL>
+  page: Promise<string>
+  save(): Promise<void>
+} {
+  const page = Promise.withResolvers<string>()
   let resolve: (u: URL) => void
   const auth = new Promise<URL>((r) => (resolve = r))
   return {
     auth,
-    openBrowser(url) {
+    page: page.promise,
+    save: vi.fn(async () => {}),
+    openBrowser(url: string) {
       const u = new URL(url)
       resolve(u)
       void (async () => {
         // A request with a wrong state must be ignored.
         const wrong = await fetch(`${u.searchParams.get('redirect_uri')}?code=evil&state=nope`)
         expect(wrong.status).toBe(404)
-        await fetch(`${u.searchParams.get('redirect_uri')}?${respond(u)}`)
+        const result = await fetch(`${u.searchParams.get('redirect_uri')}?${respond(u)}`)
+        page.resolve(await result.text())
       })()
     }
   }
@@ -47,7 +56,7 @@ describe('signInGoogle', () => {
     await expect(
       signInGoogle(
         client,
-        { fetch: tokenEndpoint({}), openBrowser: b.openBrowser, now: Date.now },
+        { fetch: tokenEndpoint({}), ...b, now: Date.now },
         new AbortController().signal,
         hint
       )
@@ -57,15 +66,22 @@ describe('signInGoogle', () => {
     expect(searchParams.get('prompt')).toBe(prompt)
   })
 
-  it('uses PKCE and state, and returns the refresh token and email', async () => {
+  it('uses PKCE and state, and saves the refresh token and email', async () => {
     const seen: URLSearchParams[] = []
     const b = browser((u) => `code=c1&state=${u.searchParams.get('state')}`)
     const fetchToken = tokenEndpoint(
       { access_token: 'at', refresh_token: 'rt', expires_in: 3600, id_token: idToken, scope: GOOGLE_SCOPES.join(' ') },
       seen
     )
-    const tokens = await signInGoogle(client, { fetch: fetchToken, openBrowser: b.openBrowser, now: () => 0 }, new AbortController().signal)
-    expect(tokens).toEqual({ refreshToken: 'rt', accessToken: 'at', expiresAt: 3600_000, email: 'me@gmail.com' })
+    await signInGoogle(
+      client,
+      { fetch: fetchToken, ...b, now: () => 0 },
+      new AbortController().signal
+    )
+    expect(b.save).toHaveBeenCalledWith(
+      { refreshToken: 'rt', accessToken: 'at', expiresAt: 3600_000, email: 'me@gmail.com' },
+      expect.any(AbortSignal)
+    )
     const auth = await b.auth
     expect(auth.searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)
     expect(auth.searchParams.get('code_challenge_method')).toBe('S256')
@@ -79,8 +95,8 @@ describe('signInGoogle', () => {
     const b = browser((u) => `code=c1&state=${u.searchParams.get('state')}`)
     const fetchToken = tokenEndpoint({ access_token: 'at', refresh_token: 'rt', id_token: idToken, scope: GOOGLE_SCOPES.join(' ') })
     await expect(
-      signInGoogle(client, { fetch: fetchToken, openBrowser: b.openBrowser, now: () => 0 }, new AbortController().signal)
-    ).resolves.toMatchObject({ refreshToken: 'rt' })
+      signInGoogle(client, { fetch: fetchToken, ...b, now: () => 0 }, new AbortController().signal)
+    ).resolves.toBeUndefined()
     const scopes = (await b.auth).searchParams.get('scope')!.split(' ')
     expect(scopes).toContain(LABELS_SCOPE)
   })
@@ -89,28 +105,10 @@ describe('signInGoogle', () => {
     const b = browser((u) => `code=c1&state=${u.searchParams.get('state')}`)
     const fetchToken = tokenEndpoint({ access_token: 'at', refresh_token: 'rt', id_token: idToken, scope: GOOGLE_SCOPES[1] })
     await expect(
-      signInGoogle(client, { fetch: fetchToken, openBrowser: b.openBrowser, now: () => 0 }, new AbortController().signal)
+      signInGoogle(client, { fetch: fetchToken, ...b, now: () => 0 }, new AbortController().signal)
     ).rejects.toThrow('Please allow access to your calendars')
-  })
-
-  it('does not tell the browser that a denied request succeeded', async () => {
-    let response!: Promise<string>
-    const openBrowser = (url: string): void => {
-      const params = new URL(url).searchParams
-      response = fetch(
-        params.get('redirect_uri') + '?error=access_denied&state=' + params.get('state')
-      ).then((res) => res.text())
-    }
-    await expect(
-      signInGoogle(
-        client,
-        { openBrowser, fetch: tokenEndpoint({}), now: Date.now },
-        new AbortController().signal
-      )
-    ).rejects.toMatchObject({ name: 'AbortError' })
-    const page = await response
-    expect(page).not.toContain('Signed in')
-    expect(page).toContain('return to Busy Peasy')
+    expect(await b.page).toContain('Please allow access to your calendars.')
+    expect(b.save).not.toHaveBeenCalled()
   })
 
   it('reports a policy failure without exposing the redirect data', async () => {
@@ -118,7 +116,7 @@ describe('signInGoogle', () => {
     await expect(
       signInGoogle(
         client,
-        { fetch: tokenEndpoint({}), openBrowser: b.openBrowser, now: Date.now },
+        { fetch: tokenEndpoint({}), ...b, now: Date.now },
         new AbortController().signal
       )
     ).rejects.toMatchObject({
@@ -136,7 +134,7 @@ describe('signInGoogle', () => {
     await expect(
       signInGoogle(
         client,
-        { openBrowser, fetch: tokenEndpoint({}), now: Date.now },
+        { openBrowser, save: vi.fn(), fetch: tokenEndpoint({}), now: Date.now },
         new AbortController().signal
       )
     ).rejects.toThrow('open your browser')
@@ -161,8 +159,14 @@ describe('signInGoogle', () => {
   it('stops when the user denies access', async () => {
     const b = browser((u) => `error=access_denied&state=${u.searchParams.get('state')}`)
     await expect(
-      signInGoogle(client, { fetch: tokenEndpoint({}), openBrowser: b.openBrowser, now: () => 0 }, new AbortController().signal)
+      signInGoogle(
+        client,
+        { fetch: tokenEndpoint({}), ...b, now: () => 0 },
+        new AbortController().signal
+      )
     ).rejects.toThrow('cancelled')
+    expect(await b.page).toContain('Sign-in was cancelled.')
+    expect(await b.page).toContain('You can close this tab.')
   })
 })
 

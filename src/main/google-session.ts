@@ -24,17 +24,23 @@ export async function addGoogle(db: Db, signal: AbortSignal, email?: string): Pr
   if (!client.id) throw new SignInError('Google sign-in is not set up in this build.')
   if (!(await safeStorage.isAsyncEncryptionAvailable()))
     throw new SignInError('Secure storage is not available on this system.')
-  const tokens = await signInGoogle(
+  await signInGoogle(
     client,
-    { fetch: fetchFn, openBrowser: shell.openExternal, now: Date.now },
+    {
+      fetch: fetchFn,
+      openBrowser: shell.openExternal,
+      now: Date.now,
+      async save(tokens, attempt) {
+        checkSignInEmail(email, tokens.email)
+        const secret = await safeStorage.encryptStringAsync(tokens.refreshToken)
+        attempt.throwIfAborted()
+        const id = upsertAccount(db, 'google', tokens.email, secret, Date.now())
+        accessTokens.set(id, { token: tokens.accessToken, expiresAt: tokens.expiresAt })
+      }
+    },
     signal,
     email
   )
-  checkSignInEmail(email, tokens.email)
-  const secret = await safeStorage.encryptStringAsync(tokens.refreshToken)
-  signal.throwIfAborted()
-  const id = upsertAccount(db, 'google', tokens.email, secret, Date.now())
-  accessTokens.set(id, { token: tokens.accessToken, expiresAt: tokens.expiresAt })
 }
 
 export function syncGoogle(db: Db, account: Account): Promise<void> {

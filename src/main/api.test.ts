@@ -50,7 +50,17 @@ vi.mock('./event-writes', () => ({
 vi.mock('./security', () => ({}))
 
 let db: Db
-const main = (): Electron.BrowserWindow => ({ webContents: {} }) as Electron.BrowserWindow
+const window = {
+  webContents: {},
+  isMinimized: vi.fn(() => false),
+  restore: vi.fn(),
+  show: vi.fn(),
+  focus: vi.fn(),
+  isFocused: vi.fn(() => true),
+  flashFrame: vi.fn(),
+  once: vi.fn()
+}
+const main = (): Electron.BrowserWindow => window as unknown as Electron.BrowserWindow
 let api: Api
 let defaults: Settings
 let syncNow: () => Promise<void>
@@ -106,6 +116,42 @@ describe('sign-in', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     attempts.mockImplementation(() => new Promise(() => {}))
+  })
+
+  it.each(['success', 'failure'])('brings the window back after Google %s', async (result) => {
+    window.isMinimized.mockReturnValueOnce(true)
+    if (result === 'failure') vi.mocked(addGoogle).mockRejectedValueOnce(new Error())
+    await api.startSignIn('google')
+    expect(window.restore).toHaveBeenCalledOnce()
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(window.focus).toHaveBeenCalledOnce()
+    expect(window.flashFrame).not.toHaveBeenCalled()
+  })
+
+  it('flashes until focus if Windows keeps the browser in front', async () => {
+    window.isFocused.mockReturnValueOnce(false)
+    await api.startSignIn('google')
+    expect(window.restore).not.toHaveBeenCalled()
+    expect(window.flashFrame).toHaveBeenCalledWith(true)
+    expect(window.once).toHaveBeenCalledWith('focus', expect.any(Function))
+    window.once.mock.calls[0][1]()
+    expect(window.flashFrame).toHaveBeenLastCalledWith(false)
+  })
+
+  it.each(['Google', 'timeout', 'app'])('leaves the window alone on cancel from %s', async (cause) => {
+    const late = Promise.withResolvers<void>()
+    vi.mocked(addGoogle).mockReturnValueOnce(late.promise)
+    await api.startSignIn('google')
+    if (cause === 'app') {
+      await api.cancelSignIn()
+      late.resolve()
+    } else late.reject(new DOMException('Cancelled', 'AbortError'))
+    await late.promise.catch(() => {})
+    expect(state()).toBeNull()
+    expect(window.show).not.toHaveBeenCalled()
+    expect(window.restore).not.toHaveBeenCalled()
+    expect(window.focus).not.toHaveBeenCalled()
+    expect(window.flashFrame).not.toHaveBeenCalled()
   })
 
   it('leaves only the fifth attempt alive and uses a fresh session on returning to A', async () => {
