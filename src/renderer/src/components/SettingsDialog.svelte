@@ -41,7 +41,6 @@
   // svelte-ignore state_referenced_locally
   let secondary = $state(initial.secondaryTimeZone ?? pcZone())
   const next = $derived({ ...form, secondaryTimeZone: showZones ? secondary : null })
-  const dirty = $derived(JSON.stringify(next) !== JSON.stringify(initial))
   const installVersion = $derived(readyVersion ?? (update?.status === 'ready' ? update.updateVersion : null))
 
   onMount(() => void checkUpdates())
@@ -101,8 +100,13 @@
     }
   }
 
+  function hasChanges(): boolean {
+    // An empty amount can still have the same minutes as a saved zero.
+    return !!dialog?.querySelector('input:invalid') || JSON.stringify(next) !== JSON.stringify(initial)
+  }
+
   function close(): void {
-    if (dirty) discard = 'close'
+    if (hasChanges()) discard = 'close'
     else onclose()
   }
 
@@ -125,7 +129,7 @@
   onclose={() => {
     // Chromium closes without a stoppable cancel on a second Esc with no click or key in between.
     // Ask the same question, and open the dialog again to keep editing.
-    if (dirty) dialog?.showModal()
+    if (hasChanges()) dialog?.showModal()
     close()
   }}
   onkeydown={(e) => {
@@ -220,7 +224,7 @@
                 class="filled-btn"
                 disabled={restarting || saving}
                 onclick={() => {
-                  if (dirty) discard = 'restart'
+                  if (hasChanges()) discard = 'restart'
                   else void restartToUpdate()
                 }}
               >
