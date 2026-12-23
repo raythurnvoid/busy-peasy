@@ -37,6 +37,14 @@ dialog {
     var(--shadow-float);
 }
 
+/* On narrow windows the large dialogs reach the Windows buttons. */
+@media (width < 64rem) {
+  dialog:modal:has(.dialog-actions, .head) {
+    top: env(titlebar-area-height, 0px);
+    max-height: calc(100vh - env(titlebar-area-height, 0px) - 2rem);
+  }
+}
+
 dialog::backdrop {
   background: rgb(20 14 8 / 42%);
   backdrop-filter: blur(4px);
@@ -47,6 +55,10 @@ dialog:modal dialog::backdrop,
 dialog:modal ~ dialog::backdrop {
   background: rgb(20 14 8 / 16%);
   backdrop-filter: none;
+}
+
+dialog :is(.buttons, .dialog-actions) > button {
+  height: 2.5rem;
 }
 
 .dialog-actions {

@@ -150,7 +150,6 @@
   }
 
   button {
-    height: 2.5rem;
     padding-inline: 0.75rem;
     letter-spacing: 0.065em;
   }

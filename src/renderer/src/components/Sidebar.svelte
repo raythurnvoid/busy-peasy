@@ -241,6 +241,7 @@
   }
 
   .calendar input {
+    flex-shrink: 0;
     width: 1.125rem;
     height: 1.125rem;
     margin: 0 0 0 0.25rem;

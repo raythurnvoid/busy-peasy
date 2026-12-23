@@ -96,6 +96,7 @@
 
   select {
     padding: 0.375rem 0.5rem;
+    text-overflow: ellipsis;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
     background: var(--surface);

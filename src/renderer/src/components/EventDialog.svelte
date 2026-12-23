@@ -890,6 +890,10 @@
     color: var(--on-surface);
   }
 
+  .field select:not(.colors) {
+    text-overflow: ellipsis;
+  }
+
   textarea {
     resize: vertical;
   }
