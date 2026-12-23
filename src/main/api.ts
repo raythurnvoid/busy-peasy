@@ -12,7 +12,7 @@ import type {
 } from '../shared/api'
 import { GOOGLE_COLORS } from '../shared/colors'
 import { GUEST_FLAGS, MAX_GUESTS, canChangeTime, hasOwnCall, isEmail, isInvite, isOwnSeries } from '../shared/events'
-import { MAX_REMINDER_MINUTES, MIN_ALL_DAY_MINUTES, SNOOZE_CHOICES } from '../shared/reminders'
+import { MAX_REMINDERS, MAX_REMINDER_MINUTES, MIN_ALL_DAY_MINUTES, SNOOZE_CHOICES } from '../shared/reminders'
 import { MAX_COUNT, MAX_INTERVAL, dayOf, fitsDate } from '../shared/repeat'
 import { EVENT_MINUTES, MAX_ZONE_LABEL, WEEK_STARTS } from '../shared/settings'
 import { isZone } from '../shared/zones'
@@ -61,7 +61,6 @@ const ALL = { accounts: true, calendars: true, events: true, reminders: false, s
 const EVENTS = { accounts: false, calendars: false, events: true, reminders: false, settings: false }
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const TIME_KEYS = ['start', 'end', 'allDay', 'startDate', 'endDate'] as const
-const MAX_REMINDERS = 20
 // Dismiss all: one window's list. Far more than a window shows.
 const MAX_DISMISS = 100
 const FREQS = ['daily', 'weekly', 'monthly', 'yearly']

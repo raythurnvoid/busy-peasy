@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import type { Settings, UpdateCheck } from '../../../shared/api'
   import { EVENT_MINUTES, MAX_ZONE_LABEL, WEEK_STARTS } from '../../../shared/settings'
-  import { formats } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
-  import { localeWeekStart, pcZone, zoneLabel } from '../lib/time'
+  import { pcZone } from '../lib/time'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import ReminderList from './ReminderList.svelte'
   import ZonePicker from './ZonePicker.svelte'
@@ -16,15 +15,17 @@
     onclose: () => void
   } = $props()
 
+  const SECTIONS = ['General', 'Event settings', 'Appearance']
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
   const THEMES = [
+    { id: 'system', label: 'Default' },
     { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' },
-    { id: 'system', label: 'Device default' }
+    { id: 'dark', label: 'Dark' }
   ] as const
 
   // svelte-ignore state_referenced_locally
   let form = $state($state.snapshot(initial))
+  let section = $state(SECTIONS[0])
   let saving = $state(false)
   let error = $state('')
   let update = $state<UpdateCheck>()
@@ -67,8 +68,27 @@
     }
   }
 
-  async function save(): Promise<void> {
+  function switchTab(e: KeyboardEvent, i: number): void {
+    if (e.key === 'ArrowDown') i = (i + 1) % SECTIONS.length
+    else if (e.key === 'ArrowUp') i = (i + SECTIONS.length - 1) % SECTIONS.length
+    else if (e.key === 'Home') i = 0
+    else if (e.key === 'End') i = SECTIONS.length - 1
+    else return
+    e.preventDefault()
+    section = SECTIONS[i]
+    dialog?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[i].focus()
+  }
+
+  async function save(target: HTMLFormElement): Promise<void> {
     if (saving) return
+    // Only reminder amounts have constraints. Reveal the row before Chromium shows the error.
+    const invalid = target.querySelector<HTMLInputElement>('input:invalid')
+    if (invalid) {
+      section = 'Event settings'
+      await tick()
+      invalid.reportValidity()
+      return
+    }
     error = ''
     saving = true
     try {
@@ -88,8 +108,7 @@
 
   $effect(() => {
     dialog?.showModal()
-    // Chromium would focus the scroll box first.
-    dialog?.querySelector('select')?.focus()
+    dialog?.querySelector<HTMLButtonElement>('[role="tab"]')?.focus()
   })
 </script>
 
@@ -110,7 +129,6 @@
     close()
   }}
   onkeydown={(e) => {
-    // requestSubmit, not save(): the form checks (required, min, max) must run first.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       dialog?.querySelector('form')?.requestSubmit()
@@ -118,146 +136,159 @@
   }}
 >
   <form
-    method="dialog"
+    novalidate
     onsubmit={(e) => {
       e.preventDefault()
-      void save()
+      void save(e.currentTarget)
     }}
   >
-    <h2 id="settings-title">Settings</h2>
+    <div class="sidebar">
+      <h2 id="settings-title">Settings</h2>
+      <div role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        {#each SECTIONS as name, i (name)}
+          <button
+            type="button"
+            role="tab"
+            id="settings-tab-{i}"
+            aria-controls="settings-panel-{i}"
+            aria-selected={section === name}
+            tabindex={section === name ? 0 : -1}
+            onclick={() => (section = name)}
+            onkeydown={(e) => switchTab(e, i)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              {#if name === 'General'}
+                <path d="M3 7h5m5 0h8M3 17h9m5 0h4" /><circle cx="10.5" cy="7" r="2.5" /><circle cx="14.5" cy="17" r="2.5" />
+              {:else if name === 'Event settings'}
+                <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18m-13 5 3 3 5-5" />
+              {:else}
+                <circle cx="12" cy="12" r="9" /><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" />
+              {/if}
+            </svg>
+            {name}
+          </button>
+        {/each}
+      </div>
+    </div>
 
-    <!-- Only this part scrolls, so Save and Cancel stay in view. -->
-    <div class="body">
-      <fieldset>
-        <legend>Updates</legend>
-        <div class="update-row">
-          <p class="note" role="status">
-            {#if installError}
-              {installError}
-            {:else if installVersion}
-              Busy Peasy {installVersion} is ready to install.
-            {:else if checking}
-              Checking for updates…
-            {:else if update?.status === 'current'}
-              Busy Peasy {update.currentVersion} is up to date.
-            {:else if update?.status === 'dev'}
-              Development version {update.currentVersion}. Updates are available in the installed app.
-            {:else}
-              Could not check for updates. Try again.
-            {/if}
-          </p>
-          {#if installVersion}
-            <button
-              type="button"
-              class="filled-btn"
-              disabled={restarting || saving}
-              onclick={() => {
-                if (dirty) discard = 'restart'
-                else void restartToUpdate()
-              }}
-            >
-              {restarting ? 'Restarting…' : 'Restart to update'}
-            </button>
-          {:else if update?.status !== 'dev'}
-            <button type="button" class="pill-btn" disabled={checking} onclick={checkUpdates}>Check for updates</button>
-          {/if}
-        </div>
-      </fieldset>
-
-      <fieldset>
-        <legend>Language and region</legend>
+    <div role="tabpanel" id="settings-panel-0" aria-labelledby="settings-tab-0" hidden={section !== 'General'}>
+      <h3>General</h3>
+      <fieldset aria-label="Time">
         <label class="field">
-          <span>Time format</span>
-          <select bind:value={form.hour12} aria-describedby="time-format-help">
-            <option value={null}>Default ({formats.languageTime.format(new Date(2000, 0, 1, 13))})</option>
-            <option value={true}>1:00pm</option>
+          Time format
+          <select bind:value={form.hour12}>
+            <option value={null}>Default</option>
+            <option value={true}>1:00 PM</option>
             <option value={false}>13:00</option>
           </select>
         </label>
-        <p id="time-format-help" class="note">The time fields in the event editor keep the Windows format.</p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Time zone</legend>
-        <!-- Google's primary zone is a setting; the app always follows Windows, like the grid. -->
-        <p class="note">Primary time zone: {zoneLabel(pcZone(), now)}. Busy Peasy uses the Windows time zone.</p>
-        <label class="check"><input type="checkbox" bind:checked={showZones} /> Show additional time zones</label>
+        <div class="field">Primary time zone<span>Default</span></div>
+        <label class="check"><input type="checkbox" bind:checked={showZones} /> Show a second time zone</label>
         {#if showZones}
-          <div class="field">
-            <span>Secondary time zone</span>
-            <ZonePicker id="secondary-zone" label="Secondary time zone" bind:value={secondary} at={now} />
+          <div class="zone">
+            <ZonePicker id="secondary-zone" label="Second time zone" bind:value={secondary} at={now} />
+            <label class="field">
+              Label
+              <input aria-label="Label for second time zone" maxlength={MAX_ZONE_LABEL} bind:value={form.secondaryTimeZoneLabel} />
+            </label>
           </div>
-          <input
-            class="zone-label"
-            aria-label="Label for secondary time zone."
-            placeholder="Label"
-            maxlength={MAX_ZONE_LABEL}
-            bind:value={form.secondaryTimeZoneLabel}
-          />
         {/if}
       </fieldset>
 
-      <fieldset>
-        <legend>Event settings</legend>
-        <label class="field">
-          <span>Default duration</span>
-          <select bind:value={form.eventMinutes}>
-            {#each EVENT_MINUTES as minutes (minutes)}
-              <option value={minutes}>{minutes} minutes</option>
-            {/each}
-          </select>
-        </label>
-      </fieldset>
-
-      <fieldset>
-        <legend>Notification settings</legend>
-        <p class="note">
-          Added to the reminders from Google and Outlook, for every event whose reminders you did not change in this app. A
-          meeting has a video link or guests. All-day events have their own list.
-        </p>
-        <div class="field">
-          <span>Every meeting</span>
-          <ReminderList bind:reminders={form.meetingReminders} label="Every meeting" />
-        </div>
-        <div class="field">
-          <span>Every other event</span>
-          <ReminderList bind:reminders={form.eventReminders} label="Every other event" />
-        </div>
-        <div class="field">
-          <span>Every all-day event</span>
-          <ReminderList bind:reminders={form.allDayReminders} label="Every all-day event" allDay />
-        </div>
-        <!-- Differs from Google: it sets this per calendar, and the API does not give it. -->
-        <p class="note">
-          Google does not share its all-day setting with apps. All-day events made in Google keep their own notifications.
-        </p>
-      </fieldset>
-
-      <fieldset>
-        <legend>View options</legend>
-        <label class="check"><input type="checkbox" bind:checked={form.showWeekends} /> Show weekends</label>
-        <label class="check"><input type="checkbox" bind:checked={form.showDeclined} /> Show declined events</label>
-        <label class="field">
-          <span>Start week on</span>
-          <select bind:value={form.weekStart}>
-            <option value={null}>Default ({DAYS[localeWeekStart()]})</option>
-            {#each WEEK_STARTS as day (day)}
-              <option value={day}>{DAYS[day]}</option>
-            {/each}
-          </select>
-        </label>
-      </fieldset>
-
-      <fieldset>
-        <legend>Appearance</legend>
-        {#each THEMES as theme (theme.id)}
-          <label class="check"><input type="radio" name="theme" value={theme.id} bind:group={form.theme} /> {theme.label}</label>
-        {/each}
-      </fieldset>
+      <div class="rule">
+        <fieldset>
+          <legend>Updates</legend>
+          <div class="update-row">
+            <p role={section === 'General' ? 'status' : undefined}>
+              {#if installError}
+                {installError}
+              {:else if installVersion}
+                Busy Peasy {installVersion} is ready.
+              {:else if checking}
+                Checking for updates…
+              {:else if update?.status === 'current'}
+                Busy Peasy {update.currentVersion} is up to date.
+              {:else if update?.status === 'dev'}
+                Development version {update.currentVersion}.
+              {:else}
+                Could not check for updates.
+              {/if}
+            </p>
+            {#if installVersion}
+              <button
+                type="button"
+                class="filled-btn"
+                disabled={restarting || saving}
+                onclick={() => {
+                  if (dirty) discard = 'restart'
+                  else void restartToUpdate()
+                }}
+              >
+                {restarting ? 'Restarting…' : 'Restart to update'}
+              </button>
+            {:else if update?.status !== 'dev'}
+              <button type="button" class="pill-btn" disabled={checking} onclick={checkUpdates}>Check for updates</button>
+            {/if}
+          </div>
+        </fieldset>
+      </div>
     </div>
 
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <div role="tabpanel" id="settings-panel-1" aria-labelledby="settings-tab-1" hidden={section !== 'Event settings'}>
+      <h3>Event settings</h3>
+      <label class="field">
+        Default duration
+        <select bind:value={form.eventMinutes}>
+          {#each EVENT_MINUTES as minutes (minutes)}
+            <option value={minutes}>{minutes} minutes</option>
+          {/each}
+        </select>
+      </label>
+      <div class="rule">
+        <h4>Default reminders</h4>
+        <p class="note">These add to Google and Outlook alerts. An event’s own reminders take priority.</p>
+        <ReminderList bind:reminders={form.meetingReminders} label="Meetings" settings hint="Timed events with guests or a video link" />
+        <ReminderList bind:reminders={form.eventReminders} label="Other timed events" settings />
+        <ReminderList bind:reminders={form.allDayReminders} label="All-day events" settings allDay />
+      </div>
+    </div>
+
+    <div role="tabpanel" id="settings-panel-2" aria-labelledby="settings-tab-2" hidden={section !== 'Appearance'}>
+      <h3>Appearance</h3>
+      <fieldset>
+        <legend>Theme</legend>
+        <div class="themes">
+          {#each THEMES as theme (theme.id)}
+            <label>
+              <span class="preview" aria-hidden="true">
+                {#if theme.id !== 'dark'}<i class="light"></i>{/if}
+                {#if theme.id !== 'light'}<i class="dark"></i>{/if}
+              </span>
+              <span><input type="radio" name="theme" value={theme.id} bind:group={form.theme} /> {theme.label}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <div class="rule">
+        <fieldset>
+          <legend>Calendar</legend>
+          <label class="field">
+            Start week on
+            <select bind:value={form.weekStart}>
+              <option value={null}>Default</option>
+              {#each WEEK_STARTS as day (day)}
+                <option value={day}>{DAYS[day]}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" bind:checked={form.showWeekends} /> Show weekends</label>
+          <label class="check"><input type="checkbox" bind:checked={form.showDeclined} /> Show declined events</label>
+        </fieldset>
+      </div>
+    </div>
+
     <div class="dialog-actions">
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
       <button type="button" class="pill-btn" onclick={close}>Cancel</button>
       <button type="submit" class="filled-btn" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
     </div>
@@ -279,93 +310,158 @@
 
 <style>
   dialog {
-    width: min(40rem, calc(100vw - 2rem));
-    padding: 1.5rem;
+    width: min(846px, 100vw - 2rem);
+    height: min(650px, 100vh - 2rem);
+    padding: 0;
+    overflow: hidden;
     color: var(--on-surface);
     accent-color: var(--primary);
   }
 
-  /* Flex only while open: a closed dialog must stay hidden. */
-  dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
   form {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    min-height: 0;
+    --inset: 32px;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / 208px minmax(0, 1fr);
+    height: 100%;
   }
 
-  .body {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-    min-height: 0;
-    /* Room for focus rings, which the scroll box would cut. */
-    margin: -0.25rem;
-    padding: 0.25rem;
+  .sidebar {
+    grid-row: 1 / -1;
     overflow: auto;
+    padding: 26px 13px;
+    border-right: 1px solid var(--line);
+    background: color-mix(in oklab, var(--stone-3) 50%, transparent);
+  }
+
+  h2 {
+    margin: 0 0 24px 14px;
+    font-size: 1.375rem;
+    font-weight: 400;
+  }
+
+  [role='tablist'] {
+    display: grid;
+    gap: 6px;
+  }
+
+  [role='tab'] {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 12px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  [role='tab']:hover {
+    background: var(--hover);
+  }
+
+  [role='tab'][aria-selected='true'] {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  svg {
+    width: 19px;
+    height: 19px;
+    flex: none;
+    color: var(--on-surface-variant);
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  [aria-selected='true'] svg {
+    color: var(--primary);
+  }
+
+  [role='tabpanel'] {
+    overflow: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scroll-padding: 12px;
+    padding: 26px var(--inset);
+  }
+
+  h3 {
+    margin: 0 0 22px;
+    font-size: 18px;
+    font-weight: 500;
+    letter-spacing: 0.055em;
+  }
+
+  .rule {
+    border-top: 1px solid var(--line);
+    margin-top: 20px;
+    padding-top: 18px;
   }
 
   fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
     min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
   }
 
-  legend {
-    margin-bottom: 0.5rem;
+  legend, h4 {
+    margin: 0 0 8px;
     padding: 0;
-    font-size: 1rem;
-    font-weight: 500;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 1.375rem;
-    font-weight: 400;
+    font: 600 17px var(--font);
+    font-size-adjust: 0.46;
+    letter-spacing: normal;
   }
 
   .note {
     margin: 0;
+    font-size: 13px;
     color: var(--on-surface-variant);
+    line-height: 1.35;
+  }
+
+  .update-row, .field, .check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
 
   .update-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.5rem;
+  }
+
+  .update-row p {
+    margin: 0;
+    color: var(--on-surface-variant);
+    flex: 1 1 190px;
+    overflow-wrap: anywhere;
   }
 
   .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
+    min-height: 40px;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .field > span, .field select, .field input {
+    width: 202px;
+    padding-inline: 8px;
+  }
+
+  .field > span {
     color: var(--on-surface-variant);
   }
 
-  .field > :last-child {
-    color: var(--on-surface);
-  }
-
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  select,
-  .zone-label {
-    align-self: flex-start;
-    padding: 0.375rem 0.5rem;
+  select, .field input {
+    height: 36px;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
     background: var(--surface);
@@ -373,8 +469,153 @@
     font: inherit;
   }
 
-  .error {
+  .check {
+    min-height: 36px;
+    cursor: pointer;
+  }
+
+  input[type='checkbox'], input[type='radio'] {
+    width: 15px;
+    height: 15px;
     margin: 0;
+  }
+
+  .zone {
+    margin: 10px 0 0 25px;
+  }
+
+  .zone :global(.combo) {
+    margin-bottom: 10px;
+  }
+
+  .zone :global(.combo::after) {
+    content: '';
+    position: absolute;
+    top: 13px;
+    right: 14px;
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+
+  .zone :global(input[role='combobox']) {
+    height: 36px;
+    padding-right: 32px;
+    text-overflow: ellipsis;
+  }
+
+  .zone :global(.options) {
+    max-height: min(170px, 25vh);
+  }
+
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin: 6px 0;
+  }
+
+  .themes label, .themes span {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+  }
+
+  .themes label {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .themes .preview {
+    width: 100%;
+    height: 92px;
+    gap: 0;
+    border: 1px solid var(--outline);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  label:has(:checked) .preview {
+    border-color: var(--primary);
+  }
+
+  .light {
+    --bar: #e9dcc8;
+    --edge: #decfb7;
+    --paper: #fcf8f1;
+  }
+
+  .dark {
+    --bar: #483727;
+    --edge: #594533;
+    --paper: #251c15;
+  }
+
+  /* Default shows half of each calendar. */
+  .preview i {
+    flex: 1;
+    height: 100%;
+    opacity: 0.9;
+    background:
+      linear-gradient(var(--orange, #c66b20) 0 0) 8% 34% / 40% 10% no-repeat,
+      linear-gradient(var(--green, #528974) 0 0) 87% 73% / 40% 10% no-repeat,
+      linear-gradient(var(--bar) 21%, transparent 21%),
+      repeating-linear-gradient(90deg, var(--edge) 0 1px, transparent 1px 25%),
+      repeating-linear-gradient(var(--edge) 0 1px, var(--paper) 1px 21%);
+  }
+
+  .preview i:not(:only-child) {
+    background-size: 80% 10%, 80% 10%, 100%, 200% 100%, 100%;
+    background-position: center 34%, center 73%, 0 0, 0 0, 0 0;
+  }
+
+  .light:not(:only-child) { --green: transparent; }
+  .dark:not(:only-child) { --orange: transparent; }
+
+  .dialog-actions {
+    align-items: center;
+    margin: 0;
+    padding: 16px calc(var(--inset) + 10px);
+  }
+
+  .error {
+    margin: 0 auto 0 0;
     color: var(--error);
+    overflow-wrap: anywhere;
+    max-height: 72px;
+    overflow: auto;
+  }
+
+  @media (max-width: 850px) {
+    form {
+      --inset: 20px;
+      grid-template-columns: 168px minmax(0, 1fr);
+    }
+
+    .sidebar { padding-inline: 8px; }
+    h2 { margin-left: 10px; }
+    [role='tab'] { gap: 7px; padding-inline: 7px; font-size: 14px; }
+  }
+
+  @media (max-height: 600px) {
+    [role='tabpanel'], .sidebar { padding-block: 12px; }
+    h2, h3 { margin-bottom: 10px; }
+    .rule { margin-top: 8px; padding-top: 8px; }
+    legend, h4 { margin-bottom: 4px; }
+    .field { min-height: 36px; margin-bottom: 2px; }
+    .check { min-height: 30px; }
+    .themes { margin-block: 4px; }
+    .themes label { gap: 6px; }
+    .themes .preview { height: 60px; }
+    .zone, .zone :global(.combo) { margin-block: 4px; }
+    .dialog-actions { padding-block: 10px; }
+  }
+
+  @media (forced-colors: active) {
+    [aria-selected='true'] { border-color: Highlight; }
   }
 </style>

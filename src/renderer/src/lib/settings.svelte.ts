@@ -23,8 +23,6 @@ export const formats = {
   get hourLabels() {
     return labels
   },
-  // The language's own clock, for the "Default (13:00)" choice.
-  languageTime: timeFormat(null),
   weekday: new Intl.DateTimeFormat(undefined, { weekday: 'short' }),
   weekdayNarrow: new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }),
   // Grid cell labels join these with a comma, like Google: "Thursday, 15 April".

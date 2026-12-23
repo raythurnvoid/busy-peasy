@@ -1,6 +1,7 @@
 import type { EventReminder } from './api'
 
 const MIN = 60_000
+export const MAX_REMINDERS = 20
 
 // Google's limit (4 weeks). Reminders are never earlier.
 export const MAX_REMINDER_MINUTES = 40_320

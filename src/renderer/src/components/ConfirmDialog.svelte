@@ -63,7 +63,7 @@
   bind:this={dialog}
   role="alertdialog"
   aria-labelledby="question-title"
-  aria-describedby="question-text"
+  aria-describedby={question ? 'question-text' : undefined}
   onkeydown={gate.keydown}
   oncancel={(e) => {
     e.preventDefault()
@@ -80,8 +80,8 @@
   }}
 >
   <h2 id="question-title">{restart ? 'Discard changes and restart' : action}?</h2>
-  <div id="question-text">
-    {#if question}
+  {#if question}
+    <div id="question-text">
       <strong>{question.email}</strong>
       {#if save}
         Busy Peasy will save your Microsoft password in encrypted form on this computer and fill it
@@ -92,10 +92,8 @@
           ? 'Microsoft'
           : 'Google'}.
       {/if}
-    {:else}
-      You’ll lose your unsaved changes.
-    {/if}
-  </div>
+    </div>
+  {/if}
   <div class="buttons">
     <button
       class="pill-btn"

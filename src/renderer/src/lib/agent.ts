@@ -7,7 +7,7 @@ export interface Control {
   ref: number
   role: string
   name: string
-  // The nearest named group around it, which a screen reader also says: "Every meeting" for its "Add reminder".
+  // The nearest named group around it, which a screen reader also says: "Meetings" for its "Add reminder".
   group?: string
   value?: string
   checked?: boolean
