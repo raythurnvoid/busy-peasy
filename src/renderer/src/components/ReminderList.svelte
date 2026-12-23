@@ -1,13 +1,24 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import type { EventReminder } from '../../../shared/api'
-  import { MAX_REMINDERS, MAX_REMINDER_MINUTES, MIN_ALL_DAY_MINUTES, allDayParts } from '../../../shared/reminders'
+  import {
+    MAX_REMINDERS,
+    MAX_REMINDER_MINUTES,
+    MIN_ALL_DAY_MINUTES,
+    allDayParts
+  } from '../../../shared/reminders'
   import { formats } from '../lib/settings.svelte'
   import { REMINDER_UNITS, allDayReminderText, reminderUnit } from '../lib/time'
 
   // Edits a list of reminders, like Google Calendar's notifications: [type] [number] [unit] before.
   // All-day events, like Google: [type] [number] [days|weeks] before at [time].
-  let { reminders = $bindable(), label, allDay = false, settings = false, hint }: {
+  let {
+    reminders = $bindable(),
+    label,
+    allDay = false,
+    settings = false,
+    hint
+  }: {
     reminders: EventReminder[]
     label: string
     allDay?: boolean
@@ -21,10 +32,21 @@
 
   // Each row keeps its unit, so "2 hours" stays "2 hours" while the user types. time: HH:MM, all-day only.
   function rowOf(r: EventReminder): { amount: number; unit: number; time: string; alarm: boolean } {
-    if (!allDay) return { amount: r.minutes / reminderUnit(r.minutes), unit: reminderUnit(r.minutes), time: '', alarm: r.alarm }
+    if (!allDay)
+      return {
+        amount: r.minutes / reminderUnit(r.minutes),
+        unit: reminderUnit(r.minutes),
+        time: '',
+        alarm: r.alarm
+      }
     const { days, time } = allDayParts(r.minutes)
     const unit = days > 0 && days % 7 === 0 ? 10_080 : 1440
-    return { amount: (days * 1440) / unit, unit, time: `${pad(Math.floor(time / 60))}:${pad(time % 60)}`, alarm: r.alarm }
+    return {
+      amount: (days * 1440) / unit,
+      unit,
+      time: `${pad(Math.floor(time / 60))}:${pad(time % 60)}`,
+      alarm: r.alarm
+    }
   }
 
   function minutesOf(r: ReturnType<typeof rowOf>): number {
@@ -36,8 +58,12 @@
 
   // Every 15 minutes, plus a time set another way (e.g. 09:38). A list, not a time field: the native field ignores the
   // app's 12/24 h setting.
-  const QUARTERS = Array.from({ length: 96 }, (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`)
-  const timesFor = (time: string): string[] => (QUARTERS.includes(time) ? QUARTERS : [...QUARTERS, time].sort())
+  const QUARTERS = Array.from(
+    { length: 96 },
+    (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`
+  )
+  const timesFor = (time: string): string[] =>
+    QUARTERS.includes(time) ? QUARTERS : [...QUARTERS, time].sort()
   function timeLabel(time: string): string {
     const [h, m] = time.split(':').map(Number)
     return formats.time.format(new Date(2000, 0, 1, h, m))
@@ -47,9 +73,14 @@
   let rows = $state(reminders.map(rowOf))
 
   async function add(): Promise<void> {
-    rows.push(allDay ? { amount: 1, unit: 1440, time: '09:00', alarm: false } : { amount: 10, unit: 1, time: '', alarm: false })
+    rows.push(
+      allDay
+        ? { amount: 1, unit: 1440, time: '09:00', alarm: false }
+        : { amount: 10, unit: 1, time: '', alarm: false }
+    )
     await tick()
-    list.querySelectorAll<HTMLSelectElement>('.reminder select:first-child')[rows.length - 1].focus()
+    const types = list.querySelectorAll<HTMLSelectElement>('.reminder select:first-child')
+    types[rows.length - 1].focus()
   }
 
   async function remove(i: number): Promise<void> {
@@ -68,8 +99,15 @@
 <div class="reminders" class:settings role="group" aria-label={label} bind:this={list}>
   {#if settings}
     <div class="heading">
-      <div><strong>{label}</strong>{#if hint}<span class="note">{hint}</span>{/if}</div>
-      <button type="button" class="text-btn add" disabled={rows.length >= MAX_REMINDERS} onclick={add}>
+      <div>
+        <strong>{label}</strong>{#if hint}<span class="note">{hint}</span>{/if}
+      </div>
+      <button
+        type="button"
+        class="text-btn add"
+        disabled={rows.length >= MAX_REMINDERS}
+        onclick={add}
+      >
         <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 1v14M1 8h14" /></svg>
         Add reminder
       </button>
@@ -77,7 +115,11 @@
   {/if}
   {#each rows as row, i (row)}
     <!-- All-day rows are named by their text, like Google's list. -->
-    <div class="reminder" role={allDay ? 'group' : undefined} aria-label={allDay ? allDayReminderText(minutesOf(row), formats.time) : undefined}>
+    <div
+      class="reminder"
+      role={allDay ? 'group' : undefined}
+      aria-label={allDay ? allDayReminderText(minutesOf(row), formats.time) : undefined}
+    >
       <select aria-label="Reminder {i + 1} type" bind:value={row.alarm}>
         <option value={false}>Notification</option>
         <option value={true}>Alarm</option>
@@ -93,7 +135,9 @@
       />
       <select aria-label="Reminder {i + 1} unit" bind:value={row.unit}>
         {#each units as unit (unit.minutes)}
-          <option value={unit.minutes}>{row.amount === 1 ? unit.label.slice(0, -1) : unit.label}</option>
+          <option value={unit.minutes}
+            >{row.amount === 1 ? unit.label.slice(0, -1) : unit.label}</option
+          >
         {/each}
       </select>
       {#if allDay}
@@ -106,19 +150,33 @@
       {:else}
         <span>before</span>
       {/if}
-      <button type="button" class="icon-btn" aria-label="Remove reminder {i + 1}" title="Remove" onclick={() => remove(i)}>
-        <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Remove reminder {i + 1}"
+        title="Remove"
+        onclick={() => remove(i)}
+      >
+        <svg viewBox="0 0 24 24"
+          ><path
+            d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"
+          /></svg
+        >
       </button>
     </div>
   {/each}
   {#if rows.some((r) => r.alarm)}
-    <p class="note">Alarms appear on every screen and ring until you join, snooze or dismiss them.</p>
+    <p class="note">
+      Alarms appear on every screen and ring until you join, snooze or dismiss them.
+    </p>
   {/if}
   {#if allDay && rows.some((r) => r.amount === 0)}
     <p class="note">Only Busy Peasy sends same-day reminders.</p>
   {/if}
   {#if !settings}
-    <button type="button" class="pill-btn add" disabled={rows.length >= MAX_REMINDERS} onclick={add}>Add reminder</button>
+    <button type="button" class="pill-btn add" disabled={rows.length >= MAX_REMINDERS} onclick={add}
+      >Add reminder</button
+    >
   {/if}
 </div>
 
@@ -168,39 +226,93 @@
     padding-top: 10px;
   }
 
-  .heading, .text-btn {
+  .heading,
+  .text-btn {
     display: flex;
     align-items: center;
     gap: 6px;
   }
 
-  .heading { justify-content: space-between; }
-  strong { font-size: 15px; font-weight: 600; }
-  .heading .note { margin-left: 8px; }
-  .text-btn { padding: 0; letter-spacing: 0.07em; }
-  .text-btn svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.7; }
-  .add:disabled { opacity: 0.6; cursor: default; }
-  .settings select { padding-inline: 6px; }
-  .settings select:first-child { width: 137px; }
-  .settings input { width: 82px; }
-  .settings input + select { width: 98px; }
-  .settings .reminder span { white-space: nowrap; color: var(--on-surface-variant); }
-  .settings .icon-btn { margin-left: auto; flex: none; justify-items: end; }
-  .settings .icon-btn svg { width: 20px; height: 20px; }
+  .heading {
+    justify-content: space-between;
+  }
+  strong {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .heading .note {
+    margin-left: 8px;
+  }
+  .text-btn {
+    padding: 0;
+    letter-spacing: 0.07em;
+  }
+  .text-btn svg {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    stroke-width: 1.7;
+  }
+  .add:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .settings select {
+    padding-inline: 6px;
+  }
+  .settings select:first-child {
+    width: 137px;
+  }
+  .settings input {
+    width: 82px;
+  }
+  .settings input + select {
+    width: 98px;
+  }
+  .settings .reminder span {
+    white-space: nowrap;
+    color: var(--on-surface-variant);
+  }
+  .settings .icon-btn {
+    margin-inline: auto -4px;
+    flex: none;
+    justify-items: end;
+  }
 
   @media (max-width: 850px) {
-    .settings .reminder { gap: 5px; }
-    .settings select { padding-inline: 4px; }
-    .settings select:first-child { width: 119px; }
-    .settings input { width: 75px; padding-inline: 6px; }
-    .settings [role='group'] input { width: 54px; }
-    .settings input + select { width: 86px; }
-    .settings .icon-btn { width: 30px; }
+    .settings .reminder {
+      gap: 5px;
+    }
+    .settings select {
+      padding-inline: 4px;
+    }
+    .settings select:first-child {
+      width: 119px;
+    }
+    .settings input {
+      width: 75px;
+      padding-inline: 6px;
+    }
+    .settings [role='group'] input {
+      width: 54px;
+    }
+    .settings input + select {
+      width: 86px;
+    }
+    .settings .icon-btn {
+      width: 30px;
+    }
   }
 
   @media (max-height: 600px) {
-    .settings p { margin-bottom: 6px; }
-    .settings:not(:has(.reminder)) { margin-top: 8px; }
-    :global(.settings) + .settings:not(:has(.reminder)) { padding-top: 6px; }
+    .settings p {
+      margin-bottom: 6px;
+    }
+    .settings:not(:has(.reminder)) {
+      margin-top: 8px;
+    }
+    :global(.settings) + .settings:not(:has(.reminder)) {
+      padding-top: 6px;
+    }
   }
 </style>

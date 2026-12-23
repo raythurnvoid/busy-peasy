@@ -12,7 +12,12 @@ import type {
 } from '../shared/api'
 import { GOOGLE_COLORS } from '../shared/colors'
 import { GUEST_FLAGS, MAX_GUESTS, canChangeTime, hasOwnCall, isEmail, isInvite, isOwnSeries } from '../shared/events'
-import { MAX_REMINDERS, MAX_REMINDER_MINUTES, MIN_ALL_DAY_MINUTES, SNOOZE_CHOICES } from '../shared/reminders'
+import {
+  MAX_REMINDERS,
+  MAX_REMINDER_MINUTES,
+  MIN_ALL_DAY_MINUTES,
+  SNOOZE_CHOICES
+} from '../shared/reminders'
 import { MAX_COUNT, MAX_INTERVAL, dayOf, fitsDate } from '../shared/repeat'
 import { EVENT_MINUTES, MAX_ZONE_LABEL, WEEK_STARTS } from '../shared/settings'
 import { isZone } from '../shared/zones'

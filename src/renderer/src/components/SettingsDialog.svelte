@@ -8,7 +8,12 @@
   import ReminderList from './ReminderList.svelte'
   import ZonePicker from './ZonePicker.svelte'
 
-  let { initial, readyVersion, onsave, onclose }: {
+  let {
+    initial,
+    readyVersion,
+    onsave,
+    onclose
+  }: {
     initial: Settings
     readyVersion: string | null
     onsave: (settings: Settings) => Promise<void>
@@ -41,7 +46,9 @@
   // svelte-ignore state_referenced_locally
   let secondary = $state(initial.secondaryTimeZone ?? pcZone())
   const next = $derived({ ...form, secondaryTimeZone: showZones ? secondary : null })
-  const installVersion = $derived(readyVersion ?? (update?.status === 'ready' ? update.updateVersion : null))
+  const installVersion = $derived(
+    readyVersion ?? (update?.status === 'ready' ? update.updateVersion : null)
+  )
 
   onMount(() => void checkUpdates())
 
@@ -102,7 +109,9 @@
 
   function hasChanges(): boolean {
     // An empty amount can still have the same minutes as a saved zero.
-    return !!dialog?.querySelector('input:invalid') || JSON.stringify(next) !== JSON.stringify(initial)
+    return (
+      !!dialog?.querySelector('input:invalid') || JSON.stringify(next) !== JSON.stringify(initial)
+    )
   }
 
   function close(): void {
@@ -162,11 +171,20 @@
           >
             <svg aria-hidden="true" viewBox="0 0 24 24">
               {#if name === 'General'}
-                <path d="M3 7h5m5 0h8M3 17h9m5 0h4" /><circle cx="10.5" cy="7" r="2.5" /><circle cx="14.5" cy="17" r="2.5" />
+                <path d="M3 7h5m5 0h8M3 17h9m5 0h4" /><circle cx="10.5" cy="7" r="2.5" /><circle
+                  cx="14.5"
+                  cy="17"
+                  r="2.5"
+                />
               {:else if name === 'Event settings'}
-                <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18m-13 5 3 3 5-5" />
+                <rect x="3" y="5" width="18" height="16" rx="2" /><path
+                  d="M7 3v4M17 3v4M3 10h18m-13 5 3 3 5-5"
+                />
               {:else}
-                <circle cx="12" cy="12" r="9" /><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" />
+                <circle cx="12" cy="12" r="9" /><path
+                  fill="currentColor"
+                  d="M12 3a9 9 0 0 0 0 18Z"
+                />
               {/if}
             </svg>
             {name}
@@ -175,7 +193,12 @@
       </div>
     </div>
 
-    <div role="tabpanel" id="settings-panel-0" aria-labelledby="settings-tab-0" hidden={section !== 'General'}>
+    <div
+      role="tabpanel"
+      id="settings-panel-0"
+      aria-labelledby="settings-tab-0"
+      hidden={section !== 'General'}
+    >
       <h3>General</h3>
       <fieldset aria-label="Time">
         <label class="field">
@@ -187,13 +210,24 @@
           </select>
         </label>
         <div class="field">Primary time zone<span>Default</span></div>
-        <label class="check"><input type="checkbox" bind:checked={showZones} /> Show a second time zone</label>
+        <label class="check"
+          ><input type="checkbox" bind:checked={showZones} /> Show a second time zone</label
+        >
         {#if showZones}
           <div class="zone">
-            <ZonePicker id="secondary-zone" label="Second time zone" bind:value={secondary} at={now} />
+            <ZonePicker
+              id="secondary-zone"
+              label="Second time zone"
+              bind:value={secondary}
+              at={now}
+            />
             <label class="field">
               Label
-              <input aria-label="Label for second time zone" maxlength={MAX_ZONE_LABEL} bind:value={form.secondaryTimeZoneLabel} />
+              <input
+                aria-label="Label for second time zone"
+                maxlength={MAX_ZONE_LABEL}
+                bind:value={form.secondaryTimeZoneLabel}
+              />
             </label>
           </div>
         {/if}
@@ -231,14 +265,21 @@
                 {restarting ? 'Restarting…' : 'Restart to update'}
               </button>
             {:else if update?.status !== 'dev'}
-              <button type="button" class="pill-btn" disabled={checking} onclick={checkUpdates}>Check for updates</button>
+              <button type="button" class="pill-btn" disabled={checking} onclick={checkUpdates}
+                >Check for updates</button
+              >
             {/if}
           </div>
         </fieldset>
       </div>
     </div>
 
-    <div role="tabpanel" id="settings-panel-1" aria-labelledby="settings-tab-1" hidden={section !== 'Event settings'}>
+    <div
+      role="tabpanel"
+      id="settings-panel-1"
+      aria-labelledby="settings-tab-1"
+      hidden={section !== 'Event settings'}
+    >
       <h3>Event settings</h3>
       <label class="field">
         Default duration
@@ -250,14 +291,31 @@
       </label>
       <div class="rule">
         <h4>Default reminders</h4>
-        <p class="note">These add to Google and Outlook alerts. An event’s own reminders take priority.</p>
-        <ReminderList bind:reminders={form.meetingReminders} label="Meetings" settings hint="Timed events with guests or a video link" />
+        <p class="note">
+          These add to Google and Outlook alerts. An event’s own reminders take priority.
+        </p>
+        <ReminderList
+          bind:reminders={form.meetingReminders}
+          label="Meetings"
+          settings
+          hint="Timed events with guests or a video link"
+        />
         <ReminderList bind:reminders={form.eventReminders} label="Other timed events" settings />
-        <ReminderList bind:reminders={form.allDayReminders} label="All-day events" settings allDay />
+        <ReminderList
+          bind:reminders={form.allDayReminders}
+          label="All-day events"
+          settings
+          allDay
+        />
       </div>
     </div>
 
-    <div role="tabpanel" id="settings-panel-2" aria-labelledby="settings-tab-2" hidden={section !== 'Appearance'}>
+    <div
+      role="tabpanel"
+      id="settings-panel-2"
+      aria-labelledby="settings-tab-2"
+      hidden={section !== 'Appearance'}
+    >
       <h3>Appearance</h3>
       <fieldset>
         <legend>Theme</legend>
@@ -268,7 +326,10 @@
                 {#if theme.id !== 'dark'}<i class="light"></i>{/if}
                 {#if theme.id !== 'light'}<i class="dark"></i>{/if}
               </span>
-              <span><input type="radio" name="theme" value={theme.id} bind:group={form.theme} /> {theme.label}</span>
+              <span
+                ><input type="radio" name="theme" value={theme.id} bind:group={form.theme} />
+                {theme.label}</span
+              >
             </label>
           {/each}
         </div>
@@ -285,8 +346,12 @@
               {/each}
             </select>
           </label>
-          <label class="check"><input type="checkbox" bind:checked={form.showWeekends} /> Show weekends</label>
-          <label class="check"><input type="checkbox" bind:checked={form.showDeclined} /> Show declined events</label>
+          <label class="check"
+            ><input type="checkbox" bind:checked={form.showWeekends} /> Show weekends</label
+          >
+          <label class="check"
+            ><input type="checkbox" bind:checked={form.showDeclined} /> Show declined events</label
+          >
         </fieldset>
       </div>
     </div>
@@ -294,7 +359,9 @@
     <div class="dialog-actions">
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <button type="button" class="pill-btn" onclick={close}>Cancel</button>
-      <button type="submit" class="filled-btn" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+      <button type="submit" class="filled-btn" disabled={saving}
+        >{saving ? 'Saving…' : 'Save'}</button
+      >
     </div>
   </form>
 </dialog>
@@ -393,6 +460,7 @@
     overflow: auto;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
+    scrollbar-color: var(--outline) transparent;
     scroll-padding: 12px;
     padding: 26px var(--inset);
   }
@@ -417,7 +485,8 @@
     border: 0;
   }
 
-  legend, h4 {
+  legend,
+  h4 {
     margin: 0 0 8px;
     padding: 0;
     font: 600 17px var(--font);
@@ -432,7 +501,9 @@
     line-height: 1.35;
   }
 
-  .update-row, .field, .check {
+  .update-row,
+  .field,
+  .check {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -444,7 +515,6 @@
 
   .update-row p {
     margin: 0;
-    color: var(--on-surface-variant);
     flex: 1 1 190px;
     overflow-wrap: anywhere;
   }
@@ -455,16 +525,25 @@
     margin-bottom: 8px;
   }
 
-  .field > span, .field select, .field input {
+  .field > span,
+  .field select,
+  .field input {
     width: 202px;
-    padding-inline: 8px;
+    padding-inline: 9px;
+  }
+
+  /* The native select adds its own text inset. */
+  .field select {
+    padding-inline: 5px;
   }
 
   .field > span {
+    padding-left: 10px;
     color: var(--on-surface-variant);
   }
 
-  select, .field input {
+  select,
+  .field input {
     height: 36px;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
@@ -478,7 +557,8 @@
     cursor: pointer;
   }
 
-  input[type='checkbox'], input[type='radio'] {
+  input[type='checkbox'],
+  input[type='radio'] {
     width: 15px;
     height: 15px;
     margin: 0;
@@ -486,6 +566,10 @@
 
   .zone {
     margin: 10px 0 0 25px;
+  }
+
+  .zone .field {
+    margin-bottom: 0;
   }
 
   .zone :global(.combo) {
@@ -522,7 +606,8 @@
     margin: 6px 0;
   }
 
-  .themes label, .themes span {
+  .themes label,
+  .themes span {
     display: flex;
     align-items: center;
     gap: 7px;
@@ -573,21 +658,37 @@
   }
 
   .preview i:not(:only-child) {
-    background-size: 80% 10%, 80% 10%, 100%, 200% 100%, 100%;
-    background-position: center 34%, center 73%, 0 0, 0 0, 0 0;
+    background-size:
+      80% 10%,
+      80% 10%,
+      100%,
+      200% 100%,
+      100%;
+    background-position:
+      center 34%,
+      center 73%,
+      0 0,
+      0 0,
+      0 0;
   }
 
-  .light:not(:only-child) { --green: transparent; }
-  .dark:not(:only-child) { --orange: transparent; }
+  .light:not(:only-child) {
+    --green: transparent;
+  }
+  .dark:not(:only-child) {
+    --orange: transparent;
+  }
 
   .dialog-actions {
     align-items: center;
     margin: 0;
-    padding: 16px calc(var(--inset) + 10px);
+    padding: 16px calc(var(--inset) + 10px) 16px var(--inset);
   }
 
   .error {
     margin: 0 auto 0 0;
+    font-size: 13px;
+    line-height: 1.35;
     color: var(--error);
     overflow-wrap: anywhere;
     max-height: 72px;
@@ -600,26 +701,64 @@
       grid-template-columns: 168px minmax(0, 1fr);
     }
 
-    .sidebar { padding-inline: 8px; }
-    h2 { margin-left: 10px; }
-    [role='tab'] { gap: 7px; padding-inline: 7px; font-size: 14px; }
+    .sidebar {
+      padding-inline: 8px;
+    }
+    h2 {
+      margin-left: 10px;
+    }
+    [role='tab'] {
+      gap: 7px;
+      padding-inline: 7px;
+      font-size: 14px;
+    }
   }
 
   @media (max-height: 600px) {
-    [role='tabpanel'], .sidebar { padding-block: 12px; }
-    h2, h3 { margin-bottom: 10px; }
-    .rule { margin-top: 8px; padding-top: 8px; }
-    legend, h4 { margin-bottom: 4px; }
-    .field { min-height: 36px; margin-bottom: 2px; }
-    .check { min-height: 30px; }
-    .themes { margin-block: 4px; }
-    .themes label { gap: 6px; }
-    .themes .preview { height: 60px; }
-    .zone, .zone :global(.combo) { margin-block: 4px; }
-    .dialog-actions { padding-block: 10px; }
+    [role='tabpanel'],
+    .sidebar {
+      padding-block: 12px;
+    }
+    h2,
+    h3 {
+      margin-bottom: 10px;
+    }
+    .rule {
+      margin-top: 8px;
+      padding-top: 8px;
+    }
+    legend,
+    h4 {
+      margin-bottom: 4px;
+    }
+    .field {
+      min-height: 36px;
+      margin-bottom: 2px;
+    }
+    .check {
+      min-height: 30px;
+    }
+    .themes {
+      margin-block: 4px;
+    }
+    .themes label {
+      gap: 6px;
+    }
+    .themes .preview {
+      height: 60px;
+    }
+    .zone,
+    .zone :global(.combo) {
+      margin-block: 4px;
+    }
+    .dialog-actions {
+      padding-block: 10px;
+    }
   }
 
   @media (forced-colors: active) {
-    [aria-selected='true'] { border-color: Highlight; }
+    [aria-selected='true'] {
+      border-color: Highlight;
+    }
   }
 </style>
