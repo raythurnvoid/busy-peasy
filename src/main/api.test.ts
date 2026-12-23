@@ -138,7 +138,7 @@ describe('sign-in', () => {
     expect(window.flashFrame).toHaveBeenLastCalledWith(false)
   })
 
-  it.each(['Google', 'timeout', 'app'])('leaves the window alone on cancel from %s', async (cause) => {
+  it.each(['Google', 'timeout', 'app'])('leaves the window alone on %s cancel', async (cause) => {
     const late = Promise.withResolvers<void>()
     vi.mocked(addGoogle).mockReturnValueOnce(late.promise)
     await api.startSignIn('google')
