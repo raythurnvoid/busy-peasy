@@ -21,6 +21,15 @@ describe('Google sign-in', () => {
   const email = 'one@example.com'
   const result = { email, accessToken: 'example', refreshToken: 'fixture', expiresAt: 0 }
 
+  it.each([email, undefined])('passes the account hint to Google when given %s', async (hint) => {
+    const db = openDb(':memory:')
+    const { signal } = new AbortController()
+    vi.mocked(signInGoogle).mockResolvedValueOnce(result)
+    vi.mocked(safeStorage.encryptStringAsync).mockResolvedValueOnce(Buffer.from('example'))
+    await addGoogle(db, signal, hint)
+    expect(vi.mocked(signInGoogle).mock.lastCall![3]).toBe(hint)
+  })
+
   it('refuses another address on a card', async () => {
     const db = openDb(':memory:')
     upsertAccount(db, 'google', email, null, 0)

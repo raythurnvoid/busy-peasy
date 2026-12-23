@@ -39,6 +39,24 @@ function tokenEndpoint(body: object, seen: URLSearchParams[] = []): typeof fetch
 }
 
 describe('signInGoogle', () => {
+  it.each([
+    ['me@gmail.com', 'consent'],
+    [undefined, 'consent select_account']
+  ])('sets the Google prompt and login hint for %s', async (hint, prompt) => {
+    const b = browser((u) => `error=access_denied&state=${u.searchParams.get('state')}`)
+    await expect(
+      signInGoogle(
+        client,
+        { fetch: tokenEndpoint({}), openBrowser: b.openBrowser, now: Date.now },
+        new AbortController().signal,
+        hint
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    const { searchParams } = await b.auth
+    expect(searchParams.get('login_hint')).toBe(hint ?? null)
+    expect(searchParams.get('prompt')).toBe(prompt)
+  })
+
   it('uses PKCE and state, and returns the refresh token and email', async () => {
     const seen: URLSearchParams[] = []
     const b = browser((u) => `code=c1&state=${u.searchParams.get('state')}`)

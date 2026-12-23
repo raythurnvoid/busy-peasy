@@ -44,7 +44,8 @@ interface TokenResponse {
 export async function signInGoogle(
   client: GoogleClient,
   deps: { fetch: typeof fetch; openBrowser(url: string): Promise<void> | void; now(): number },
-  signal: AbortSignal
+  signal: AbortSignal,
+  loginHint?: string
 ): Promise<GoogleTokens> {
   const verifier = randomBytes(32).toString('base64url')
   const state = randomBytes(32).toString('base64url')
@@ -53,7 +54,8 @@ export async function signInGoogle(
     createHash('sha256').update(verifier).digest('base64url'),
     client,
     deps,
-    signal
+    signal,
+    loginHint
   )
   const tokens = await tokenRequest(
     deps,
@@ -143,7 +145,8 @@ function waitForCode(
   challenge: string,
   client: GoogleClient,
   deps: { openBrowser(url: string): Promise<void> | void },
-  signal: AbortSignal
+  signal: AbortSignal,
+  loginHint?: string
 ): Promise<{ code: string; redirectUri: string }> {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
@@ -193,8 +196,9 @@ function waitForCode(
         state,
         access_type: 'offline',
         // Always ask, so Google always returns a refresh token.
-        prompt: 'consent select_account'
+        prompt: loginHint ? 'consent' : 'consent select_account'
       }).toString()
+      if (loginHint) auth.searchParams.set('login_hint', loginHint)
       try {
         await deps.openBrowser(auth.toString())
       } catch {

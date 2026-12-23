@@ -27,7 +27,8 @@ export async function addGoogle(db: Db, signal: AbortSignal, email?: string): Pr
   const tokens = await signInGoogle(
     client,
     { fetch: fetchFn, openBrowser: shell.openExternal, now: Date.now },
-    signal
+    signal,
+    email
   )
   checkSignInEmail(email, tokens.email)
   const secret = await safeStorage.encryptStringAsync(tokens.refreshToken)
