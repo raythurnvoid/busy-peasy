@@ -4,6 +4,7 @@ import { listAccounts, upsertAccount } from './db/accounts'
 import { openDb } from './db/db'
 import { addGoogle, forgetGoogle } from './google-session'
 import { GOOGLE_SCOPES } from './providers/google/oauth'
+import { signInFailure } from './sign-in'
 
 vi.hoisted(() => vi.stubEnv('MAIN_VITE_GOOGLE_CLIENT_ID', 'fixture'))
 vi.mock('electron', () => ({
@@ -93,14 +94,18 @@ describe('Google sign-in', () => {
     const db = openDb(':memory:')
     upsertAccount(db, 'google', email, null, 0)
     const { page } = browser('two@example.com')
-    await expect(addGoogle(db, new AbortController().signal, email)).rejects.toThrow(
-      'different account'
-    )
+    const message = 'That’s a different account. Sign in with one@example.com.'
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const error = await addGoogle(db, new AbortController().signal, email).catch((e) => e)
+      expect(signInFailure('Google', error)).toBe(message)
+      expect(log.mock.calls).toEqual([['Google', 'sign-in failed:', 'Different account']])
+    } finally {
+      log.mockRestore()
+    }
     expect(listAccounts(db).map((a) => a.email)).toEqual([email])
     const html = await (await page).text()
-    expect(html).toContain(
-      'That’s a different account. Choose the address on this card or add an account.'
-    )
+    expect(html).toContain(message)
     expect(html).toContain('Go back to Busy Peasy to try again.')
     expect(html).not.toMatch(/is connected|two@example/)
   })

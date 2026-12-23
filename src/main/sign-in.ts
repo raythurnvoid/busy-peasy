@@ -37,7 +37,8 @@ export function safeSignInError(provider: string, error: unknown): SignInError {
 export function checkSignInEmail(expected: string | undefined, email: string): void {
   if (expected && expected !== email) {
     throw new SignInError(
-      'That’s a different account. Choose the address on this card or add an account.'
+      `That’s a different account. Sign in with ${expected}.`,
+      'Different account'
     )
   }
 }
