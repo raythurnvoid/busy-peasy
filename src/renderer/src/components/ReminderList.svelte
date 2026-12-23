@@ -209,6 +209,11 @@
     width: 4.5rem;
   }
 
+  /* Keep the next controls aligned when "minutes" changes to "minute". */
+  .reminders:not(.settings) input + select {
+    min-width: 5.5rem;
+  }
+
   .note {
     margin: 0;
     color: var(--on-surface-variant);
