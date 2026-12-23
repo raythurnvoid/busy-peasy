@@ -128,10 +128,15 @@ describe('sign-in', () => {
     expect(window.flashFrame).not.toHaveBeenCalled()
   })
 
-  it('flashes until focus if Windows keeps the browser in front', async () => {
-    window.isFocused.mockReturnValueOnce(false)
+  it('uses the system flash on Windows and asks for it elsewhere', async () => {
+    if (process.platform !== 'win32') window.isFocused.mockReturnValueOnce(false)
     await api.startSignIn('google')
     expect(window.restore).not.toHaveBeenCalled()
+    if (process.platform === 'win32') {
+      expect(window.isFocused).not.toHaveBeenCalled()
+      expect(window.flashFrame).not.toHaveBeenCalled()
+      return
+    }
     expect(window.flashFrame).toHaveBeenCalledWith(true)
     expect(window.once).toHaveBeenCalledWith('focus', expect.any(Function))
     window.once.mock.calls[0][1]()

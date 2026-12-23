@@ -261,7 +261,8 @@ export function createApi(
         if (window.isMinimized()) window.restore()
         window.show()
         window.focus()
-        if (!window.isFocused()) {
+        // Windows flashes the taskbar when it refuses focus. isFocused() can still be true.
+        if (process.platform !== 'win32' && !window.isFocused()) {
           window.flashFrame(true)
           window.once('focus', () => window.flashFrame(false))
         }
