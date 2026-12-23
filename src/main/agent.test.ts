@@ -957,6 +957,7 @@ describe('busy-peasy.mjs', () => {
   beforeAll(async () => {
     // Before the import: the client reads them then. BUSY_PEASY_DEV: a failed call must never start the installed app.
     process.env.APPDATA = appData
+    process.env.LOCALAPPDATA = appData
     process.env.BUSY_PEASY_DEV = '1'
     process.env.BUSY_PEASY_AGENT = 'test agent'
     // Most tests inspect the waiting response directly.
@@ -1125,6 +1126,28 @@ describe('busy-peasy.mjs', () => {
     expect(seen).toEqual([undefined, undefined, undefined])
   })
 
+  it.each(['before the reply', 'while reading it'])('warns if a write drops %s', async (at) => {
+    await startApp()
+    await expect(listEvents()).rejects.toThrow('waiting')
+    agent.setAgentLevel(agent.agents()[0].id, 'full')
+    const realFetch = globalThis.fetch
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input, init) => {
+      const response = await realFetch(input, init)
+      const lost = new TypeError('terminated')
+      if (at === 'before the reply') throw lost
+      vi.spyOn(response, 'json').mockRejectedValueOnce(lost)
+      return response
+    })
+    const input = { calendarId: 1, start: 100, end: 200 }
+    await expect(client.call('createEvent', { input })).rejects.toThrow(
+      'Check before you try again'
+    )
+    expect(api.createEvent).toHaveBeenCalledOnce()
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    await listEvents()
+    expect(fetchSpy.mock.calls[1][0]).toMatch(/\/v1\/hello$/)
+  })
+
   it('proves the app again after a call could not reach it', async () => {
     await startApp()
     await expect(listEvents()).rejects.toThrow('waiting')
@@ -1134,7 +1157,8 @@ describe('busy-peasy.mjs', () => {
     const file = readFileSync(join(dir, 'agent-api.json'), 'utf8')
     agent.stop()
     writeFileSync(join(dir, 'agent-api.json'), file)
-    await expect(listEvents()).rejects.toThrow('is not running')
+    // A reused connection can reset. A new connection is refused.
+    await expect(listEvents()).rejects.toThrow(/connection to Busy Peasy was lost|is not running/)
     // Another program takes the port.
     const seen: string[] = []
     const fake = createServer((req, res) => {

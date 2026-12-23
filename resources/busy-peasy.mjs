@@ -64,6 +64,16 @@ function readApiFile() {
   }
 }
 
+function connectionFailed(file, error) {
+  // Another program may take the port. Prove the app again on the next call.
+  proven.delete(appKey(file))
+  if (error.name === 'AbortError' || error.cause?.code === 'ECONNREFUSED') throw error
+  throw new Error(
+    'The connection to Busy Peasy was lost during the call. The change may already be done. Check before you try again.',
+    { cause: error }
+  )
+}
+
 // The error keeps the HTTP status: 401 means register again.
 async function request(file, method, params, token, askForAccess = false, signal) {
   const response = await fetch(`${file.url}/v1/${method}`, {
@@ -71,12 +81,8 @@ async function request(file, method, params, token, askForAccess = false, signal
     signal,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Busy-Peasy-Ask': String(askForAccess) },
     body: method === 'help' ? undefined : JSON.stringify(params ?? {})
-  }).catch((e) => {
-    // The app may be gone, and another program may take its port: the next call proves it again.
-    proven.delete(appKey(file))
-    throw e
-  })
-  const body = await response.json()
+  }).catch((e) => connectionFailed(file, e))
+  const body = await response.json().catch((e) => connectionFailed(file, e))
   if (!response.ok) throw Object.assign(new Error(body.error ?? `HTTP ${response.status}`), { status: response.status })
   return body.result
 }
@@ -95,9 +101,13 @@ async function proveApp(file) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nonce })
-  })
+  }).catch((e) => connectionFailed(file, e))
   if (!response.ok) throw new Error('This Busy Peasy is older than this client. Update Busy Peasy.')
-  const proof = await response.json().then((body) => body.result?.proof, () => null)
+  const body = await response.json().catch((e) => {
+    if (e instanceof SyntaxError) return null
+    connectionFailed(file, e)
+  })
+  const proof = body?.result?.proof
   const sent = Buffer.from(typeof proof === 'string' ? proof : '', 'hex')
   const wanted = createHmac('sha256', file.token).update(nonce).digest()
   if (sent.length !== wanted.length || !timingSafeEqual(sent, wanted)) {
@@ -236,8 +246,8 @@ async function callOnce(method, params, askForAccess, signal) {
     if (!file) throw new Error('No agent-api.json')
     return await requestAsAgent(file, method, params, askForAccess, signal)
   } catch (e) {
-    // Only a missing app is retried: an answer from the app (a wrong argument) is the result.
-    if (file && !(e instanceof TypeError)) throw e
+    // A refused connection sent nothing. A lost reply can follow a completed write.
+    if (file && e.cause?.code !== 'ECONNREFUSED') throw e
     if (dev || started || !exe || !existsSync(exe)) throw notRunning()
     started = true
     const child = spawn(exe, ['--hidden'], { detached: true, stdio: 'ignore' })
