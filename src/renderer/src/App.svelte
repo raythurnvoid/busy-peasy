@@ -15,7 +15,14 @@
     Times
   } from '../../shared/api'
   import { refuseWhileAsking, type Question } from '../../shared/approval'
-  import { ANSWER_LABELS, canChangeTime, hasGuests, isInvite, isOwnSeries } from '../../shared/events'
+  import {
+    ANSWER_LABELS,
+    calendarName,
+    canChangeTime,
+    hasGuests,
+    isInvite,
+    isOwnSeries
+  } from '../../shared/events'
   import { mergeReminders } from '../../shared/reminders'
   import AgentApproval from './components/AgentApproval.svelte'
   import ColorMenu from './components/ColorMenu.svelte'
@@ -181,7 +188,11 @@
           : formats.month.format(anchor)
   )
   // New events go to calendars the user can write to and can see.
-  const writable = $derived(calendars.filter((c) => c.canEdit && c.visible))
+  const writable = $derived(
+    calendars
+      .filter((c) => c.canEdit && c.visible)
+      .map((c) => ({ ...c, name: calendarName(c, accounts, true) }))
+  )
   // Day, week and month show no events on days outside the synced dates, so a note says why.
   const outside = $derived(
     !search?.events && view !== 'schedule' && synced !== null && (days[0] < synced.from || days[days.length - 1] >= synced.to)
@@ -238,7 +249,12 @@
     ghost({ calendarId: defaultCalendar()?.id ?? -1, title: '', location: '', description: '', ...times })
 
   async function loadAccounts(): Promise<void> {
-    ;[accounts, calendars] = await Promise.all([window.api.listAccounts(), window.api.listCalendars()])
+    const [owners, list] = await Promise.all([
+      window.api.listAccounts(),
+      window.api.listCalendars()
+    ])
+    accounts = owners
+    calendars = list.map((c) => ({ ...c, name: calendarName(c, owners) }))
   }
 
   async function loadEvents(start: Date, days: number): Promise<void> {
@@ -1270,24 +1286,6 @@
   />
 {/if}
 
-<!-- A new prompt, also for the next agent: the arm time starts again. -->
-{#if approval}
-  {#key approval.id}
-    {@const request = approval}
-    {#if 'kind' in request}
-      <ConfirmDialog
-        question={request}
-        onanswer={(yes) => window.api.answerAgentApproval(request.id, yes)}
-      />
-    {:else}
-      <AgentApproval
-        {request}
-        onanswer={(answer) => window.api.answerAgentApproval(request.id, answer)}
-      />
-    {/if}
-  {/key}
-{/if}
-
 {#if scoping}
   <ScopeDialog
     kind={scoping.times || scoping.color ? 'edit' : 'delete'}
@@ -1322,6 +1320,24 @@
     }}
     onclose={() => (goToOpen = false)}
   />
+{/if}
+
+<!-- A new prompt, also for the next agent: the arm time starts again. -->
+{#if approval}
+  {#key approval.id}
+    {@const request = approval}
+    {#if 'kind' in request}
+      <ConfirmDialog
+        question={request}
+        onanswer={(yes) => window.api.answerAgentApproval(request.id, yes)}
+      />
+    {:else}
+      <AgentApproval
+        {request}
+        onanswer={(answer) => window.api.answerAgentApproval(request.id, answer)}
+      />
+    {/if}
+  {/key}
 {/if}
 
 {#if toast}

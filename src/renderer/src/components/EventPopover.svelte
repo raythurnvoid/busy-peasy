@@ -331,7 +331,11 @@
     <svg class="icon" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 16H5V9h14z" /></svg>
     <div class="text">
       {calendar?.name ?? 'Calendar'}
-      <div class="sub">{account?.email ?? ''}{calendar && !calendar.canEdit ? ' · View only' : ''}</div>
+      {#if account && account.email !== calendar?.name}
+        <div class="sub">{account.email}{calendar && !calendar.canEdit ? ' · View only' : ''}</div>
+      {:else if calendar && !calendar.canEdit}
+        <div class="sub">View only</div>
+      {/if}
     </div>
   </div>
 

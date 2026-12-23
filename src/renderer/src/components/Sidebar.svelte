@@ -139,7 +139,7 @@
             style:--c={calendar.color}
             onchange={(e) => window.api.setCalendarVisible(calendar.id, e.currentTarget.checked)}
           />
-          <span>{calendar.name}</span>
+          <span title={calendar.name}>{calendar.name}</span>
         </label>
       {/each}
       <button

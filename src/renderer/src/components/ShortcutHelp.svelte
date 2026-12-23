@@ -87,11 +87,6 @@
     max-height: calc(100vh - 2rem);
     padding: 1rem 1.5rem 1.5rem;
     color: var(--on-surface);
-    box-shadow: var(--shadow-float);
-  }
-
-  dialog::backdrop {
-    background: rgb(30 20 10 / 40%);
   }
 
   .head {
@@ -141,7 +136,6 @@
   }
 
   @media (forced-colors: active) {
-    dialog,
     kbd {
       border: 1px solid CanvasText;
     }

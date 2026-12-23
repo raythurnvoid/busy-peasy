@@ -107,14 +107,9 @@
     width: min(32rem, calc(100vw - 2rem));
     padding: 1.5rem;
     color: var(--on-surface);
-    box-shadow: var(--shadow-float);
     accent-color: var(--primary);
     /* The zone list hangs below the dialog, like Google's, instead of scrolling it and covering OK. */
     overflow: visible;
-  }
-
-  dialog::backdrop {
-    background: rgb(30 20 10 / 40%);
   }
 
   h2 {
@@ -168,11 +163,5 @@
 
   .current {
     margin-right: auto;
-  }
-
-  @media (forced-colors: active) {
-    dialog {
-      border: 1px solid CanvasText;
-    }
   }
 </style>

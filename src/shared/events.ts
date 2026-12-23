@@ -5,6 +5,18 @@ export function isInvite(e: Pick<CalendarEvent, 'isOrganizer' | 'attendeeCount' 
   return !e.isOrganizer && e.attendeeCount > 0 && !e.cancelled
 }
 
+// The sidebar groups calendars by account. The two event forms list them together.
+export function calendarName(
+  calendar: Pick<Calendar, 'accountId' | 'isPrimary' | 'name'>,
+  accounts: Pick<Account, 'id' | 'email' | 'provider'>[],
+  picker = false
+): string {
+  const account = accounts.find((a) => a.id === calendar.accountId)
+  if (!account) return calendar.name
+  if (calendar.isPrimary && (picker || account.provider === 'outlook')) return account.email
+  return picker ? `${calendar.name} · ${account.email}` : calendar.name
+}
+
 // The main Google calendar synced with a sign-in from before the labels scope: it has the classic colors only, and the
 // menu, the dialog and the sidebar say "Sign in again to see all event colors." Not while the account already
 // asks for a sign-in or shows an error.

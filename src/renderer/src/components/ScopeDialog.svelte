@@ -96,12 +96,7 @@
     width: min(24rem, calc(100vw - 2rem));
     padding: 1.5rem;
     color: var(--on-surface);
-    box-shadow: var(--shadow-float);
     accent-color: var(--primary);
-  }
-
-  dialog::backdrop {
-    background: rgb(30 20 10 / 40%);
   }
 
   h2 {
@@ -135,11 +130,5 @@
     display: flex;
     justify-content: flex-end;
     gap: 0.5rem;
-  }
-
-  @media (forced-colors: active) {
-    dialog {
-      border: 1px solid CanvasText;
-    }
   }
 </style>

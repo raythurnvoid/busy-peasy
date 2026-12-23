@@ -31,6 +31,33 @@ body {
   height: 100%;
 }
 
+dialog {
+  box-shadow:
+    0 8px 36px rgb(0 0 0 / 45%),
+    var(--shadow-float);
+}
+
+dialog::backdrop {
+  background: rgb(20 14 8 / 42%);
+  backdrop-filter: blur(4px);
+}
+
+/* A second dialog can be inside the first one or next to it. Dim the form only a little. */
+dialog:modal dialog::backdrop,
+dialog:modal ~ dialog::backdrop {
+  background: rgb(20 14 8 / 16%);
+  backdrop-filter: none;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-inline: -1.5rem;
+  border-top: 1px solid var(--line);
+  padding: 0.75rem 1.5rem 0;
+}
+
 button {
   font: inherit;
   color: inherit;
@@ -180,6 +207,14 @@ body[data-drag='ns-resize'] * {
 }
 
 @media (forced-colors: active) {
+  dialog.pz-panel {
+    border: 1px solid CanvasText;
+  }
+
+  dialog::backdrop {
+    backdrop-filter: none;
+  }
+
   .icon-btn,
   .pill-btn,
   .filled-btn,

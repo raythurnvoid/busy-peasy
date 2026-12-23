@@ -257,7 +257,7 @@
     </div>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <div class="buttons">
+    <div class="dialog-actions">
       <button type="button" class="pill-btn" onclick={close}>Cancel</button>
       <button type="submit" class="filled-btn" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
     </div>
@@ -282,7 +282,6 @@
     width: min(40rem, calc(100vw - 2rem));
     padding: 1.5rem;
     color: var(--on-surface);
-    box-shadow: var(--shadow-float);
     accent-color: var(--primary);
   }
 
@@ -290,10 +289,6 @@
   dialog[open] {
     display: flex;
     flex-direction: column;
-  }
-
-  dialog::backdrop {
-    background: rgb(30 20 10 / 40%);
   }
 
   form {
@@ -381,17 +376,5 @@
   .error {
     margin: 0;
     color: var(--error);
-  }
-
-  .buttons {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-
-  @media (forced-colors: active) {
-    dialog {
-      border: 1px solid CanvasText;
-    }
   }
 </style>

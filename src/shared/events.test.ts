@@ -1,6 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import type { Calendar, CalendarEvent } from './api'
-import { canChangeTime, eventName, hasGuests, hasOwnCall, isEmail, isPerson, labelsHint, parseGuests, pickedSuggestion, withoutOwn } from './events'
+import {
+  calendarName,
+  canChangeTime,
+  eventName,
+  hasGuests,
+  hasOwnCall,
+  isEmail,
+  isPerson,
+  labelsHint,
+  parseGuests,
+  pickedSuggestion,
+  withoutOwn
+} from './events'
+
+describe('calendarName', () => {
+  const accounts = [
+    { id: 1, provider: 'google' as const, email: 'mia@example.com' },
+    { id: 2, provider: 'outlook' as const, email: 'ana@example.com' }
+  ]
+  const main = { accountId: 2, name: 'Calendar', isPrimary: true }
+
+  it('shows the main calendar by email only once', () => {
+    expect(calendarName(main, accounts)).toBe('ana@example.com')
+    expect(calendarName(main, accounts, true)).toBe('ana@example.com')
+    const google = { accountId: 1, name: 'mia@example.com', isPrimary: true }
+    expect(calendarName(google, accounts, true)).toBe('mia@example.com')
+  })
+
+  it('adds the account to other calendars only in the picker', () => {
+    const team = { accountId: 2, name: 'Team', isPrimary: false }
+    expect(calendarName(team, accounts)).toBe('Team')
+    expect(calendarName(team, accounts, true)).toBe('Team · ana@example.com')
+  })
+})
 
 describe('canChangeTime', () => {
   const meeting = { isOrganizer: false, attendeeCount: 2, cancelled: false, guestsCanModify: false }

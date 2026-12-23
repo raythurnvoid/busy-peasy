@@ -238,12 +238,7 @@
     width: min(26rem, calc(100vw - 2rem));
     padding: 1.5rem;
     color: var(--on-surface);
-    box-shadow: var(--shadow-float);
     accent-color: var(--primary);
-  }
-
-  dialog::backdrop {
-    background: rgb(30 20 10 / 40%);
   }
 
   h2 {
@@ -344,10 +339,6 @@
   }
 
   @media (forced-colors: active) {
-    dialog {
-      border: 1px solid CanvasText;
-    }
-
     /* Every day is a circle; a pressed one is filled, so it does not look like the focus ring. */
     .day {
       border: 1px solid ButtonText;

@@ -98,11 +98,6 @@
     width: min(40rem, calc(100vw - 2rem));
     padding: 1.5rem;
     color: var(--on-surface);
-    box-shadow: var(--shadow-float);
-  }
-
-  dialog::backdrop {
-    background: rgb(30 20 10 / 40%);
   }
 
   /* A whole question, so the reading face, not Cinzel caps. */
@@ -131,11 +126,5 @@
   button[aria-disabled='true'] {
     opacity: 0.6;
     cursor: default;
-  }
-
-  @media (forced-colors: active) {
-    dialog {
-      border: 1px solid CanvasText;
-    }
   }
 </style>
