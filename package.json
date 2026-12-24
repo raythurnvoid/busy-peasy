@@ -13,6 +13,7 @@
     "svelte-check": "svelte-check --tsconfig ./tsconfig.web.json",
     "typecheck": "pnpm typecheck:node && pnpm svelte-check",
     "test": "vitest run",
+    "test:keyboard": "vitest run --config src/renderer/src/keyboard/vitest.config.mts",
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
     "storybook": "storybook dev --config-dir src/renderer/.storybook --port 6006 --exact-port --disable-telemetry --no-version-updates --logfile node_modules/.cache/storybook/debug.log",

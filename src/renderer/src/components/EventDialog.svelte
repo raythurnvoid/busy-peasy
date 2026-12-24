@@ -562,14 +562,6 @@
             <select
               aria-label="Recurrence"
               value={String(repeatIndex)}
-              onkeydown={(e) => {
-                // Arrows open the list, like Google: on the closed select they would pick each rule, and "Custom..."
-                // would open its dialog on the way.
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  e.currentTarget.showPicker()
-                }
-              }}
               onchange={(e) => {
                 const value = e.currentTarget.value
                 if (value === 'custom') {
@@ -697,7 +689,7 @@
     <span class="sr-only" role="status">{status}</span>
     <div class="dialog-actions">
       <button type="button" class="pill-btn" onclick={close}>Cancel</button>
-      <button bind:this={saveButton} type="submit" class="filled-btn" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+      <button bind:this={saveButton} type="submit" class="filled-btn" aria-disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
     </div>
   </form>
 
@@ -876,8 +868,6 @@
 
   .text-btn:disabled {
     color: var(--on-surface-variant);
-    opacity: 0.6;
-    cursor: default;
   }
 
   .field {
@@ -891,17 +881,28 @@
     color: var(--on-surface);
   }
 
-  .field select:not(.colors) {
-    text-overflow: ellipsis;
-  }
-
   textarea {
     resize: vertical;
   }
 
-  .colors,
-  .colors::picker(select) {
+  /* Arrows open the list, like Google. In the browser's older style they pick each value on the closed select, and
+     "Custom..." would open its dialog on the way. */
+  select,
+  select::picker(select) {
     appearance: base-select;
+  }
+
+  /* A long calendar name takes two lines. */
+  select {
+    overflow-wrap: anywhere;
+  }
+
+  select::picker(select) {
+    max-width: calc(100vw - 1rem);
+  }
+
+  option {
+    white-space: normal;
   }
 
   .colors {
@@ -922,6 +923,7 @@
     height: 1rem;
     border-radius: 50%;
     background: var(--c);
+    forced-color-adjust: none;
   }
 
   /* Default: the calendar's color as a ring, like the right-click menu. */

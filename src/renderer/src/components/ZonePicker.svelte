@@ -104,6 +104,10 @@
       text = zoneLabel(value, at, city)
       e.currentTarget.select()
     }}
+    onmouseup={(e) => {
+      // A second click would take the selection away, and typing would then add to the old text.
+      if (!typed) e.preventDefault()
+    }}
     onclick={openList}
     oninput={(e) => {
       text = e.currentTarget.value
@@ -143,12 +147,13 @@
 
 <style>
   .combo {
-    position: relative;
+    anchor-scope: --zone;
     display: flex;
     flex-direction: column;
   }
 
   input {
+    anchor-name: --zone;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
@@ -162,10 +167,13 @@
   }
 
   .options {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
+    position: fixed;
+    position-anchor: --zone;
+    top: anchor(bottom);
+    left: anchor(left);
+    width: anchor-size(width);
+    /* No room below: above the field. */
+    position-try-fallbacks: flip-block;
     z-index: 1;
     /* Small windows: the list hangs below the dialog, so it must stay on screen. */
     max-height: min(16rem, 40vh);
@@ -210,6 +218,10 @@
       background: Highlight;
       color: HighlightText;
       forced-color-adjust: none;
+    }
+
+    li[aria-selected='true'] .sub {
+      color: inherit;
     }
   }
 </style>

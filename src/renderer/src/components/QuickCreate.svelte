@@ -62,7 +62,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="buttons">
       <button type="button" class="text-btn" onclick={onmore}>More options</button>
-      <button type="submit" class="filled-btn" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+      <button type="submit" class="filled-btn" aria-disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
     </div>
   </form>
 </Popover>

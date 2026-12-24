@@ -1,0 +1,170 @@
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import electron from 'electron'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { build } from 'vite'
+import { expect } from 'vitest'
+
+// Real keys and a real mouse for the tests, in a hidden Electron window (electron.mjs).
+
+let folder: string
+let child: ChildProcess
+
+export async function start(): Promise<void> {
+  folder = await mkdtemp(join(tmpdir(), 'busy-peasy-keyboard-'))
+  await build({
+    configFile: false,
+    root: import.meta.dirname,
+    base: './',
+    logLevel: 'error',
+    plugins: [svelte({ configFile: join(process.cwd(), 'svelte.config.mjs') })],
+    build: { outDir: join(folder, 'page'), minify: false, chunkSizeWarningLimit: Infinity }
+  })
+  // In Node, the electron package gives the path of electron.exe.
+  child = spawn(
+    electron as unknown as string,
+    [join(import.meta.dirname, 'electron.mjs'), join(folder, 'profile')],
+    {
+      // An agent's shell can have this set, and then Electron starts as plain Node.
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc']
+    }
+  )
+  await once(child, 'message')
+  await command('Emulation.setFocusEmulationEnabled', { enabled: true })
+  // The same texts on every PC.
+  await command('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Lisbon' })
+  await command('Emulation.setLocaleOverride', { locale: 'en-US' })
+  // The app remembers its last view.
+  await command('Page.enable')
+  await command('Page.addScriptToEvaluateOnNewDocument', { source: 'localStorage.clear()' })
+}
+
+export async function stop(): Promise<void> {
+  if (child?.connected) {
+    child.disconnect()
+    await once(child, 'exit')
+  }
+  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+}
+
+let lastId = 0
+function command<T>(method: string, params: object = {}): Promise<T> {
+  const id = ++lastId
+  return new Promise((resolve, reject) => {
+    const answer = (message: { id: number; result: T; error?: string }): void => {
+      if (message.id !== id) return
+      child.off('message', answer)
+      if (message.error) reject(new Error(`${method}: ${message.error}`))
+      else resolve(message.result)
+    }
+    child.on('message', answer)
+    child.send({ id, method, params })
+  })
+}
+
+// Runs a function in the page. It cannot use variables of the test, only its arguments.
+export async function read<T, A extends unknown[]>(
+  run: (...args: A) => T,
+  ...args: A
+): Promise<Awaited<T>> {
+  const { result, exceptionDetails } = await command<{
+    result: { value: Awaited<T> }
+    exceptionDetails?: { exception?: { description?: string } }
+  }>('Runtime.evaluate', {
+    expression: `(${run})(...${JSON.stringify(args)})`,
+    awaitPromise: true,
+    returnByValue: true
+  })
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description)
+  return result.value
+}
+
+// Opens the app new, in week view.
+export async function open({
+  width = 1200,
+  height = 800,
+  highContrast = false
+} = {}): Promise<void> {
+  await command('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false
+  })
+  await command('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'prefers-color-scheme', value: 'light' },
+      { name: 'forced-colors', value: highContrast ? 'active' : 'none' }
+    ]
+  })
+  await command('Page.navigate', { url: pathToFileURL(join(folder, 'page/index.html')).href })
+  await find('button', 'Design review')
+}
+
+// Waits for the first visible element with this selector and this text in its name. Gives the middle of it.
+async function find(selector: string, text = ''): Promise<{ x: number; y: number }> {
+  let place: { x: number; y: number } | null = null
+  await expect
+    .poll(
+      async () =>
+        (place = await read(
+          (selector, text) => {
+            const el = [...document.querySelectorAll<HTMLElement>(selector)].find(
+              (el) => el.checkVisibility() && (el.ariaLabel ?? el.textContent).includes(text)
+            )
+            el?.scrollIntoView({ block: 'nearest' })
+            const box = el?.getBoundingClientRect()
+            return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null
+          },
+          selector,
+          text
+        )),
+      { message: `${selector} "${text}"` }
+    )
+    .not.toBeNull()
+  return place!
+}
+
+export async function click(selector: string, text?: string, button = 'left'): Promise<void> {
+  await clickAt(await find(selector, text), button)
+}
+
+export async function clickAt(place: { x: number; y: number }, button = 'left'): Promise<void> {
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await command('Input.dispatchMouseEvent', { type, ...place, button, clickCount: 1 })
+}
+
+const CODES: Record<string, number> = {
+  Tab: 9,
+  Enter: 13,
+  Escape: 27,
+  ' ': 32,
+  PageDown: 34,
+  End: 35,
+  Home: 36,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40
+}
+
+// Presses keys one after the other: names like 'ArrowDown', or single letters.
+export async function press(...keys: string[]): Promise<void> {
+  for (const key of keys) {
+    const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined
+    const windowsVirtualKeyCode = CODES[key] ?? key.toUpperCase().charCodeAt(0)
+    for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp'])
+      await command('Input.dispatchKeyEvent', {
+        type,
+        key,
+        code: key,
+        windowsVirtualKeyCode,
+        text: type === 'keyUp' ? undefined : text
+      })
+  }
+}

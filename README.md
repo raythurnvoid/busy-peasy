@@ -29,6 +29,16 @@ $ pnpm storybook
 Then open http://localhost:6006: the design pages and every component on made-up data. The stories are in
 `src/renderer/src/stories`. Add one there for each new component.
 
+### Tests
+
+```bash
+$ pnpm test
+$ pnpm test:keyboard
+```
+
+`pnpm test:keyboard` presses real keys in the whole app, in a hidden window on made-up data. Run it after a change to a menu,
+a dialog, a popover or a field.
+
 ### Build
 
 ```bash

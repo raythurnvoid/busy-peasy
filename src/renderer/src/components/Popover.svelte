@@ -68,12 +68,22 @@
       focusEdge(e.shiftKey)
     }
     if (e.key !== 'Escape') return
+    // A dialog around the card stays open: the browser would close it with the same Esc.
+    if (card?.closest('dialog')) e.preventDefault()
     e.stopPropagation()
     onclose()
   }}
 />
 
-<div class="backdrop" onpointerdown={onclose} aria-hidden="true"></div>
+<div
+  class="backdrop"
+  onmousedown={(e) => {
+    // Closing gives the focus back. Without this, the browser takes it away again with the same press.
+    e.preventDefault()
+    onclose()
+  }}
+  aria-hidden="true"
+></div>
 <div
   class="card pz-panel"
   role="dialog"
@@ -81,8 +91,8 @@
   aria-label={label}
   tabindex="-1"
   bind:this={card}
-  bind:clientWidth={cardWidth}
-  bind:clientHeight={cardHeight}
+  bind:offsetWidth={cardWidth}
+  bind:offsetHeight={cardHeight}
   style:width
   style:left="{left}px"
   style:top="{top}px"

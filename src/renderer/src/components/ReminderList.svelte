@@ -259,10 +259,6 @@
     stroke: currentColor;
     stroke-width: 1.7;
   }
-  .add:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
   .settings select {
     padding-inline: 6px;
   }

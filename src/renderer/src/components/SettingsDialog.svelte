@@ -359,7 +359,7 @@
     <div class="dialog-actions">
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <button type="button" class="pill-btn" onclick={close}>Cancel</button>
-      <button type="submit" class="filled-btn" disabled={saving}
+      <button type="submit" class="filled-btn" aria-disabled={saving}
         >{saving ? 'Saving…' : 'Save'}</button
       >
     </div>
