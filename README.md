@@ -131,6 +131,7 @@ tests, use a dev run: `pnpm dev --remoteDebuggingPort 9222`, then `playwriter se
 ### Account sign-in
 
 Click **+** (Add account) at the top of the sidebar and choose **Google** or **Microsoft 365**.
+For your first account, you can also click **Add account** below the icons.
 For an existing account, click **Sign in** on its card. Starting a sign-in replaces any unfinished one.
 Continue in the Microsoft window or your browser for Google. You can close the Microsoft window or click
 **Cancel** under a Google sign-in. Errors appear below **+** or on the account card.

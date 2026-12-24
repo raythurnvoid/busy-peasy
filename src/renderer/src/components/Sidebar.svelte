@@ -30,10 +30,15 @@
   let actionError = $state<{ id: number; message: string } | null>(null)
   const removing = new SvelteSet<number>()
   let add: HTMLButtonElement
-  let dialog: HTMLDialogElement
+  let adding = $state(false)
+  let dialog: HTMLDialogElement | undefined = $state()
+
+  $effect(() => {
+    dialog?.showModal()
+  })
 
   function connect(provider: Provider): void {
-    dialog.close()
+    dialog?.close()
     void window.api.startSignIn(provider)
   }
 
@@ -116,7 +121,7 @@
       aria-label="Add account"
       title="Add account"
       aria-haspopup="dialog"
-      onclick={() => dialog.showModal()}
+      onclick={() => (adding = true)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"
         ><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg
@@ -126,25 +131,44 @@
   </div>
   {#if current && current.accountId === undefined}
     {@render progress()}
-  {:else if !accounts.length}
-    <p class="hint">Use <strong>+</strong> to add a Google or Microsoft 365 account.</p>
+  {/if}
+  {#if !accounts.length && (!current || current.error)}
+    <button
+      class="pill-btn"
+      aria-label="Add account with Google or Microsoft 365"
+      aria-haspopup="dialog"
+      onclick={() => (adding = true)}>Add account</button
+    >
   {/if}
 </div>
 
-<dialog class="pz-panel" bind:this={dialog} aria-labelledby="add-title">
-  <div class="row">
-    <h2 id="add-title">Add account</h2>
-    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={() => dialog.close()}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"
-        ><path
-          d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"
-        /></svg
+{#if adding}
+  <dialog
+    class="pz-panel"
+    bind:this={dialog}
+    aria-labelledby="add-title"
+    onclose={() => (adding = false)}
+  >
+    <div class="row">
+      <h2 id="add-title">Add account</h2>
+      <button
+        class="icon-btn"
+        aria-label="Close"
+        title="Close (Esc)"
+        onclick={() => dialog?.close()}
       >
-    </button>
-  </div>
-  <button class="pill-btn" onclick={() => connect('google')}>Google</button>
-  <button class="pill-btn" onclick={() => connect('outlook')}>Microsoft 365</button>
-</dialog>
+        <svg viewBox="0 0 24 24" aria-hidden="true"
+          ><path
+            d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"
+          /></svg
+        >
+      </button>
+    </div>
+    <!-- svelte-ignore a11y_autofocus -->
+    <button class="pill-btn" autofocus onclick={() => connect('google')}>Google</button>
+    <button class="pill-btn" onclick={() => connect('outlook')}>Microsoft 365</button>
+  </dialog>
+{/if}
 
 <div class="side">
   <MiniMonth selected={anchor} {weekStart} {onpick} />
@@ -230,6 +254,7 @@
     font-weight: 400;
   }
 
+  .actions > .pill-btn,
   dialog .pill-btn {
     display: block;
     width: 100%;
@@ -301,12 +326,6 @@
     height: 1.125rem;
     margin: 0 0 0 0.25rem;
     accent-color: var(--c);
-  }
-
-  .hint {
-    margin: 0.75rem 0 0;
-    text-wrap: balance;
-    color: var(--on-surface-variant);
   }
 
   .small {

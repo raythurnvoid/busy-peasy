@@ -932,7 +932,7 @@
     if (e.metaKey || e.altKey || e.defaultPrevented) return
     const target = e.target as HTMLElement
     if (target.closest('input, textarea, select, [contenteditable]')) return
-    // Keys never act behind a modal dialog: all are native <dialog>s. Quick create (a
+    // Keys never act behind a modal dialog: all are native <dialog>s that exist only while open. Quick create (a
     // popover) stops the Ctrl keys too.
     if (draft || document.querySelector('dialog[open]')) return
     // Ctrl only for these two, like Google. Other Ctrl keys stay the browser's, and Ctrl+Shift+Z (redo) never undoes.
