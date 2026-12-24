@@ -8,6 +8,7 @@
 
   let {
     accounts,
+    accountsLoaded,
     calendars,
     anchor,
     weekStart,
@@ -17,6 +18,7 @@
     gear = $bindable()
   }: {
     accounts: Account[]
+    accountsLoaded: boolean
     calendars: Calendar[]
     anchor: Date
     weekStart: number
@@ -40,7 +42,18 @@
 
   function connect(provider: Provider): void {
     dialog?.close()
+    // Not the wide button: the first account takes its place.
+    add.focus()
     void window.api.startSignIn(provider)
+  }
+
+  // Cancel and Dismiss go away with their message, so the focus moves to + or Sign in.
+  function stop(e: MouseEvent & { currentTarget: HTMLElement }): void {
+    e.currentTarget
+      .closest('.status')
+      ?.parentElement?.querySelector<HTMLButtonElement>('.pill-btn')
+      ?.focus()
+    void window.api.cancelSignIn()
   }
 
   async function remove(account: Account): Promise<void> {
@@ -87,14 +100,14 @@
 
 {#snippet progress()}
   {#if current?.error}
-    <div class="status extra warn" role="alert">{current.error}</div>
+    <div class="status extra warn" role="alert">
+      {current.error} <button class="link-btn" onclick={stop}>Dismiss</button>
+    </div>
   {:else if current?.provider === 'outlook'}
     <div class="status extra" role="status">Continue in the Microsoft window.</div>
   {:else}
     <div class="status extra" role="status">
-      Continue in your browser. <button class="link-btn" onclick={() => window.api.cancelSignIn()}
-        >Cancel</button
-      >
+      Continue in your browser. <button class="link-btn" onclick={stop}>Cancel</button>
     </div>
   {/if}
 {/snippet}
@@ -192,12 +205,14 @@
       {/if}
     </section>
   {:else}
-    <button
-      class="pill-btn first"
-      aria-label="Add account with Google or Microsoft 365"
-      aria-haspopup="dialog"
-      onclick={() => (adding = true)}>Add account</button
-    >
+    {#if accountsLoaded}
+      <button
+        class="pill-btn first"
+        aria-label="Add account with Google or Microsoft 365"
+        aria-haspopup="dialog"
+        onclick={() => (adding = true)}>Add account</button
+      >
+    {/if}
   {/each}
 </div>
 

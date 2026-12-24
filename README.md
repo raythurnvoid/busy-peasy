@@ -134,7 +134,7 @@ Click **+** (Add account) at the bottom of the sidebar and choose **Google** or 
 For your first account, you can also click **Add account** below the small month.
 For an existing account, click **Sign in** on its card. Starting a sign-in replaces any unfinished one.
 Continue in the Microsoft window or your browser for Google. You can close the Microsoft window or click
-**Cancel** under a Google sign-in. Errors appear above **+** or on the account card.
+**Cancel** beside the Google message. Messages and errors appear above **+** or on the account card.
 
 Removing an account takes its calendars and reminders out of Busy Peasy. It does not delete them at Microsoft
 or Google. Only you can confirm removal or saving a password. While either question is open, agents cannot

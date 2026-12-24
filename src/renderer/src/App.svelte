@@ -95,6 +95,7 @@
   let view: View = $state((['day', 'week', 'month', 'schedule'] as const).find((v) => v === stored('view')) ?? 'week')
   let anchor = $state(new Date())
   let accounts: Account[] = $state([])
+  let accountsLoaded = $state(false)
   let calendars: Calendar[] = $state([])
   let events: CalendarEvent[] = $state([])
 
@@ -254,6 +255,7 @@
       window.api.listCalendars()
     ])
     accounts = owners
+    accountsLoaded = true
     calendars = list.map((c) => ({ ...c, name: calendarName(c, owners) }))
   }
 
@@ -1097,6 +1099,7 @@
   <aside class="sidebar">
     <Sidebar
       {accounts}
+      {accountsLoaded}
       {calendars}
       {anchor}
       weekStart={weekStartDay}
