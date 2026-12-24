@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { Account, Calendar, Provider } from '../../../shared/api'
   import { labelsHint } from '../../../shared/events'
@@ -14,7 +13,8 @@
     weekStart,
     onpick,
     oncreate,
-    children
+    onsettings,
+    gear = $bindable()
   }: {
     accounts: Account[]
     calendars: Calendar[]
@@ -22,7 +22,8 @@
     weekStart: number
     onpick: (day: Date) => void
     oncreate: () => void
-    children: Snippet
+    onsettings: () => void
+    gear?: HTMLButtonElement
   } = $props()
 
   const PROVIDER_NAMES = { outlook: 'Microsoft 365', google: 'Google' }
@@ -111,37 +112,6 @@
   </div>
 {/snippet}
 
-<div class="actions">
-  <div class="row">
-    <button class="filled-btn create" title="Create event (c)" onclick={oncreate}>Create</button>
-    <button
-      id="add-account"
-      bind:this={add}
-      class="icon-btn"
-      aria-label="Add account"
-      title="Add account"
-      aria-haspopup="dialog"
-      onclick={() => (adding = true)}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"
-        ><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg
-      >
-    </button>
-    {@render children()}
-  </div>
-  {#if current && current.accountId === undefined}
-    {@render progress()}
-  {/if}
-  {#if !accounts.length && (!current || current.error)}
-    <button
-      class="pill-btn"
-      aria-label="Add account with Google or Microsoft 365"
-      aria-haspopup="dialog"
-      onclick={() => (adding = true)}>Add account</button
-    >
-  {/if}
-</div>
-
 {#if adding}
   <dialog
     class="pz-panel"
@@ -171,6 +141,11 @@
 {/if}
 
 <div class="side">
+  <!-- The view's one primary button, in the Palazzo deep orange. -->
+  <button class="filled-btn create" title="Create event (c)" onclick={oncreate}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg>
+    Create
+  </button>
   <MiniMonth selected={anchor} {weekStart} {onpick} />
 
   {#each accounts as account (account.id)}
@@ -216,30 +191,117 @@
         <div class="status warn" role="alert">{actionError.message}</div>
       {/if}
     </section>
+  {:else}
+    <button
+      class="pill-btn first"
+      aria-label="Add account with Google or Microsoft 365"
+      aria-haspopup="dialog"
+      onclick={() => (adding = true)}>Add account</button
+    >
   {/each}
+</div>
+
+<div class="bottom">
+  <div class="pz-ornament pz-moulding" aria-hidden="true"></div>
+  <div class="tools">
+    {#if current && current.accountId === undefined}
+      {@render progress()}
+    {/if}
+    <button
+      id="add-account"
+      bind:this={add}
+      class="pill-btn"
+      aria-label="Add account"
+      title="Add account"
+      aria-haspopup="dialog"
+      onclick={() => (adding = true)}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"
+        ><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg
+      >
+    </button>
+    <button
+      bind:this={gear}
+      class="pill-btn"
+      aria-label="Settings"
+      title="Settings (s)"
+      onclick={onsettings}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"
+        ><path
+          d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.9h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7"
+        /></svg
+      >
+    </button>
+  </div>
 </div>
 
 <style>
   .side {
-    padding: 0.5rem 1rem;
+    /* Create starts level with the calendar panel. The 4px keep its focus ring visible. */
+    margin-top: -0.25rem;
+    padding: 0.25rem 1rem 0.5rem;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--outline) transparent;
+    /* The list fades out above the bottom bar. The second layer keeps the scrollbar solid. */
+    mask:
+      linear-gradient(#000 calc(100% - 1.5rem), transparent),
+      linear-gradient(#000 0 0) right / 1rem no-repeat;
+    scroll-padding-block: 0.25rem 1.5rem;
   }
 
-  .actions {
-    padding: 0.5rem 1rem;
+  .create {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 2.5rem;
+    margin-bottom: 0.75rem;
+    padding: 0 1rem 0 0.75rem;
+  }
+
+  .create svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: currentColor;
+  }
+
+  /* Always visible. The moulding and the bottom edge match the calendar panel. */
+  .bottom {
+    margin: 0.5rem 1rem 1rem;
+  }
+
+  .pz-moulding {
+    margin-bottom: 0.375rem;
+  }
+
+  .tools {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .tools .pill-btn {
+    display: grid;
+    place-items: center;
+    color: var(--on-surface-variant);
+  }
+
+  .tools svg {
+    width: 1.5rem;
+    height: 1.5rem;
+    fill: currentColor;
+  }
+
+  /* The message of a new sign-in, above both buttons. */
+  .tools .status {
+    grid-column: 1 / -1;
+    margin: 0;
   }
 
   .row {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
-  }
-
-  .create {
-    margin-right: auto;
-    height: 3.5rem;
-    padding: 0 1.5rem;
-    font-size: 12.5px;
   }
 
   dialog {
@@ -254,11 +316,15 @@
     font-weight: 400;
   }
 
-  .actions > .pill-btn,
   dialog .pill-btn {
     display: block;
     width: 100%;
     margin-top: 0.75rem;
+  }
+
+  .first {
+    width: 100%;
+    margin-bottom: 1rem;
   }
 
   .account {

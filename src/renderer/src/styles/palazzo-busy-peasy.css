@@ -7,7 +7,8 @@
    - Event chips as flat 2px inlay tiles, in the exact Google and Outlook colors (EventChip, MonthView).
    - Today's date stays a round medallion.
    - The reminder as a stone tablet (.pz-panel, Reminder.svelte).
-   - The moulding under the top bar and an Ionic column beside the sidebar (App.svelte). */
+   - The moulding under the top bar and an Ionic column beside the sidebar (App.svelte), and the same moulding over the
+     sidebar's bottom bar (Sidebar.svelte). */
 
 :root {
   --primary: var(--accent-ink);

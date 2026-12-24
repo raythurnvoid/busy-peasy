@@ -1102,21 +1102,9 @@
       weekStart={weekStartDay}
       onpick={goTo}
       oncreate={createFromKeyboard}
-    >
-      <button
-        bind:this={gear}
-        class="icon-btn"
-        aria-label="Settings"
-        title="Settings (s)"
-        onclick={() => (settingsOpen = true)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"
-          ><path
-            d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.9h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7"
-          /></svg
-        >
-      </button>
-    </Sidebar>
+      onsettings={() => (settingsOpen = true)}
+      bind:gear
+    />
   </aside>
 
   <main class="card pz-panel">
@@ -1607,7 +1595,7 @@
 
   .sidebar {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
     min-width: 0;
   }
 
