@@ -40,9 +40,7 @@
         previous.focus()
       // The signed-out card loses its Sign in button on success.
       if (save && document.activeElement === document.body)
-        document
-          .querySelector<HTMLButtonElement>('[data-add="outlook"]')
-          ?.focus({ preventScroll: true })
+        document.querySelector<HTMLButtonElement>('#add-account')?.focus({ preventScroll: true })
     }
   })
 

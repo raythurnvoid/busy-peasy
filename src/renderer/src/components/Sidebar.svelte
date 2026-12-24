@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { Account, Calendar, Provider } from '../../../shared/api'
   import { labelsHint } from '../../../shared/events'
@@ -12,7 +13,8 @@
     anchor,
     weekStart,
     onpick,
-    oncreate
+    oncreate,
+    children
   }: {
     accounts: Account[]
     calendars: Calendar[]
@@ -20,22 +22,27 @@
     weekStart: number
     onpick: (day: Date) => void
     oncreate: () => void
+    children: Snippet
   } = $props()
 
   const PROVIDER_NAMES = { outlook: 'Microsoft 365', google: 'Google' }
   const current = $derived(signIn.current)
   let actionError = $state<{ id: number; message: string } | null>(null)
   const removing = new SvelteSet<number>()
-  let side: HTMLDivElement
+  let add: HTMLButtonElement
+  let dialog: HTMLDialogElement
+
+  function connect(provider: Provider): void {
+    dialog.close()
+    void window.api.startSignIn(provider)
+  }
 
   async function remove(account: Account): Promise<void> {
     if (removing.has(account.id)) return
     actionError = null
     removing.add(account.id)
     try {
-      if (await window.api.removeAccount(account.id)) {
-        side.querySelector<HTMLButtonElement>(`[data-add="${account.provider}"]`)?.focus()
-      }
+      if (await window.api.removeAccount(account.id)) add.focus()
     } catch (e) {
       actionError = { id: account.id, message: errorMessage(e) }
     } finally {
@@ -72,40 +79,74 @@
   }
 </script>
 
-{#snippet signInButton(provider: Provider, id?: number)}
-  {@const here = current?.provider === provider && current.accountId === id}
+{#snippet progress()}
+  {#if current?.error}
+    <div class="status extra warn" role="alert">{current.error}</div>
+  {:else if current?.provider === 'outlook'}
+    <div class="status extra" role="status">Continue in the Microsoft window.</div>
+  {:else}
+    <div class="status extra" role="status">
+      Continue in your browser. <button class="link-btn" onclick={() => window.api.cancelSignIn()}
+        >Cancel</button
+      >
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet signInButton(account: Account)}
+  {@const here = current?.accountId === account.id}
   <div {@attach here ? reveal : undefined}>
     <button
-      class="pill-btn"
-      class:small={id !== undefined}
-      class:add={id === undefined}
-      data-add={id === undefined ? provider : undefined}
-      onclick={() => window.api.startSignIn(provider, id)}
-      >{id === undefined ? `Add ${PROVIDER_NAMES[provider]} account` : 'Sign in'}</button
+      class="pill-btn small"
+      onclick={() => window.api.startSignIn(account.provider, account.id)}>Sign in</button
     >
-    {#if here && current}
-      {#if current.error}
-        <div class="status extra warn" role="alert">{current.error}</div>
-      {:else if provider === 'outlook'}
-        <div class="status extra" role="status">Continue in the Microsoft window.</div>
-      {:else}
-        <div class="status extra" role="status">
-          Continue in your browser. <button
-            class="link-btn"
-            onclick={() => window.api.cancelSignIn()}>Cancel</button
-          >
-        </div>
-      {/if}
+    {#if here}
+      {@render progress()}
     {/if}
   </div>
 {/snippet}
 
-<div class="side" bind:this={side}>
-  <!-- The view's one primary button, in the Palazzo deep orange. -->
-  <button class="filled-btn create" title="Create event (c)" onclick={oncreate}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg>
-    Create
-  </button>
+<div class="actions">
+  <div class="row">
+    <button class="filled-btn create" title="Create event (c)" onclick={oncreate}>Create</button>
+    <button
+      id="add-account"
+      bind:this={add}
+      class="icon-btn"
+      aria-label="Add account"
+      title="Add account"
+      aria-haspopup="dialog"
+      onclick={() => dialog.showModal()}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"
+        ><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg
+      >
+    </button>
+    {@render children()}
+  </div>
+  {#if current && current.accountId === undefined}
+    {@render progress()}
+  {:else if !accounts.length}
+    <p class="hint">Use <strong>+</strong> to add a Google or Microsoft 365 account.</p>
+  {/if}
+</div>
+
+<dialog class="pz-panel" bind:this={dialog} aria-labelledby="add-title">
+  <div class="row">
+    <h2 id="add-title">Add account</h2>
+    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={() => dialog.close()}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"
+        ><path
+          d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z"
+        /></svg
+      >
+    </button>
+  </div>
+  <button class="pill-btn" onclick={() => connect('google')}>Google</button>
+  <button class="pill-btn" onclick={() => connect('outlook')}>Microsoft 365</button>
+</dialog>
+
+<div class="side">
   <MiniMonth selected={anchor} {weekStart} {onpick} />
 
   {#each accounts as account (account.id)}
@@ -121,12 +162,12 @@
         </div>
         {#if account.status === 'needs-sign-in'}
           <div class="status warn">Its events may be out of date.</div>
-          {@render signInButton(account.provider, account.id)}
+          {@render signInButton(account)}
         {:else if current?.accountId === account.id || calendars.some((c) => c.accountId === account.id && labelsHint(c, account))}
           {#if current?.accountId !== account.id}
             <div class="status">Sign in again to see all event colors.</div>
           {/if}
-          {@render signInButton(account.provider, account.id)}
+          {@render signInButton(account)}
         {:else if account.status === 'error'}
           <button class="pill-btn small" onclick={() => retry(account.id)}>Retry</button>
         {/if}
@@ -151,12 +192,7 @@
         <div class="status warn" role="alert">{actionError.message}</div>
       {/if}
     </section>
-  {:else}
-    <p class="hint">Connect your calendars</p>
   {/each}
-
-  {@render signInButton('outlook')}
-  {@render signInButton('google')}
 </div>
 
 <style>
@@ -165,20 +201,39 @@
     overflow-y: auto;
   }
 
-  .create {
+  .actions {
+    padding: 0.5rem 1rem;
+  }
+
+  .row {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.25rem;
+  }
+
+  .create {
+    margin-right: auto;
     height: 3.5rem;
-    margin-bottom: 1rem;
-    padding: 0 1.5rem 0 1rem;
+    padding: 0 1.5rem;
     font-size: 12.5px;
   }
 
-  .create svg {
-    width: 1.5rem;
-    height: 1.5rem;
-    fill: currentColor;
+  dialog {
+    width: min(20rem, calc(100vw - 2rem));
+    padding: 1rem 1.5rem 1.5rem;
+    color: var(--on-surface);
+  }
+
+  h2 {
+    margin: 0 auto 0 0;
+    font-size: 1.375rem;
+    font-weight: 400;
+  }
+
+  dialog .pill-btn {
+    display: block;
+    width: 100%;
+    margin-top: 0.75rem;
   }
 
   .account {
@@ -249,17 +304,9 @@
   }
 
   .hint {
+    margin: 0.75rem 0 0;
+    text-wrap: balance;
     color: var(--on-surface-variant);
-  }
-
-  /* Long Cinzel caps labels ("Add Microsoft 365 account"): smaller and tighter, so they fit the sidebar. */
-  .add {
-    display: block;
-    width: 100%;
-    margin-top: 0.5rem;
-    padding: 0 0.5rem;
-    font-size: 10.5px;
-    letter-spacing: 0.05em;
   }
 
   .small {

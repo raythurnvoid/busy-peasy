@@ -932,7 +932,7 @@
     if (e.metaKey || e.altKey || e.defaultPrevented) return
     const target = e.target as HTMLElement
     if (target.closest('input, textarea, select, [contenteditable]')) return
-    // Keys never act behind a modal dialog: all are native <dialog>s that exist only while open. Quick create (a
+    // Keys never act behind a modal dialog: all are native <dialog>s. Quick create (a
     // popover) stops the Ctrl keys too.
     if (draft || document.querySelector('dialog[open]')) return
     // Ctrl only for these two, like Google. Other Ctrl keys stay the browser's, and Ctrl+Shift+Z (redo) never undoes.
@@ -1102,13 +1102,21 @@
       weekStart={weekStartDay}
       onpick={goTo}
       oncreate={createFromKeyboard}
-    />
-    <div class="sidebar-footer">
-      <button bind:this={gear} class="icon-btn settings-btn pz-label" title="Settings (s)" onclick={() => (settingsOpen = true)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.9h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7" /></svg>
-        Settings
+    >
+      <button
+        bind:this={gear}
+        class="icon-btn"
+        aria-label="Settings"
+        title="Settings (s)"
+        onclick={() => (settingsOpen = true)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"
+          ><path
+            d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.9h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7"
+          /></svg
+        >
       </button>
-    </div>
+    </Sidebar>
   </aside>
 
   <main class="card pz-panel">
@@ -1599,23 +1607,8 @@
 
   .sidebar {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
     min-width: 0;
-  }
-
-  .sidebar-footer {
-    margin: 0 1rem 1rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--line);
-  }
-
-  .settings-btn {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 0.625rem;
-    width: 100%;
-    padding-inline: 0.5rem;
   }
 
   .card {

@@ -130,9 +130,10 @@ tests, use a dev run: `pnpm dev --remoteDebuggingPort 9222`, then `playwriter se
 
 ### Account sign-in
 
-Click **Sign in** on an account, or use either Add button. Each click replaces any unfinished sign-in.
+Click **+** (Add account) at the top of the sidebar and choose **Google** or **Microsoft 365**.
+For an existing account, click **Sign in** on its card. Starting a sign-in replaces any unfinished one.
 Continue in the Microsoft window or your browser for Google. You can close the Microsoft window or click
-**Cancel** under a Google sign-in. If sign-in fails, the message appears beside the button.
+**Cancel** under a Google sign-in. Errors appear below **+** or on the account card.
 
 Removing an account takes its calendars and reminders out of Busy Peasy. It does not delete them at Microsoft
 or Google. Only you can confirm removal or saving a password. While either question is open, agents cannot

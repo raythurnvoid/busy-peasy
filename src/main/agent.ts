@@ -360,8 +360,8 @@ function methods(o: AgentOptions): Record<string, Method> {
     openSettings: { about: 'Opens the Settings dialog.', params: {}, write: false, run: (_, access) => o.command('openSettings', {}, access === 'full') },
     addAccount: {
       about:
-        'Starts adding an account, like the sidebar button. The user signs in: Google in the browser, Microsoft 365 in a ' +
-        'Busy Peasy window. Returns at once; getState signIn shows if it still runs or failed, listAccounts shows the account.',
+        'Starts sign-in without the Add account dialog. The user signs in with Google in the browser or Microsoft 365 ' +
+        'in a Busy Peasy window. Check getState signIn for progress or errors and listAccounts for the new account.',
       params: { provider: { type: 'string', about: '"google" or "outlook" (Microsoft 365).' } },
       // Adds an account: Full access only.
       write: true,
