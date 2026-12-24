@@ -1,0 +1,14 @@
+/* Only for Storybook. The app's window does not scroll, but the pages here are longer than the screen. */
+body {
+  overflow: visible;
+}
+
+#storybook-root {
+  height: 100%;
+}
+
+/* A docs page is always white. Its examples get the background and the text color of the app. */
+.docs-story {
+  background: var(--surface-low);
+  color: var(--on-surface);
+}

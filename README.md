@@ -20,6 +20,15 @@ $ pnpm install
 $ pnpm dev
 ```
 
+### Storybook
+
+```bash
+$ pnpm storybook
+```
+
+Then open http://localhost:6006: the design pages and every component on made-up data. The stories are in
+`src/renderer/src/stories`. Add one there for each new component.
+
 ### Build
 
 ```bash
