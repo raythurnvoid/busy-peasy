@@ -1,4 +1,8 @@
-import { tooltip, type TooltipText, type TooltipTextOptions } from 'native-popovers/svelte/tooltip'
+import {
+  tooltip,
+  type TooltipText,
+  type TooltipTextOptions
+} from 'html-blazing-popovers/svelte/tooltip'
 import type { Attachment } from 'svelte/attachments'
 
 // Hover texts as small stone tablets (.tip in app.css), in place of the browser's title="".

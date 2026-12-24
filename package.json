@@ -33,7 +33,7 @@
     "electron-vite": "6.0.0",
     "eslint": "^10.12.0",
     "eslint-plugin-svelte": "^3.23.1",
-    "native-popovers": "github:raythurnvoid/react-native-popovers#cf14083904a00dc8035352f292d6d71939ad0b4a",
+    "html-blazing-popovers": "github:raythurnvoid/html-blazing-popovers#fcc6c55f491af080dd9f66d727bc75b623551892",
     "prettier": "^3.9.10",
     "prettier-plugin-svelte": "^4.1.1",
     "svelte": "5.57.3",

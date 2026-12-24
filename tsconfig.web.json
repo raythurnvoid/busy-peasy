@@ -12,7 +12,8 @@
     "useDefineForClassFields": true,
     "strict": true,
     "noImplicitAny": true,
-    // native-popovers ships its .ts files, which import each other with ".ts". TypeScript allows that only without output.
+    // html-blazing-popovers ships its .ts files, which import each other with ".ts". TypeScript allows that only
+    // without output.
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "lib": [
