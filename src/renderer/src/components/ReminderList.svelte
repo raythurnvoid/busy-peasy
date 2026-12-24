@@ -9,6 +9,7 @@
   } from '../../../shared/reminders'
   import { formats } from '../lib/settings.svelte'
   import { REMINDER_UNITS, allDayReminderText, reminderUnit } from '../lib/time'
+  import { tip } from '../lib/tip'
 
   // Edits a list of reminders, like Google Calendar's notifications: [type] [number] [unit] before.
   // All-day events, like Google: [type] [number] [days|weeks] before at [time].
@@ -154,7 +155,7 @@
         type="button"
         class="icon-btn"
         aria-label="Remove reminder {i + 1}"
-        title="Remove"
+        {@attach tip('Remove')}
         onclick={() => remove(i)}
       >
         <svg viewBox="0 0 24 24"

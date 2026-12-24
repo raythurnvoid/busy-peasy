@@ -3,6 +3,7 @@
   import { needsRsvp } from '../../../shared/events'
   import { textOn } from '../lib/color'
   import { fromDateKey } from '../lib/time'
+  import { cutTip } from '../lib/tip'
 
   let {
     event,
@@ -52,6 +53,7 @@
   style:--cal={color}
   aria-label={name}
   data-id={event.id}
+  {@attach cutTip}
   onclick={(e) => {
     // The grid behind would start a new event.
     e.stopPropagation()

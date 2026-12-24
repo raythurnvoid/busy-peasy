@@ -4,6 +4,7 @@
   import { eventName, needsRsvp } from '../../../shared/events'
   import { formats, spokenTime } from '../lib/settings.svelte'
   import { fromDateKey, isSameDay, startOfDay } from '../lib/time'
+  import { cutTip } from '../lib/tip'
 
   let {
     days,
@@ -125,6 +126,7 @@
             class:past={(event.allDay ? fromDateKey(event.endDate!).getTime() : event.end) <= now.getTime()}
             style:--c={event.color ?? calendar?.color ?? '#039be5'}
             aria-label={eventName(event, calendar, spokenTime(event), formats.date.format(group.day))}
+            {@attach cutTip}
             onclick={(e) => onopen(event, e.currentTarget)}
             oncontextmenu={(e) => (e.preventDefault(), e.stopPropagation(), onmenu(event, e.currentTarget, e))}
           >

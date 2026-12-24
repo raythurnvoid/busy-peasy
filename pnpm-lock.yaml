@@ -206,6 +206,9 @@ importers:
       eslint-plugin-svelte:
         specifier: ^3.23.1
         version: 3.23.1(eslint@10.13.0(jiti@2.7.0)(supports-color@7.2.0))(svelte@5.57.3(@typescript-eslint/types@8.72.0))
+      native-popovers:
+        specifier: github:raythurnvoid/react-native-popovers#cf14083904a00dc8035352f292d6d71939ad0b4a
+        version: https://codeload.github.com/raythurnvoid/react-native-popovers/tar.gz/cf14083904a00dc8035352f292d6d71939ad0b4a(svelte@5.57.3(@typescript-eslint/types@8.72.0))
       node:
         specifier: runtime:24.22.0
         version: runtime:24.22.0
@@ -1725,6 +1728,18 @@ packages:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
+
+  native-popovers@https://codeload.github.com/raythurnvoid/react-native-popovers/tar.gz/cf14083904a00dc8035352f292d6d71939ad0b4a:
+    resolution: {gitHosted: true, integrity: sha512-pXnsBoGi5Oj0vjvz/V3lvoerS97Gggg04Kp3RKhgVHXWXiU3LzTjnOmxUQSFlVMBOnpVyd9IL9SKcRaxtG2QXg==, tarball: https://codeload.github.com/raythurnvoid/react-native-popovers/tar.gz/cf14083904a00dc8035352f292d6d71939ad0b4a}
+    version: 0.0.0
+    peerDependencies:
+      react: ^19.0.0
+      svelte: ^5.29.0
+    peerDependenciesMeta:
+      react:
+        optional: true
+      svelte:
+        optional: true
 
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
@@ -4087,6 +4102,10 @@ snapshots:
   ms@2.1.3: {}
 
   nanoid@3.3.20: {}
+
+  native-popovers@https://codeload.github.com/raythurnvoid/react-native-popovers/tar.gz/cf14083904a00dc8035352f292d6d71939ad0b4a(svelte@5.57.3(@typescript-eslint/types@8.72.0)):
+    optionalDependencies:
+      svelte: 5.57.3(@typescript-eslint/types@8.72.0)
 
   natural-compare@1.4.0: {}
 

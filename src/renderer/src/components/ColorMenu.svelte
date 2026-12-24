@@ -2,6 +2,7 @@
   import type { Account, Calendar, CalendarEvent } from '../../../shared/api'
   import { isInvite, labelsHint } from '../../../shared/events'
   import { textOn } from '../lib/color'
+  import { tip } from '../lib/tip'
   import Popover from './Popover.svelte'
 
   // Google's right-click menu on an event: Delete, a line, the calendar's colors and Default. A real menu: only the
@@ -84,7 +85,7 @@
             role="menuitemradio"
             aria-checked={event.colorKey === color.key}
             aria-label={color.name}
-            title={color.name}
+            {@attach tip(color.name)}
             data-item="color:{color.key}"
             tabindex={tab(`color:${color.key}`)}
             style:--c={color.color}
@@ -101,7 +102,7 @@
         class="item"
         role="menuitemradio"
         aria-checked={event.colorKey === null}
-        title={account?.provider === 'outlook' ? 'Remove color categories' : undefined}
+        {@attach tip(account?.provider === 'outlook' ? 'Remove color categories' : null)}
         data-item="default"
         tabindex={tab('default')}
         onclick={() => onpick(null)}

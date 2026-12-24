@@ -11,6 +11,7 @@
   import { tick } from 'svelte'
   import type { Guest } from '../../../shared/api'
   import { MAX_GUESTS, parseGuests, pickedSuggestion } from '../../../shared/events'
+  import { hiddenEmail, tip } from '../lib/tip'
 
   // The guest field and the guest list of the edit dialog, like Google's: type or paste addresses, pick a suggestion,
   // mark a guest optional, remove one.
@@ -188,7 +189,9 @@
         <li class="guest">
           {@render avatar(guest)}
           <span class="who">
-            <span>{guest.name || guest.email}</span>
+            <span class="name" {@attach tip(hiddenEmail(guest), undefined, { placement: 'right' })}>
+              {guest.name || guest.email}
+            </span>
             {#if guest.optional}<span class="sub">Optional</span>{/if}
           </span>
           <button
@@ -196,7 +199,7 @@
             class="icon-btn row-btn"
             class:shown={guest.optional}
             aria-label={label}
-            title={label}
+            {@attach tip(guest.optional ? 'Mark as required' : 'Mark as optional')}
             onclick={() => (guests[i].optional = !guest.optional)}
           >
             {#if guest.optional}
@@ -209,7 +212,7 @@
             type="button"
             class="icon-btn row-btn remove"
             aria-label="Remove {guest.email} from guest list"
-            title="Remove {guest.email} from guest list"
+            {@attach tip('Remove guest')}
             onclick={() => remove(i)}
           >
             <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
@@ -308,6 +311,11 @@
     flex-direction: column;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  /* As wide as its text, so the tip with the address sits beside it. */
+  .name {
+    align-self: flex-start;
   }
 
   .sub {

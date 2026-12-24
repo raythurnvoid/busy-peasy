@@ -15,6 +15,8 @@ export interface Control {
   selected?: boolean
   expanded?: boolean
   disabled?: true
+  // The key that does the same, like "S" for Settings.
+  shortcut?: string
 }
 
 const CONTROLS = [
@@ -48,8 +50,7 @@ function labelText(label: HTMLLabelElement): string {
   return copy.textContent ?? ''
 }
 
-// The accessible name, in the browser's order: aria-labelledby, aria-label, a <label>, the text, then title or
-// placeholder.
+// The accessible name, in the browser's order: aria-labelledby, aria-label, a <label>, the text, then the placeholder.
 function nameOf(el: HTMLElement): string {
   const by = el.getAttribute('aria-labelledby')
   if (by) return clean(by.split(' ').map((id) => document.getElementById(id)?.textContent).join(' '))
@@ -58,7 +59,7 @@ function nameOf(el: HTMLElement): string {
   const labels = (el as HTMLInputElement).labels
   if (labels?.length) return clean([...labels].map(labelText).join(' '))
   const own = el instanceof HTMLInputElement || el instanceof HTMLSelectElement ? '' : clean(el.textContent)
-  return own || clean(el.title || el.getAttribute('placeholder'))
+  return own || clean(el.getAttribute('placeholder'))
 }
 
 function roleOf(el: HTMLElement): string {
@@ -122,6 +123,7 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
       control.selected = state(el, 'aria-selected')
       control.expanded = state(el, 'aria-expanded')
       if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') control.disabled = true
+      control.shortcut = el.getAttribute('aria-keyshortcuts') ?? undefined
       return control
     })
   }

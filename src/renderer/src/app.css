@@ -101,6 +101,43 @@ body[data-drag='ns-resize'] * {
   white-space: nowrap;
 }
 
+/* Hover texts (lib/tip.ts): a small stone tablet. A shortcut is a key beside the text, like in the shortcut list. */
+.tip {
+  max-width: min(24rem, calc(100vw - 1rem));
+  /* Keeps it off the window's edge. */
+  margin-inline: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: var(--surface-high);
+  color: var(--on-surface);
+  box-shadow: var(--shadow-float);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.tip[data-enter] {
+  opacity: 1;
+}
+
+.tip[data-key]::after {
+  content: attr(data-key);
+  display: inline-block;
+  min-width: 1.25rem;
+  margin-left: 0.5rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-align: center;
+}
+
 /* 40px icon button, used across the app. Cut stone like the rest; only toggles and the today medallion stay round. */
 .icon-btn {
   display: inline-grid;

@@ -5,6 +5,7 @@
   import { seriesText } from '../lib/repeat'
   import { formats } from '../lib/settings.svelte'
   import { addDays, allDayReminderText, fromDateKey, reminderText } from '../lib/time'
+  import { hiddenEmail, tip } from '../lib/tip'
   import Popover from './Popover.svelte'
 
   let {
@@ -160,7 +161,12 @@
     {#if calendar?.canEdit}
       <!-- A canceled meeting can only be removed. -->
       {#if !event.cancelled}
-        <button class="icon-btn" aria-label="Edit event" title="Edit event (e)" onclick={onedit}>
+        <button
+          class="icon-btn"
+          aria-label="Edit event"
+          {@attach tip('Edit event', 'E')}
+          onclick={onedit}
+        >
           <svg viewBox="0 0 24 24"><path d="M3 17.3V21h3.8L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z" /></svg>
         </button>
       {/if}
@@ -170,7 +176,7 @@
           bind:this={deleteButton}
           class="icon-btn"
           aria-label={deleteLabel}
-          title="{deleteLabel} (Delete)"
+          {@attach tip(deleteLabel, 'Delete')}
           onclick={ondelete}
         >
           <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z" /></svg>
@@ -178,7 +184,12 @@
       {/if}
     {:else if !event.cancelled}
       <!-- View-only calendars: the reminders are still the user's own. -->
-      <button class="icon-btn" aria-label="Edit reminders" title="Edit reminders" onclick={onedit}>
+      <button
+        class="icon-btn"
+        aria-label="Edit reminders"
+        {@attach tip('Edit reminders')}
+        onclick={onedit}
+      >
         <svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z" /></svg>
       </button>
     {/if}
@@ -212,7 +223,7 @@
         <button
           class="icon-btn"
           aria-label="Copy meeting link"
-          title="Copy meeting link"
+          {@attach tip('Copy meeting link')}
           onclick={oncopy}
         >
           <svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2m0 16H8V7h11z" /></svg>
@@ -233,7 +244,14 @@
       <svg class="icon" viewBox="0 0 24 24"><path d="M19 19V4h-4V3H5v16H3v2h12V6h2v15h4v-2zm-6 0H7V5h6zm-3-8h2v2h-2z" /></svg>
       <ul class="text plain" aria-label="Rooms and resources">
         {#each details.rooms as room, i (i)}
-          <li title={room.email}>{room.name ?? room.email}</li>
+          <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
+          <li
+            class="room"
+            aria-description={hiddenEmail(room)}
+            {@attach tip(hiddenEmail(room), undefined, { placement: 'right' })}
+          >
+            {room.name ?? room.email}
+          </li>
         {/each}
       </ul>
     </div>
@@ -261,7 +279,12 @@
           {#if !collapsible || expanded}
             <ul class="plain guests" aria-label="Guests">
               {#each guests as guest, i (i)}
-                <li class="guest" title={guest.email}>
+                <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
+                <li
+                  class="guest"
+                  aria-description={hiddenEmail(guest)}
+                  {@attach tip(hiddenEmail(guest), undefined, { placement: 'right' })}
+                >
                   <span class="avatar">
                     <span aria-hidden="true">{(guest.name ?? guest.email).charAt(0).toUpperCase()}</span>
                     <span class="badge {guest.response}" role="img" aria-label={GUEST_ANSWERS[guest.response]}>
@@ -507,6 +530,12 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
+  }
+
+  /* As wide as its text, so the tip with the address sits beside it. */
+  .guest,
+  .room {
+    width: fit-content;
   }
 
   .avatar {

@@ -4,6 +4,7 @@
   import { labelsHint } from '../../../shared/events'
   import { formats } from '../lib/settings.svelte'
   import { errorMessage, signIn } from '../lib/sign-in.svelte'
+  import { cutTip, tip } from '../lib/tip'
   import MiniMonth from './MiniMonth.svelte'
 
   let {
@@ -137,7 +138,7 @@
       <button
         class="icon-btn"
         aria-label="Close"
-        title="Close (Esc)"
+        {@attach tip('Close', 'Esc')}
         onclick={() => dialog?.close()}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"
@@ -155,7 +156,7 @@
 
 <div class="side">
   <!-- The view's one primary button, in the Palazzo deep orange. -->
-  <button class="filled-btn create" title="Create event (c)" onclick={oncreate}>
+  <button class="filled-btn create" {@attach tip('Create event', 'C')} onclick={oncreate}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z" /></svg>
     Create
   </button>
@@ -165,8 +166,8 @@
     <!-- A signed-out account is a red box, so it stands out without a banner over the calendar. -->
     <section class="account" class:out={account.status === 'needs-sign-in'} aria-label="{PROVIDER_NAMES[account.provider]} account {account.email}">
       <div class="account-head">
-        <div class="email" title={account.email}>{account.email}</div>
-        <div class="status" class:warn={account.status === 'needs-sign-in' || account.status === 'error' || stale(account)} title={account.lastError ?? ''}>
+        <div class="email" {@attach cutTip}>{account.email}</div>
+        <div class="status" class:warn={account.status === 'needs-sign-in' || account.status === 'error' || stale(account)} aria-description={account.lastError} {@attach tip(account.lastError, undefined, { placement: 'right' })}>
           {#if account.status === 'needs-sign-in'}
             <svg class="warn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z" /></svg>
           {/if}
@@ -192,7 +193,7 @@
             style:--c={calendar.color}
             onchange={(e) => window.api.setCalendarVisible(calendar.id, e.currentTarget.checked)}
           />
-          <span title={calendar.name}>{calendar.name}</span>
+          <span {@attach cutTip}>{calendar.name}</span>
         </label>
       {/each}
       <button
@@ -227,7 +228,7 @@
       bind:this={add}
       class="pill-btn"
       aria-label="Add account"
-      title="Add account"
+      {@attach tip('Add account')}
       aria-haspopup="dialog"
       onclick={() => (adding = true)}
     >
@@ -239,7 +240,7 @@
       bind:this={gear}
       class="pill-btn"
       aria-label="Settings"
-      title="Settings (s)"
+      {@attach tip('Settings', 'S')}
       onclick={onsettings}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"

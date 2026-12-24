@@ -44,6 +44,7 @@
   import { asksScope, choicesFor } from './lib/repeat'
   import { formats, loadSettings, prefs } from './lib/settings.svelte'
   import { errorMessage, signIn } from './lib/sign-in.svelte'
+  import { tip } from './lib/tip'
   import {
     addDays,
     addMonths,
@@ -64,10 +65,10 @@
   type Point = { left: number; top: number; right: number; bottom: number }
 
   const VIEWS: { id: View; label: string; key: string }[] = [
-    { id: 'day', label: 'Day', key: 'd' },
-    { id: 'week', label: 'Week', key: 'w' },
-    { id: 'month', label: 'Month', key: 'm' },
-    { id: 'schedule', label: 'Schedule', key: 'a' }
+    { id: 'day', label: 'Day', key: 'D' },
+    { id: 'week', label: 'Week', key: 'W' },
+    { id: 'month', label: 'Month', key: 'M' },
+    { id: 'schedule', label: 'Schedule', key: 'A' }
   ]
   // Delete waits this long, so Undo can still stop it. A moved event's toast with Undo stays as long.
   const UNDO_MS = 8000
@@ -1003,7 +1004,7 @@
   <div class="pz-ornament pz-moulding moulding" aria-hidden="true"></div>
   <header class="top">
     {#if search}
-      <button class="icon-btn" aria-label="Go back" title="Go back" onclick={closeSearch}>
+      <button class="icon-btn" aria-label="Go back" {@attach tip('Go back')} onclick={closeSearch}>
         <svg viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z" /></svg>
       </button>
       <h1 class="brand search-title">Search</h1>
@@ -1042,7 +1043,7 @@
             type="button"
             class="icon-btn"
             aria-label="Clear search"
-            title="Clear search"
+            {@attach tip('Clear search')}
             onclick={() => {
               search!.text = ''
               searchBox?.focus()
@@ -1053,7 +1054,7 @@
         {/if}
       </form>
       <!-- Leaves search, like Go back and Esc. The X in the box only clears the text. -->
-      <button class="icon-btn" aria-label="Close search" title="Close search (Esc)" onclick={closeSearch}>
+      <button class="icon-btn" aria-label="Close search" {@attach tip('Close search', 'Esc')} onclick={closeSearch}>
         <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
       </button>
     {:else}
@@ -1068,11 +1069,11 @@
         </svg>
         Busy Peasy
       </div>
-      <button class="pill-btn" title="Today (t)" onclick={goToday}>Today</button>
-      <button class="icon-btn" aria-label="Previous {view === 'schedule' ? 'day' : view}" title="Previous (k)" onclick={() => step(-1)}>
+      <button class="pill-btn" {@attach tip('Today', 'T')} onclick={goToday}>Today</button>
+      <button class="icon-btn" aria-label="Previous {view === 'schedule' ? 'day' : view}" {@attach tip('Previous', 'K')} onclick={() => step(-1)}>
         <svg viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4-4.6-4.6z" /></svg>
       </button>
-      <button class="icon-btn" aria-label="Next {view === 'schedule' ? 'day' : view}" title="Next (j)" onclick={() => step(1)}>
+      <button class="icon-btn" aria-label="Next {view === 'schedule' ? 'day' : view}" {@attach tip('Next', 'J')} onclick={() => step(1)}>
         <svg viewBox="0 0 24 24"><path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4 4.6 4.6z" /></svg>
       </button>
       <!-- Like a carved stone calendar (Fasti): the period between two title rules. -->
@@ -1081,12 +1082,12 @@
       </h1>
       <div class="views" role="group" aria-label="View">
         {#each VIEWS as v (v.id)}
-          <button class="view-btn pz-label" aria-pressed={view === v.id} title="{v.label} ({v.key})" onclick={() => setView(v.id)}>
+          <button class="view-btn pz-label" aria-pressed={view === v.id} {@attach tip(v.label, v.key)} onclick={() => setView(v.id)}>
             {v.label}
           </button>
         {/each}
       </div>
-      <button bind:this={magnifier} class="icon-btn" aria-label="Search" title="Search (/)" onclick={openSearch}>
+      <button bind:this={magnifier} class="icon-btn" aria-label="Search" {@attach tip('Search', '/')} onclick={openSearch}>
         <svg viewBox="0 0 24 24">
           <path
             d="M15.5 14h-.8l-.3-.3a6.5 6.5 0 1 0-.7.7l.3.3v.8l5 5 1.5-1.5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9"

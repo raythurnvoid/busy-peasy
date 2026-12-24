@@ -7,6 +7,7 @@
   import { formats, prefs } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, dateKey, fromDateKey, localeWeekStart, pcZone, wallTime, zoneLabel, zoneOffset, zonedTime } from '../lib/time'
+  import { tip } from '../lib/tip'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import GuestList, { type GuestRow } from './GuestList.svelte'
   import ReminderList from './ReminderList.svelte'
@@ -656,7 +657,7 @@
                   type="button"
                   class="icon-btn row-btn"
                   aria-label="Remove conference"
-                  title="Remove conference"
+                  {@attach tip('Remove conference')}
                   onclick={removeCall}
                 >
                   <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>

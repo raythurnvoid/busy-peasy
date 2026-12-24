@@ -1,5 +1,6 @@
 <script lang="ts">
   import { pcZone } from '../lib/time'
+  import { tip } from '../lib/tip'
   import ZonePicker from './ZonePicker.svelte'
 
   // Google's "Event time zone" dialog. The edit dialog keeps the wall times, so the moment moves, like Google.
@@ -87,7 +88,7 @@
       type="button"
       class="icon-btn"
       aria-label="Swap time zones"
-      title="Swap time zones"
+      {@attach tip('Swap time zones')}
       disabled={!separate}
       onclick={() => ([start, end] = [end, start])}
     >

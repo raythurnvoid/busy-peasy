@@ -7,6 +7,7 @@
   import { inAllDayRow, layoutAllDay, type AllDayBar } from '../lib/layout'
   import { formats, spokenTime } from '../lib/settings.svelte'
   import { addDays, allDayTimes, dateKey, daysBetween, fromDateKey, isSameDay, moveDates, moveTimes, shownDays } from '../lib/time'
+  import { cutTip } from '../lib/tip'
   import EventChip from './EventChip.svelte'
   import Popover from './Popover.svelte'
 
@@ -217,6 +218,7 @@
       aria-hidden={first ? undefined : 'true'}
       data-id={e.id}
       tabindex={first ? 0 : -1}
+      {@attach cutTip}
       onpointerdown={(ev) => (canDrag(e) ? startDrag(ev, e) : drag(ev, root!))}
       onclick={(ev) => (ev.stopPropagation(), onopen(e, ev.currentTarget))}
       oncontextmenu={(ev) => (ev.preventDefault(), ev.stopPropagation(), onmenu(e, ev.currentTarget, ev))}
@@ -238,6 +240,7 @@
       style:--c={e.color ?? color(e)}
       aria-label={name(e, day)}
       data-id={e.id}
+      {@attach cutTip}
       onpointerdown={(ev) => (canDrag(e) ? startDrag(ev, e) : drag(ev, root!))}
       onclick={(ev) => (ev.stopPropagation(), onopen(e, ev.currentTarget))}
       oncontextmenu={(ev) => (ev.preventDefault(), ev.stopPropagation(), onmenu(e, ev.currentTarget, ev))}

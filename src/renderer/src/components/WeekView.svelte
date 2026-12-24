@@ -23,6 +23,7 @@
     zoneHourLabels,
     zoneLabel
   } from '../lib/time'
+  import { tip } from '../lib/tip'
   import EventChip from './EventChip.svelte'
 
   let {
@@ -267,10 +268,16 @@
       <!-- Left of the main zone, like Google. -->
       <span class="tz-labels" class:two={secondary}>
         {#if secondary}
-          <!-- The title also holds the whole label, which the narrow column may cut. -->
-          <span title={`${secondary.label ? `${secondary.label}: ` : ''}${zoneLabel(secondary.zone, refDay.getTime())}`}>{secondary.label || timeZoneLabel(refDay, secondary.zone)}</span>
+          <!-- The tip also holds the whole label, which the narrow column may cut. -->
+          {@const zone = `${secondary.label ? `${secondary.label}: ` : ''}${zoneLabel(secondary.zone, refDay.getTime())}`}
+          <span aria-description={zone} {@attach tip(zone)}
+            >{secondary.label || timeZoneLabel(refDay, secondary.zone)}</span
+          >
         {/if}
-        <span title={zoneLabel(pcZone(), refDay.getTime())}>{timeZoneLabel(refDay)}</span>
+        <span
+          aria-description={zoneLabel(pcZone(), refDay.getTime())}
+          {@attach tip(zoneLabel(pcZone(), refDay.getTime()))}>{timeZoneLabel(refDay)}</span
+        >
       </span>
       {#if allDay.rows > MAX_ROWS}
         <button

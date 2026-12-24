@@ -4,6 +4,7 @@
   import { SNOOZE_CHOICES, beforeStart } from '../../shared/reminders'
   import { formats, loadSettings } from './lib/settings.svelte'
   import { addDays, daysBetween, startOfDay } from './lib/time'
+  import { cutText, cutTip, tip } from './lib/tip'
 
   // One page for both reminder windows. Main sizes the window from the row count, so MAX_ROWS
   // and the CSS heights of padding, header, rows and lines must match SIZES in src/main/reminders.ts.
@@ -94,6 +95,9 @@
     return value === 0 && !early(r) ? 5 : value
   }
 
+  // A cut row unfolds in place, over its own text: a tip beside it would lie on the buttons.
+  const unfold = tip((el) => cutText(el) && el.innerText, undefined, { class: 'tip unfold' })
+
   // Dismiss all: also the rows behind "+N more".
   function dismissAll(): void {
     void window.api.dismissReminders(list.map((r) => ({ eventId: r.eventId, fireAt: r.fireAt })))
@@ -156,7 +160,9 @@
     </div>
   {/if}
   {#if stale.length > 0}
-    <div class="line warn" title={stale.join(', ')}>Not synced lately: {stale.join(', ')}. This may be out of date.</div>
+    <div class="line warn" {@attach cutTip}>
+      Not synced lately: {stale.join(', ')}. This may be out of date.
+    </div>
   {/if}
 {/snippet}
 
@@ -171,10 +177,20 @@
       <div class="alert-row">
         <!-- The whole row opens the event. The buttons are not inside it (a button cannot hold buttons): the grid puts
              them on top of it. -->
-        <button class="open" title="Open in calendar" onclick={() => open(r)}>
-          <span class="label" class:late={r.stage === 'started'}>{when(r)}</span>
-          <span class="title" title={r.title}>{name(r)}</span>
-          <span class="sub">{range(r)}{r.location ? ` · ${r.location}` : ''}</span>
+        <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
+        <button
+          class="open"
+          aria-description="Open in calendar"
+          {@attach tip((el) =>
+            cutText(el.firstElementChild as HTMLElement) ? '' : 'Open in calendar'
+          )}
+          onclick={() => open(r)}
+        >
+          <span class="text" {@attach unfold}>
+            <span class="label" class:late={r.stage === 'started'}>{when(r)}</span>
+            <span class="title">{name(r)}</span>
+            <span class="sub">{range(r)}{r.location ? ` · ${r.location}` : ''}</span>
+          </span>
         </button>
         <div class="buttons">
           {#if r.joinUrl}<button class="filled-btn" aria-label="Join {name(r)}" onclick={() => act(r, 'join')}>Join</button>{/if}
@@ -197,18 +213,29 @@
       {@const snooze = early(r) ? 'until 1 min before start' : '5 minutes'}
       <div class="heads-up-row">
         <!-- Like the alarm: the row opens the event, and the buttons sit on top of it. -->
-        <button class="open" title="Open in calendar" onclick={() => open(r)}>
-          <span class="text">
-            <span class="title" title={r.title}>{name(r)}</span>
+        <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
+        <button class="open" aria-description="Open in calendar" onclick={() => open(r)}>
+          <span class="text" {@attach unfold}>
+            <span class="title">{name(r)}</span>
             <span class="sub">{when(r)} · {range(r)}</span>
           </span>
         </button>
         <div class="actions">
           {#if r.joinUrl}<button class="filled-btn" aria-label="Join {name(r)}" onclick={() => act(r, 'join')}>Join</button>{/if}
-          <button class="icon-btn" aria-label="Snooze {name(r)} {snooze}" title="Snooze {snooze}" onclick={() => act(r, 'snooze', 0)}>
+          <button
+            class="icon-btn"
+            aria-label="Snooze {name(r)} {snooze}"
+            {@attach tip(`Snooze ${snooze}`, undefined, { placement: 'left' })}
+            onclick={() => act(r, 'snooze', 0)}
+          >
             <svg viewBox="0 0 24 24"><path d="M9 11h3.6L9 15.2V17h6v-2h-3.6l3.6-4.2V9H9zm7-7.7 1.3-1.5 4.6 3.9-1.3 1.5zM3.3 7.2 2.1 5.7 6.7 1.8 8 3.3zM12 6a7 7 0 1 1 0 14 7 7 0 0 1 0-14m0-2a9 9 0 1 0 0 18 9 9 0 0 0 0-18" /></svg>
           </button>
-          <button class="icon-btn" aria-label="Dismiss {name(r)}" title="Dismiss" onclick={() => act(r, 'dismiss')}>
+          <button
+            class="icon-btn"
+            aria-label="Dismiss {name(r)}"
+            {@attach tip('Dismiss', undefined, { placement: 'left' })}
+            onclick={() => act(r, 'dismiss')}
+          >
             <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
           </button>
         </div>
@@ -226,6 +253,10 @@
     outline: 1px solid var(--outline-variant);
     outline-offset: -1px;
     overflow: hidden;
+  }
+
+  .text {
+    min-width: 0;
   }
 
   .title,
@@ -317,8 +348,35 @@
   }
 
   .heads-up .text {
-    min-width: 0;
     padding-left: 1.25rem;
+  }
+
+  /* The tip lies on the cut text and is as wide as it, so the buttons stay free. After 4 lines it ends with "…". */
+  :global(.np-TooltipPositioner:has(> .unfold)) {
+    position-area: center;
+    position-try-fallbacks: none;
+    width: anchor-size(width);
+    margin: 0;
+  }
+
+  :global(.unfold) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    max-width: none;
+    min-height: 2.75rem;
+    /* Else the 5th line shows in the padding. */
+    overflow: clip;
+    overflow-clip-margin: content-box 2px;
+    margin-right: 0;
+    line-height: 1rem;
+    align-content: center;
+  }
+
+  /* As high as the text of an alarm row, so nothing of it shows around the tip. */
+  :global(body:has(.alert) .unfold) {
+    min-height: 4.25rem;
   }
 
   .actions {
@@ -390,11 +448,16 @@
   .alert .open {
     grid-row: 1 / -1;
     grid-column: 1;
-    grid-template-rows: subgrid;
-    padding: 0 1.25rem;
+    align-items: start;
+    padding: 0 0.5rem;
+  }
+
+  .alert .text {
+    padding: 0 0.75rem;
   }
 
   .label {
+    display: block;
     height: 1.25rem;
     color: var(--accent-ink);
     font-family: var(--font-family-display);
