@@ -203,8 +203,13 @@ export async function press(...keys: string[]): Promise<void> {
 }
 
 // Holds a key down: Windows sends it again and again. between: runs after each time.
-export async function hold(name: string, between?: () => Promise<unknown>): Promise<void> {
-  await send(name, 'down')
+// elsewhere: it went down in another program, so the first time here is already a repeat.
+export async function hold(
+  name: string,
+  between?: () => Promise<unknown>,
+  elsewhere = false
+): Promise<void> {
+  await send(name, 'down', elsewhere)
   for (let i = 0; i < 7; i++) {
     await between?.()
     // Time for a new dialog to take the focus.

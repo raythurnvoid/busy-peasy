@@ -13,6 +13,9 @@ function acts(e: KeyboardEvent): boolean {
   return e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's')
 }
 
+// A key that comes back from another program went down there.
+window.addEventListener('blur', () => (pressed = null))
+
 // First on the window, so no other handler sees such a key.
 window.addEventListener(
   'keydown',

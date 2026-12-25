@@ -1207,6 +1207,33 @@ describe('a held key', () => {
     expect(await count(rows)).toBe(before - 1)
   })
 
+  it.each(['Enter', ' '])('"%s" from another program does nothing in an alarm', async (key) => {
+    await open({ width: 520, height: 260, hash: '#reminder=alert' })
+    await read(() => {
+      window.api.answerReminder = async () => void (document.title += 'answered ')
+    })
+    await focusOn('button', 'Dismiss')
+    await hold(key, undefined, true)
+    expect(await read(() => document.title)).not.toContain('answered')
+    await press(key)
+    await expect.poll(() => read(() => document.title)).toContain('answered')
+  })
+
+  it('Space from another program presses no button, also after it was pressed here', async () => {
+    const week = (): Promise<string> =>
+      read(() => document.querySelector('main [role=columnheader] button')!.ariaLabel!)
+    await open()
+    await focusOn('header button', 'Next week')
+    await press(' ')
+    await expect.poll(week).toContain('December 27')
+    await read(() => window.dispatchEvent(new Event('blur')))
+    await hold(' ', undefined, true)
+    await nextFrame()
+    expect(await week()).toContain('December 27')
+    await press(' ')
+    await expect.poll(week).toContain('January 3')
+  })
+
   it('moves with the arrows and "j", and types and erases in its own field', async () => {
     await open()
     await focusOn(FREE_DAY)
