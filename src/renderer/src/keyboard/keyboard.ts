@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { click, clickAt, moveTo, open, press, read, start, stop } from './window'
+import { click, clickAt, dragDown, moveTo, open, press, read, start, stop } from './window'
 
 beforeAll(start)
 afterAll(stop)
@@ -722,15 +722,16 @@ describe('buttons', () => {
   describe('an error and other messages', () => {
     const LUNCH = 'Could not save "lunch". No connection'
     // Deletes the event. The test ends the 8 seconds of Undo itself.
-    const deleteDentist = async (): Promise<void> => {
+    const deleteEvent = async (name: string): Promise<void> => {
       await read(() => {
         const wait = window.setTimeout
         window.setTimeout = ((run: () => void, ms: number) =>
           ms === 8000 ? void (window.endUndo = run) : wait(run, ms)) as never
       })
-      await click('button', 'Dentist')
+      await click('button', name)
       await expect.poll(() => count('[role=dialog]')).toBe(1)
       await press('Delete')
+      if (name === 'Design review') await click('dialog button', 'Send')
       await expect.poll(failed).toMatchObject({ toast: 'Event deleted' })
     }
     const saveLunch = async (): Promise<void> => {
@@ -739,27 +740,69 @@ describe('buttons', () => {
       await press(...'lunch', 'Enter')
       await expect.poll(saves).toBe(1)
     }
+    const pickColor = async (): Promise<void> => {
+      await click('button', 'Dentist', 'right')
+      await expect.poll(() => count('[role=menu]')).toBe(1)
+      await click('[role=menuitemradio]', 'Banana')
+    }
+    // It must not come back when another dialog closes.
+    const closeError = async (): Promise<void> => {
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await click('.toast [aria-label=Close]')
+      await press('c')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await press('Escape')
+      await expect.poll(() => count('dialog')).toBe(0)
+      await nextFrame()
+      expect(await count('.toast')).toBe(0)
+    }
     beforeEach(() => open())
 
-    it('the error of a late save stays when the time of a delete ends', async () => {
-      await deleteDentist()
-      await saveLunch()
-      await press('Escape')
-      await read(() => window.saves[0].fail())
-      await expect.poll(failed).toMatchObject({ toast: LUNCH })
-      expect(await count('.toast button')).toBe(2)
-      await read(() => window.endUndo!())
-      await nextFrame()
-      expect(await failed()).toMatchObject({ toast: LUNCH })
-      expect(await count('.toast button')).toBe(1)
-    })
+    it.each(['', ', also after a key'])(
+      'the error of a late save stays when the time of a delete ends%s',
+      async (key) => {
+        await deleteEvent('Dentist')
+        await saveLunch()
+        await press('Escape')
+        await read(() => window.saves[0].fail())
+        await expect.poll(failed).toMatchObject({ toast: LUNCH })
+        if (key) await press('Tab')
+        expect(await count('.toast button')).toBe(2)
+        await read(() => window.endUndo!())
+        await nextFrame()
+        expect(await failed()).toMatchObject({ toast: LUNCH })
+        expect(await count('.toast button')).toBe(1)
+      }
+    )
 
     it('a save that works takes its older error away, also while a delete waits', async () => {
-      await deleteDentist()
+      await deleteEvent('Dentist')
       await saveLunch()
       await click('button', 'More options')
       await read(() => window.saves[0].fail())
       await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await press('Ctrl+s')
+      await expect.poll(saves).toBe(2)
+      await read(() => window.saves[1].done())
+      await expect.poll(() => count('dialog')).toBe(0)
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: 'Event deleted' })
+      expect(await count('.toast button')).toBe(2)
+    })
+
+    it('a save that works takes away an older error that the user saw, also while a delete waits', async () => {
+      await pickColor()
+      await expect.poll(saves).toBe(1)
+      await deleteEvent('Design review')
+      await read(() => window.saves[0].fail())
+      const toast = 'Could not save "Dentist". No connection'
+      await expect.poll(failed).toMatchObject({ toast })
+      await click('button', 'Dentist')
+      await expect.poll(() => count('[role=dialog]')).toBe(1)
+      expect(await failed()).toMatchObject({ toast })
+      await press('e')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await agent('fill', { name: 'Reminder 1 time', value: '25' })
       await press('Ctrl+s')
       await expect.poll(saves).toBe(2)
       await read(() => window.saves[1].done())
@@ -799,25 +842,176 @@ describe('buttons', () => {
       await read(() => window.saves[0].fail())
       await expect.poll(failed).toMatchObject({ toast: LUNCH })
       await read(() => window.saves[1].done())
-      await expect.poll(failed).toMatchObject({ toast: 'Event saved' })
+      await nextFrame()
       await press('Escape')
       await expect.poll(() => count('dialog')).toBe(0)
-      await expect.poll(failed).toMatchObject({ toast: LUNCH })
-      await click('.toast [aria-label=Close]')
-      await press('c')
-      await expect.poll(() => count('dialog')).toBe(1)
+      await closeError()
+    })
+
+    it('an error behind a question of main shows after it, and only once', async () => {
+      await saveLunch()
       await press('Escape')
+      await read(() => window.ask({ id: '1', name: 'Agent', twin: false, trayAccess: 'read' }))
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await read(() => {
+        window.spoken = 0
+        new MutationObserver(() => window.spoken!++).observe(
+          document.querySelector('[aria-atomic]')!,
+          { childList: true }
+        )
+        window.ask(null)
+      })
+      await expect.poll(() => count('dialog')).toBe(0)
+      // A screen reader does not read the page behind a dialog, so the text comes again after it.
+      await expect.poll(() => read(() => window.spoken)).toBe(1)
+      await press('Tab')
+      await nextFrame()
+      expect(await read(() => window.spoken)).toBe(1)
+      await closeError()
+    })
+
+    it('an error behind two questions shows after the last answer', async () => {
+      await read(() => {
+        window.api.getSeries = () =>
+          Promise.resolve({
+            repeat: {
+              freq: 'weekly',
+              interval: 1,
+              days: [1],
+              monthly: 'day',
+              until: null,
+              count: null
+            },
+            start: Date.parse('2026-11-30T09:00Z'),
+            end: Date.parse('2026-11-30T10:00Z'),
+            startDate: null,
+            zone: 'Europe/Lisbon'
+          } as never)
+      })
+      await saveLunch()
+      await press('Escape')
+      // The second question comes some frames after the first.
+      await read(() => {
+        const details = window.api.getEventDetails
+        window.api.getEventDetails = async (id) => {
+          for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame)
+          return details(id)
+        }
+      })
+      await click('button', 'Weekly plan')
+      await expect.poll(() => count('[role=dialog]')).toBe(1)
+      await press('Delete')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await click('dialog button', 'OK')
+      await click('dialog button', 'Send')
       await expect.poll(() => count('dialog')).toBe(0)
       await nextFrame()
-      expect(await count('.toast')).toBe(0)
+      expect(await failed()).toMatchObject({ toast: LUNCH })
+      expect(await count('.toast button')).toBe(2)
     })
+
+    it('the note of a move does not replace an error that came behind its question', async () => {
+      await saveLunch()
+      await press('Escape')
+      await dragDown('Design review', 48)
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await click('dialog button', 'Send')
+      await expect.poll(saves).toBe(2)
+      await nextFrame()
+      await read(() => window.saves[1].done())
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: LUNCH })
+    })
+
+    it('the note of the small form does not replace an error that just came, but a later one does', async () => {
+      const saveDinner = async (n: number): Promise<void> => {
+        await clickAt(FREE_TIME)
+        await expect.poll(() => count(SMALL_FORM)).toBe(1)
+        await press(...'dinner', 'Enter')
+        await expect.poll(saves).toBe(n)
+      }
+      await saveLunch()
+      await press('Escape')
+      await saveDinner(2)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await read(() => window.saves[1].done())
+      await expect.poll(() => count(SMALL_FORM)).toBe(0)
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: LUNCH })
+      await saveDinner(3)
+      await read(() => window.saves[2].done())
+      await expect.poll(failed).toMatchObject({ toast: 'Event saved' })
+    })
+
+    it('an older error does not replace a newer one when the window shows again', async () => {
+      await saveLunch()
+      await press('Escape')
+      await clickAt(FREE_TIME)
+      await expect.poll(() => count(SMALL_FORM)).toBe(1)
+      await press(...'dinner', 'Enter')
+      await expect.poll(saves).toBe(2)
+      await press('Escape')
+      await press('c')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      // A hidden window draws nothing.
+      await read(() => {
+        const frames: FrameRequestCallback[] = []
+        const draw = window.requestAnimationFrame
+        window.requestAnimationFrame = (run) => frames.push(run)
+        window.endUndo = () => {
+          window.requestAnimationFrame = draw
+          for (const run of frames) run(0)
+        }
+      })
+      await press('Escape')
+      await expect.poll(() => count('dialog')).toBe(0)
+      await read(() => window.saves[1].fail())
+      const toast = 'Could not save "dinner". No connection'
+      await expect.poll(failed).toMatchObject({ toast })
+      await read(() => window.endUndo!())
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast })
+    })
+
+    it.each([
+      ['color', pickColor],
+      ['move', () => dragDown('Dentist', 48)]
+    ])(
+      'a save that works takes away the error of an older %s of the same event',
+      async (_, change) => {
+        await change()
+        await expect.poll(saves).toBe(1)
+        await click('button', 'Dentist')
+        await expect.poll(() => count('[role=dialog]')).toBe(1)
+        await press('e')
+        await expect.poll(() => count('dialog')).toBe(1)
+        await agent('fill', { name: 'Reminder 1 time', value: '25' })
+        await read(() => window.saves[0].fail())
+        await expect.poll(async () => (await failed()).toast).toMatch(/^Could not .* "Dentist"/)
+        await press('Ctrl+s')
+        await expect.poll(saves).toBe(2)
+        await read(() => window.saves[1].done())
+        await expect.poll(() => count('dialog')).toBe(0)
+        await nextFrame()
+        expect((await failed()).toast).toMatch('Event saved')
+      }
+    )
 
     it('a delete that fails behind a dialog shows its error after it', async () => {
       const toast = 'Could not delete "Dentist". No connection'
       await read(() => {
         window.api.deleteEvent = () => Promise.reject(new Error('No connection'))
       })
-      await deleteDentist()
+      await deleteEvent('Dentist')
       await press('c')
       await expect.poll(() => count('dialog')).toBe(1)
       await read(() => window.endUndo!())

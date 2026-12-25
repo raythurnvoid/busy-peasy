@@ -9,9 +9,13 @@ declare global {
     saves: { done: () => void; fail: () => void }[]
     // Runs a command of an agent.
     agent: Parameters<typeof window.api.onAgentCommand>[0]
+    // Shows a question of main, and null takes it away.
+    ask: Parameters<typeof window.api.onAgentApproval>[0]
     // Set by a test, to end a wait of the app itself.
     endUndo?: () => void
     endSeries?: () => void
+    // Counts new texts for a screen reader.
+    spoken?: number
   }
 }
 
@@ -30,6 +34,10 @@ window.api = fakeApi({
   saveSettings: save,
   onAgentCommand: (run) => {
     window.agent = run
+    return () => {}
+  },
+  onAgentApproval: (ask) => {
+    window.ask = ask
     return () => {}
   }
 })

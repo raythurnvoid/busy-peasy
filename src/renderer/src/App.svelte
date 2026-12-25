@@ -153,9 +153,13 @@
   } | null = $state(null)
   // Sent deletes stay hidden until the delete and the reload after it finish.
   let deleting: number[] = $state([])
-  let toast: Toast | null = $state(null)
-  // An error that came behind a dialog. Nobody saw it, so it shows again when the dialog closes.
-  let unseen: Toast | null = null
+  let toast = $state<Toast | null>(null)
+  // A new error. It shows in place of the toast until the next click or key in the page, with no form or dialog open.
+  // Before that, the user may not have seen it, so no other message replaces it.
+  let unseen = $state<Toast | null>(null)
+  const message = $derived(unseen ?? toast)
+  // An unseen error keeps the Undo of a delete that is still waiting.
+  const undo = $derived(unseen ? (pendingDelete ? undoDelete : null) : (toast?.undo ?? null))
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
   // Dragged events, shown at their new times while the write runs. They replace the stored copy, so a failed write
@@ -380,7 +384,7 @@
       dialog: openDialog(),
       quickCreate: draft !== null,
       search: search ? { text: search.ran, found: found?.length ?? null } : null,
-      toast: toast?.text ?? null,
+      toast: message?.text ?? null,
       signIn: {
         running: !!signIn.current && !signIn.current.error,
         error: signIn.current?.error ?? null
@@ -561,20 +565,27 @@
     showError(`Could not save "${title || '(No title)'}". ${reason}`, of)
   }
 
-  // It keeps the Undo of a delete that is still waiting.
   function showError(text: string, of?: EventInput | number): void {
-    toast = { text, undo: pendingDelete ? undoDelete : null, of }
-    if (document.querySelector('dialog:modal')) unseen = toast
+    unseen = { text, undo: null, of }
   }
 
-  // For a dialog that is just closing: it is gone in the next frame.
-  function showUnseen(): void {
-    requestAnimationFrame(() => {
-      if (!unseen || document.querySelector('dialog:modal')) return
-      showError(unseen.text, unseen.of)
-      unseen = null
-    })
+  // Now it is a toast like the others.
+  function seeError(): void {
+    if (!unseen || draft || document.querySelector('dialog:modal')) return
+    unseen.undo = undo
+    toast = unseen
+    unseen = null
   }
+
+  // A screen reader does not read the page behind a dialog. So an error that came there is set again after it.
+  // Not every dialog has a close event: some just leave the page.
+  $effect(() => {
+    if (!unseen || !document.querySelector('dialog:modal')) return
+    const timer = setInterval(() => {
+      if (unseen && !document.querySelector('dialog:modal')) unseen = { ...unseen }
+    }, 500)
+    return () => clearInterval(timer)
+  })
 
   async function create(input: EventInput, notify?: boolean): Promise<void> {
     const saved = await window.api.createEvent(input, notify)
@@ -669,8 +680,6 @@
 
   function closeSettings(): void {
     settingsOpen = false
-    // It goes away without a toggle event.
-    showUnseen()
     // After the dialog is gone: while it is open, the page behind it cannot take focus.
     void tick().then(() => gear?.focus())
   }
@@ -723,7 +732,7 @@
             setTimeout(() => save === colorSaves && (colorSaved = false), NOTE_MS)
           })
         },
-        (e) => saveFailed(event.title, e)
+        (e) => saveFailed(event.title, e, event.id)
       )
       .finally(() => (coloring = coloring.filter((id) => id !== event.id)))
   }
@@ -955,7 +964,7 @@
         moved = moved.filter((m) => m.id !== event.id)
         const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
         const title = event.title || '(No title)'
-        showError(`Could not ${resize ? 'save' : 'move'} "${title}". ${reason}`)
+        showError(`Could not ${resize ? 'save' : 'move'} "${title}". ${reason}`, event.id)
       }
     )
   }
@@ -1028,8 +1037,14 @@
 </script>
 
 <!-- A pending delete is sent before the window goes away. -->
-<svelte:window onkeydown={onKey} onpagehide={commitDelete} />
-<svelte:document onbeforetogglecapture={(e) => e.target instanceof HTMLDialogElement && e.newState === 'closed' && showUnseen()} />
+<!-- An agent clicks without a pointer, so click too. -->
+<svelte:window
+  onkeydown={onKey}
+  onpagehide={commitDelete}
+  onpointerdowncapture={seeError}
+  onkeydowncapture={seeError}
+  onclickcapture={seeError}
+/>
 
 <div class="shell pz-shell">
   <!-- Palazzo frame: an Ionic column beside the sidebar and a moulding under the top bar. Never inside the content. -->
@@ -1154,7 +1169,7 @@
     <div class="sr-only" role="status">{#if colorSaved}Event saved{/if}</div>
     <!-- The toasts' text, here always: a live region that comes with its text is often not read. Each new toast makes a
          new text node, so the same text is read again. -->
-    <div class="sr-only" role="status" aria-atomic="true">{#key toast}{toast?.text ?? ''}{/key}</div>
+    <div class="sr-only" role="status" aria-atomic="true">{#key message}{message?.text ?? ''}{/key}</div>
     {#if search}
       <h2 class="sr-only" aria-live="polite">
         {#if found}Search results. {found.length ? `${found.length} ${found.length === 1 ? 'event' : 'events'} found.` : 'No events found.'}{/if}
@@ -1378,14 +1393,14 @@
   {/key}
 {/if}
 
-{#if toast}
+{#if message}
   <!-- Read by the live region above. Every toast has Close, like Google; some have no timer (errors). -->
   <div class="toast pz-panel" popover="manual" {@attach onTop}>
-    <span>{toast.text}</span>
-    {#if toast.undo}
-      <button class="toast-btn pz-label" onclick={toast.undo}>Undo</button>
+    <span>{message.text}</span>
+    {#if undo}
+      <button class="toast-btn pz-label" onclick={undo}>Undo</button>
     {/if}
-    <button class="toast-btn close" aria-label="Close" onclick={() => (toast = null)}>
+    <button class="toast-btn close" aria-label="Close" onclick={() => (toast = unseen = null)}>
       <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
     </button>
   </div>
@@ -1393,7 +1408,7 @@
 
 {#if appUpdate}
   <!-- Like Only Whispers: a card at the bottom right with no timer. Above a toast, which can be as wide as the window. -->
-  <div class="update-card pz-panel" class:above-toast={toast} role="status" popover="manual" {@attach onTop}>
+  <div class="update-card pz-panel" class:above-toast={message} role="status" popover="manual" {@attach onTop}>
     <p class="update-title">Busy Peasy {appUpdate} is ready</p>
     <p class="update-text">It installs when you quit, or now with a restart.</p>
     <button class="update-btn" onclick={() => void window.api.installUpdate()}>Restart to update</button>
