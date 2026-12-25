@@ -722,6 +722,18 @@ describe('wrong fields', () => {
     expect(await saves()).toBe(0)
   })
 
+  // This hidden window has no tooltips. Chromium takes the nearest title, and its own message when there is none.
+  it('have no tooltip with the message of the browser', async () => {
+    await openEvent()
+    await halve('End time')
+    const titles = await read(() =>
+      [...document.querySelectorAll('dialog input:invalid')].map((el) =>
+        el.closest('[title]')?.getAttribute('title')
+      )
+    )
+    expect(titles).toEqual([''])
+  })
+
   it('of Settings show their tab, and an agent sees the texts at once', async () => {
     await openSettings()
     await amount('')

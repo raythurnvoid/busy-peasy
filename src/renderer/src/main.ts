@@ -11,6 +11,9 @@ import App from './App.svelte'
 import Reminder from './Reminder.svelte'
 import { loadSettings } from './lib/settings.svelte'
 
+// Without a title, the browser shows its own message as a tooltip on a wrong field. An empty one stops that everywhere.
+document.body.title = ''
+
 // Settings first, so the first paint already uses them. On error the page still opens, with the defaults.
 await loadSettings().catch((e) => console.error(e))
 
