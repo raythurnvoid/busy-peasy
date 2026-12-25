@@ -1849,6 +1849,93 @@ describe('buttons', () => {
     await expect.poll(() => count(SMALL_FORM)).toBe(0)
   })
 
+  // Shows and hides "Family" like main: it stores the change and sends the list again. fails: which calls fail.
+  const CALENDAR = 'label.calendar'
+  const storeCalendars = (fails: number[]): Promise<void> =>
+    read((fails) => {
+      let calls = 0
+      let stored: Awaited<ReturnType<typeof window.api.listCalendars>>
+      const list = window.api.listCalendars
+      window.api.listCalendars = async () => structuredClone((stored ??= await list()))
+      window.api.setCalendarVisible = async (id, visible) => {
+        const n = ++calls
+        await window.api.listCalendars()
+        await new Promise((done) => setTimeout(done, 100))
+        if (fails.includes(n)) throw new Error('database is locked')
+        stored.find((calendar) => calendar.id === id)!.visible = visible
+        window.changed!({
+          accounts: false,
+          calendars: true,
+          events: true,
+          reminders: false,
+          settings: false
+        })
+      }
+    }, fails)
+  const shown = (): Promise<boolean> =>
+    read(
+      (calendar) =>
+        [...document.querySelectorAll(calendar)]
+          .find((el) => el.textContent.includes('Family'))!
+          .querySelector('input')!.checked,
+      CALENDAR
+    )
+
+  it('a calendar that cannot be hidden stays checked, with a message', async () => {
+    await open()
+    await storeCalendars([1])
+    await click(CALENDAR, 'Family')
+    expect(await shown()).toBe(false)
+    const toast = 'Could not hide "Family". database is locked'
+    await expect.poll(failed).toMatchObject({ toast })
+    expect(await shown()).toBe(true)
+    // The next click works, and the way back fails.
+    await storeCalendars([2])
+    await click(CALENDAR, 'Family')
+    await expect.poll(shown).toBe(false)
+    await click('.toast [aria-label=Close]')
+    await click(CALENDAR, 'Family')
+    await expect.poll(failed).toMatchObject({ toast: toast.replace('hide', 'show') })
+    expect(await shown()).toBe(false)
+  })
+
+  // Fast clicks: hide, show, hide.
+  it.each([
+    [[1], false],
+    [[2], false],
+    [[3], true],
+    [[2, 3], false],
+    [[1, 3], true],
+    [[1, 2, 3], true]
+  ])('the check mark is right after three fast clicks when %j fail', async (fails, checked) => {
+    await open()
+    await storeCalendars(fails)
+    for (let i = 0; i < 3; i++) await click(CALENDAR, 'Family')
+    await expect.poll(async () => (await failed()).toast).toMatch('"Family". database is locked')
+    await read(() => new Promise((done) => setTimeout(done, 300)))
+    expect(await shown()).toBe(checked)
+  })
+
+  it('a restart from the update card that fails says why, and the button works again', async () => {
+    await open()
+    await read(() => {
+      window.api.installUpdate = () =>
+        new Promise((_, reject) =>
+          window.saves.push({ done: () => {}, fail: () => reject(new Error('Invalid arguments')) })
+        )
+      window.updateReady!('9.9.9')
+    })
+    for (const n of [1, 2]) {
+      await click('button', 'Restart to update')
+      await expect.poll(saves).toBe(n)
+      await read(() => window.saves.at(-1)!.fail())
+      await expect
+        .poll(failed)
+        .toMatchObject({ toast: 'Could not restart to update. Invalid arguments' })
+      await click('.toast [aria-label=Close]')
+    }
+  })
+
   it('look pale when they are disabled', async () => {
     await open()
     const looks = await read(() =>

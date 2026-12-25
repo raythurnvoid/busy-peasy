@@ -16,6 +16,7 @@
     onpick,
     oncreate,
     onsettings,
+    onerror,
     gear = $bindable()
   }: {
     accounts: Account[]
@@ -26,6 +27,7 @@
     onpick: (day: Date) => void
     oncreate: () => void
     onsettings: () => void
+    onerror: (text: string) => void
     gear?: HTMLButtonElement
   } = $props()
 
@@ -191,7 +193,17 @@
             type="checkbox"
             checked={calendar.visible}
             style:--c={calendar.color}
-            onchange={(e) => window.api.setCalendarVisible(calendar.id, e.currentTarget.checked)}
+            onchange={async (e) => {
+              const box = e.currentTarget
+              const show = box.checked
+              try {
+                await window.api.setCalendarVisible(calendar.id, show)
+              } catch (e) {
+                // Nothing changed in the stored calendar, so Svelte does not set the check mark back.
+                box.checked = calendar.visible
+                onerror(`Could not ${show ? 'show' : 'hide'} "${calendar.name}". ${errorMessage(e)}`)
+              }
+            }}
           />
           <span {@attach cutTip}>{calendar.name}</span>
         </label>

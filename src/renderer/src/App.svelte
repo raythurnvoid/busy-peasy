@@ -1154,6 +1154,7 @@
       onpick={goTo}
       oncreate={createFromKeyboard}
       onsettings={() => (settingsOpen = true)}
+      onerror={showError}
       bind:gear
     />
   </aside>
@@ -1406,7 +1407,10 @@
   <div class="update-card pz-panel" class:above-toast={message} role="status" popover="manual" {@attach onTop}>
     <p class="update-title">Busy Peasy {appUpdate} is ready</p>
     <p class="update-text">It installs when you quit, or now with a restart.</p>
-    <button class="update-btn" onclick={() => void window.api.installUpdate()}>Restart to update</button>
+    <button
+      class="update-btn"
+      onclick={() => window.api.installUpdate().catch((e) => showError(`Could not restart to update. ${errorMessage(e)}`))}>Restart to update</button
+    >
     <button class="update-close" aria-label="Close" onclick={() => (appUpdate = null)}>
       <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
     </button>

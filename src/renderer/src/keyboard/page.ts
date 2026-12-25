@@ -9,6 +9,9 @@ declare global {
     saves: { done: () => void; fail: () => void }[]
     // Runs a command of an agent.
     agent: Parameters<typeof window.api.onAgentCommand>[0]
+    // Main says that its data changed, or that an update is ready.
+    changed?: Parameters<typeof window.api.onDataChanged>[0]
+    updateReady?: Parameters<typeof window.api.onUpdateReady>[0]
     // Shows a question of main, and null takes it away.
     ask: Parameters<typeof window.api.onAgentApproval>[0]
     // Set by a test, to end a wait of the app itself.
@@ -40,6 +43,14 @@ window.api = fakeApi({
   },
   onAgentApproval: (ask) => {
     window.ask = ask
+    return () => {}
+  },
+  onDataChanged: (changed) => {
+    window.changed = changed
+    return () => {}
+  },
+  onUpdateReady: (ready) => {
+    window.updateReady = ready
     return () => {}
   }
 })
