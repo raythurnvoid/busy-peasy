@@ -123,16 +123,23 @@
     onkeydown={onkey}
   />
   {#if open}
-    <ul id="{id}-list" class="options" role="listbox" aria-label={label}>
+    <!-- The focus stays in the field: Tab does not stop at a list that scrolls, and a press does not take it. -->
+    <ul
+      id="{id}-list"
+      class="options"
+      role="listbox"
+      aria-label={label}
+      tabindex="-1"
+      onpointerdown={(e) => e.preventDefault()}
+    >
       {#each matches as option, i (option.zone)}
-        <!-- The keys work in the field (aria-activedescendant); a click keeps focus there. -->
+        <!-- The keys work in the field (aria-activedescendant). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           id="{id}-option-{i}"
           role="option"
           aria-label={option.country ? `${option.label}, ${option.country}` : option.label}
           aria-selected={i === active}
-          onpointerdown={(e) => e.preventDefault()}
           onclick={() => pick(option.zone)}
         >
           <span>{option.label}</span>

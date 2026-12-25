@@ -25,8 +25,7 @@
   const every = $derived(!sound || list.length === 0 ? 0 : started ? 2_000 : 4_000)
   // Notifications chime once when a new one appears.
   const shownKeys = $derived(list.map((r) => `${r.eventId}:${r.fireAt}`).join())
-  // The snooze time picked in each alarm row. It counts only when Snooze is clicked: a closed native select changes on
-  // each arrow key.
+  // The snooze time picked in each alarm row. It counts only when Snooze is clicked.
   let picked: Record<number, number> = $state({})
 
   // Keep keyboard focus near the row Snooze or Dismiss removed.
@@ -500,6 +499,8 @@
   }
 
   .buttons select {
+    /* Fits the longest text, so Dismiss never moves to the place of Snooze. */
+    min-width: 9.5rem;
     height: 2.25rem;
     padding: 0 0.75rem;
     border: 1px solid var(--outline);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import type { Calendar, EventInput } from '../../../shared/api'
   import { formats } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
@@ -29,6 +30,8 @@
   )
   let saving = $state(false)
   let error = $state('')
+  let closed = false
+  onDestroy(() => (closed = true))
 
   async function save(): Promise<void> {
     if (saving) return
@@ -36,7 +39,8 @@
     error = ''
     try {
       await onsave({ ...draft, title: draft.title.trim() })
-      onclose()
+      // Closed while it saved: onclose would close a newer form.
+      if (!closed) onclose()
     } catch (e) {
       error = errorMessage(e)
     } finally {
@@ -96,7 +100,6 @@
 
   select {
     padding: 0.375rem 0.5rem;
-    text-overflow: ellipsis;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
     background: var(--surface);

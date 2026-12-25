@@ -8,7 +8,8 @@ afterAll(stop)
 const focus = (): Promise<string> =>
   read(() => {
     const el = document.activeElement as HTMLElement
-    return el === document.body ? 'lost' : (el.ariaLabel ?? el.textContent.trim())
+    if (el === document.body) return 'lost'
+    return el.ariaLabel ?? (el.closest('label') ?? el).textContent!.trim()
   })
 const count = (selector: string): Promise<number> =>
   read((selector) => document.querySelectorAll(selector).length, selector)
@@ -20,6 +21,8 @@ const nextFrame = (): Promise<unknown> =>
   )
 
 const OUTSIDE = { x: 1150, y: 780 }
+const FREE_TIME = { x: 1000, y: 640 }
+const SMALL_FORM = '[role=dialog][aria-label="New event"]'
 
 describe('menu of an event', () => {
   const EVENT = 'Planning for the next quarter'
@@ -193,6 +196,22 @@ describe('time zone field', () => {
     await expect.poll(field).toMatchObject({ text: 'tok', row: JAPAN })
   })
 
+  it('picks a zone with the mouse and keeps the focus', async () => {
+    await openField()
+    await press(...'tok')
+    await click('[role=option]', 'Japan')
+    await expect.poll(field).toMatchObject({ text: JAPAN, open: false })
+    expect(await focus()).toBe('Event start time zone')
+  })
+
+  it('gives the focus to the next control with Tab', async () => {
+    await openField()
+    await press('ArrowDown')
+    await expect.poll(field).toMatchObject({ open: true })
+    await press('Tab')
+    await expect.poll(focus).toBe('Use current time zone')
+  })
+
   it('keeps its list in a small window', async () => {
     await openField({ width: 720, height: 480 })
     await click('label', 'Use separate start and end time zones')
@@ -218,14 +237,124 @@ describe('time zone field', () => {
   })
 })
 
+describe('guest field', () => {
+  beforeEach(async () => {
+    await open({ width: 720, height: 480 })
+    await read(() => {
+      window.api.listPeople = async () =>
+        [1, 2, 3, 4, 5].map((i) => ({ email: `guest${i}@example.com`, name: `Guest ${i}` }))
+    })
+    await press('c')
+    await click('[aria-label=Guests]')
+    // Here the list has the least room above and below the field.
+    await read(() => document.activeElement!.scrollIntoView({ block: 'center' }))
+    await press('e')
+    await expect.poll(() => count('#guest-suggestions li')).toBe(5)
+  })
+
+  it('shows its whole list and the row that Enter takes in a small window', async () => {
+    const seen = (): Promise<{ list?: boolean; row?: boolean; name?: string }> =>
+      read(() => {
+        const list = document.querySelector('#guest-suggestions')
+        const row = document.querySelector('#guest-suggestions [aria-selected=true]')
+        const [listSeen, rowSeen] = [list, row].map((el) => {
+          const { x = 0, top = 0, bottom = 0 } = el?.getBoundingClientRect() ?? {}
+          return [top + 2, bottom - 2].every((y) =>
+            el?.contains(document.elementFromPoint(x + 2, y))
+          )
+        })
+        const name = row?.querySelector('.who span')?.textContent
+        return { list: listSeen, row: rowSeen, name }
+      })
+    await expect.poll(seen).toEqual({ list: true, row: true, name: 'Guest 1' })
+    await press('ArrowUp')
+    await expect.poll(seen).toEqual({ list: true, row: true, name: 'Guest 5' })
+    await press('ArrowDown')
+    await expect.poll(seen).toEqual({ list: true, row: true, name: 'Guest 1' })
+  })
+
+  it('gives the focus to the next control with Tab', async () => {
+    await press('Tab')
+    await expect.poll(focus).toBe('Modify event')
+  })
+
+  it('keeps the focus when the mouse uses its list', async () => {
+    const scrollBar = await read(() => {
+      const { right, top } = document.querySelector('#guest-suggestions')!.getBoundingClientRect()
+      return { x: right - 6, y: top + 60 }
+    })
+    await clickAt(scrollBar)
+    await nextFrame()
+    expect(await count('#guest-suggestions li')).toBe(5)
+    await click('#guest-suggestions li', 'Guest 1')
+    await expect.poll(() => count('[aria-label^="Remove guest1@"]')).toBe(1)
+    expect(await focus()).toBe('Guests')
+  })
+})
+
+const select = (selector: string): Promise<{ value?: string; open?: boolean }> =>
+  read((selector) => {
+    const el = document.querySelector<HTMLSelectElement>(selector)
+    return { value: el?.selectedOptions[0].textContent.trim(), open: el?.matches(':open') }
+  }, selector)
+
+describe('selects', () => {
+  it.each([
+    ['the event dialog', '[aria-label="Reminder 1 unit"]', () => press('c')],
+    ['the small form', '[aria-label=Calendar]', () => clickAt(FREE_TIME)],
+    ['Settings', 'dialog .field select', () => click('button', 'Settings')],
+    [
+      'the custom repeat',
+      '[aria-label=Frequency]',
+      async () => {
+        await press('c')
+        await expect.poll(() => count('[aria-label=Recurrence]')).toBe(1)
+        await read(() => document.querySelector<HTMLElement>('[aria-label=Recurrence]')!.focus())
+        await press('ArrowDown', 'End', 'Enter')
+      }
+    ],
+    [
+      'an alarm',
+      '[aria-label^=Snooze]',
+      () => open({ width: 520, height: 216, hash: '#reminder=alert' })
+    ]
+  ])('of %s open with Down, and Esc closes only the list', async (_, selector, show) => {
+    await open()
+    await show()
+    await expect.poll(() => count(selector)).toBeGreaterThan(0)
+    await read((selector) => document.querySelector<HTMLElement>(selector)!.focus(), selector)
+    const { value } = await select(selector)
+    await press('ArrowDown')
+    await expect.poll(() => select(selector)).toEqual({ value, open: true })
+    await press('ArrowDown', 'Escape')
+    await expect.poll(() => select(selector)).toEqual({ value, open: false })
+    await press('ArrowDown', 'ArrowDown', 'Enter')
+    await expect.poll(async () => (await select(selector)).open).toBe(false)
+    expect((await select(selector)).value).not.toBe(value)
+    expect(await saves()).toBe(0)
+  })
+
+  it.each([
+    ['the event dialog', '[aria-label="Reminder 1 unit"]', () => press('c')],
+    ['Settings', 'dialog .field select', () => click('button', 'Settings')]
+  ])('of %s let Ctrl+S save only when they are closed', async (_, selector, show) => {
+    await open()
+    await show()
+    await expect.poll(() => count(selector)).toBeGreaterThan(0)
+    await read((selector) => document.querySelector<HTMLElement>(selector)!.focus(), selector)
+    await press('ArrowDown')
+    await expect.poll(() => select(selector)).toMatchObject({ open: true })
+    await press('ArrowDown', 'Ctrl+s')
+    await nextFrame()
+    expect(await saves()).toBe(0)
+    await press('Enter', 'Ctrl+s')
+    await expect.poll(saves).toBe(1)
+  })
+})
+
 describe('selects of the event dialog', () => {
   const CALENDAR = '.repeat-row + .field select'
   const REPEAT = '[aria-label=Recurrence]'
-  const select = (selector: string): Promise<{ value: string; open: boolean }> =>
-    read((selector) => {
-      const el = document.querySelector<HTMLSelectElement>(selector)!
-      return { value: el.selectedOptions[0].textContent.trim(), open: el.matches(':open') }
-    }, selector)
   const openDialog = async (
     selector: string,
     options?: Parameters<typeof open>[0]
@@ -300,7 +429,7 @@ describe('small month', () => {
 describe('buttons', () => {
   it.each([
     ['the event dialog', () => press('c')],
-    ['the small form', () => clickAt({ x: 1000, y: 640 })],
+    ['the small form', () => clickAt(FREE_TIME)],
     ['Settings', () => click('button', 'Settings')]
   ])('Save of %s keeps the focus and saves once', async (_, show) => {
     await open()
@@ -317,6 +446,27 @@ describe('buttons', () => {
     await expect.poll(focus).toBe('Save')
     expect(await saves()).toBe(1)
     expect(await count('[role=alert]')).toBe(1)
+  })
+
+  it('Save of a closed small form does not close a new one', async () => {
+    await open()
+    const save = async (): Promise<void> => {
+      await clickAt(FREE_TIME)
+      await expect.poll(() => count(SMALL_FORM)).toBe(1)
+      await press('Enter')
+    }
+    await save()
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await expect.poll(() => count(SMALL_FORM)).toBe(0)
+    await save()
+    await expect.poll(saves).toBe(2)
+    await read(() => window.saves[0].done())
+    await expect.poll(() => count('.toast')).toBe(1)
+    await nextFrame()
+    expect(await count(SMALL_FORM)).toBe(1)
+    await read(() => window.saves[1].done())
+    await expect.poll(() => count(SMALL_FORM)).toBe(0)
   })
 
   it('look pale when they are disabled', async () => {

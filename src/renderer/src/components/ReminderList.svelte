@@ -210,7 +210,11 @@
     width: 4.5rem;
   }
 
-  /* Keep the next controls aligned when "minutes" changes to "minute". */
+  /* Keep the next controls aligned when "Notification" changes to "Alarm", or "minutes" to "minute". */
+  .reminders:not(.settings) select:first-child {
+    min-width: 7rem;
+  }
+
   .reminders:not(.settings) input + select {
     min-width: 5.5rem;
   }
@@ -259,9 +263,6 @@
     stroke: currentColor;
     stroke-width: 1.7;
   }
-  .settings select {
-    padding-inline: 6px;
-  }
   .settings select:first-child {
     width: 137px;
   }
@@ -286,7 +287,7 @@
       gap: 5px;
     }
     .settings select {
-      padding-inline: 4px;
+      padding-inline: 6px;
     }
     .settings select:first-child {
       width: 119px;

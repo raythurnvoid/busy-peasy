@@ -84,11 +84,12 @@ export async function read<T, A extends unknown[]>(
   return result.value
 }
 
-// Opens the app new, in week view.
+// Opens the app new, in week view. hash: another window of the app, like in main.ts.
 export async function open({
   width = 1200,
   height = 800,
-  highContrast = false
+  highContrast = false,
+  hash = ''
 } = {}): Promise<void> {
   await command('Emulation.setDeviceMetricsOverride', {
     width,
@@ -102,7 +103,9 @@ export async function open({
       { name: 'forced-colors', value: highContrast ? 'active' : 'none' }
     ]
   })
-  await command('Page.navigate', { url: pathToFileURL(join(folder, 'page/index.html')).href })
+  // The time makes each address new: a new hash alone does not load the page again.
+  const page = pathToFileURL(join(folder, 'page/index.html')).href
+  await command('Page.navigate', { url: `${page}?${Date.now()}${hash}` })
   await find('button', 'Design review')
 }
 
@@ -153,9 +156,11 @@ const CODES: Record<string, number> = {
   ArrowDown: 40
 }
 
-// Presses keys one after the other: names like 'ArrowDown', or single letters.
+// Presses keys one after the other: names like 'ArrowDown', single letters, or 'Ctrl+s'.
 export async function press(...keys: string[]): Promise<void> {
-  for (const key of keys) {
+  for (const name of keys) {
+    const key = name.replace('Ctrl+', '')
+    const modifiers = key === name ? 0 : 2
     const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined
     const windowsVirtualKeyCode = CODES[key] ?? key.toUpperCase().charCodeAt(0)
     for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp'])
@@ -164,6 +169,7 @@ export async function press(...keys: string[]): Promise<void> {
         key,
         code: key,
         windowsVirtualKeyCode,
+        modifiers,
         text: type === 'keyUp' ? undefined : text
       })
   }

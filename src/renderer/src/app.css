@@ -250,6 +250,32 @@ body[data-drag='ns-resize'] * {
   background: var(--hover);
 }
 
+/* Arrows open the list, like Google. In the browser's older style they pick each value on the closed select, and
+   "Custom..." would open its dialog on the way. */
+select,
+::picker(select) {
+  appearance: base-select;
+}
+
+/* The text sits in the middle of a field with a fixed height. A long calendar name takes two lines. */
+select {
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+::picker(select) {
+  max-width: calc(100vw - 1rem);
+}
+
+option {
+  white-space: normal;
+}
+
+/* Inside the row: the list would cut it. */
+option:focus-visible {
+  outline-offset: -2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pill-btn:active,
   .filled-btn:active {

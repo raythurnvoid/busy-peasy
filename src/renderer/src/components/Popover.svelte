@@ -67,7 +67,8 @@
       e.preventDefault()
       focusEdge(e.shiftKey)
     }
-    if (e.key !== 'Escape') return
+    // Esc in an open select closes only its list.
+    if (e.key !== 'Escape' || card?.querySelector('select:open')) return
     // A dialog around the card stays open: the browser would close it with the same Esc.
     if (card?.closest('dialog')) e.preventDefault()
     e.stopPropagation()

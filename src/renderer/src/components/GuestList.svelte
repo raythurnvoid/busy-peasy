@@ -56,6 +56,12 @@
   // The row Enter takes, or -1: then Enter adds the typed text.
   const picked = $derived(pickedSuggestion(text, matches.length, Math.min(active, matches.length - 1), moved))
 
+  // Keep the row Enter takes in view while the keys move it.
+  $effect(() => {
+    const row = picked
+    void tick().then(() => document.getElementById(`guest-suggestion-${row}`)?.scrollIntoView({ block: 'nearest' }))
+  })
+
   async function loadPeople(): Promise<void> {
     const id = accountId
     if (people?.accountId === id) return
@@ -154,15 +160,22 @@
       }}
     />
     {#if matches.length > 0}
-      <ul id="guest-suggestions" class="suggestions" role="listbox" aria-label="Suggestions">
+      <!-- The focus stays in the field: Tab does not stop at a list that scrolls, and a press does not take it. -->
+      <ul
+        id="guest-suggestions"
+        class="suggestions"
+        role="listbox"
+        aria-label="Suggestions"
+        tabindex="-1"
+        onpointerdown={(e) => e.preventDefault()}
+      >
         {#each matches as person, i (person.email)}
-          <!-- The keys work in the field (aria-activedescendant); a click keeps focus there. -->
+          <!-- The keys work in the field (aria-activedescendant). -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li
             id="guest-suggestion-{i}"
             role="option"
             aria-selected={i === picked}
-            onpointerdown={(e) => e.preventDefault()}
             onclick={() => add(person.email)}
           >
             {@render avatar(person)}
@@ -238,12 +251,13 @@
   }
 
   .combo {
-    position: relative;
+    anchor-scope: --guests;
     display: flex;
     flex-direction: column;
   }
 
   input {
+    anchor-name: --guests;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
@@ -265,12 +279,18 @@
   }
 
   .suggestions {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
+    position: fixed;
+    position-anchor: --guests;
+    top: anchor(bottom);
+    left: anchor(left);
+    width: anchor-size(width);
+    /* No room below: above the field. */
+    position-try-fallbacks: flip-block;
     z-index: 1;
+    /* Small windows: the list must stay on screen. */
+    max-height: min(16rem, 40vh);
     padding: 0.5rem 0;
+    overflow-y: auto;
     border-radius: var(--radius);
     border: 1px solid var(--line);
     background: var(--surface);

@@ -144,7 +144,8 @@
   onkeydown={(e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
-      dialog?.querySelector('form')?.requestSubmit()
+      // Not with a list open: its marked row is not the value yet.
+      if (!dialog?.querySelector('select:open')) dialog?.querySelector('form')?.requestSubmit()
     }
   }}
 >
@@ -532,11 +533,6 @@
     padding-inline: 9px;
   }
 
-  /* The native select adds its own text inset. */
-  .field select {
-    padding-inline: 5px;
-  }
-
   .field > span {
     padding-left: 10px;
     color: var(--on-surface-variant);
@@ -573,6 +569,8 @@
   }
 
   .zone :global(.combo) {
+    /* For the arrow below. */
+    position: relative;
     margin-bottom: 10px;
   }
 

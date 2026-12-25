@@ -482,7 +482,8 @@
     // requestSubmit, not save(): the form checks (required, min, max) must run first.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
-      dialog?.querySelector('form')?.requestSubmit()
+      // Not with a list open: its marked row is not the value yet.
+      if (!dialog?.querySelector('select:open')) dialog?.querySelector('form')?.requestSubmit()
     }
   }}
 >
@@ -883,31 +884,6 @@
 
   textarea {
     resize: vertical;
-  }
-
-  /* Arrows open the list, like Google. In the browser's older style they pick each value on the closed select, and
-     "Custom..." would open its dialog on the way. */
-  select,
-  select::picker(select) {
-    appearance: base-select;
-  }
-
-  /* A long calendar name takes two lines. */
-  select {
-    overflow-wrap: anywhere;
-  }
-
-  select::picker(select) {
-    max-width: calc(100vw - 1rem);
-  }
-
-  option {
-    white-space: normal;
-  }
-
-  .colors {
-    display: flex;
-    align-items: center;
   }
 
   .colors option,
