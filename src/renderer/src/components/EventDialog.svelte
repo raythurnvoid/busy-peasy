@@ -170,7 +170,9 @@
   let zoneOpen = $state(false)
   // The date and time fields Save found empty or half filled. The red text goes once the field is right.
   let wrong = $state({ startDate: false, startTime: false, endDate: false, endTime: false })
-  // The moments the fields say. NaN while a field is empty.
+  // A year comes digit by digit: 0002, 0020, 0202, 2026. Before the fourth one, the date counts as empty.
+  const typed = (date: string): boolean => /^[1-9]\d{3}-/.test(date)
+  // The moments the fields say. NaN while a field is empty or a year does not have four digits.
   const startMs = $derived(zonedTime(form.startDate, form.startTime, form.startZone))
   const endMs = $derived(zonedTime(form.endDate, form.endTime, form.endZone))
   const valid = $derived(!Number.isNaN(startMs) && !Number.isNaN(endMs))
@@ -281,14 +283,14 @@
     return seen || other ? 'update' : null
   }
 
-  // Moving the start keeps the length, like Google Calendar.
+  // Moving the start keeps the length, like Google Calendar. An end that is not whole stays as the user left it.
   let lastStart = { date: start.startDate, time: start.startTime }
   function startChanged(): void {
-    if (!form.startDate || !form.startTime) return
-    if (form.allDay) {
+    if (!typed(form.startDate) || !(form.startTime || form.allDay)) return
+    if (form.allDay && typed(form.endDate)) {
       const days = Math.round((fromDateKey(form.endDate).getTime() - fromDateKey(lastStart.date).getTime()) / 86_400_000)
       form.endDate = dateKey(addDays(fromDateKey(form.startDate), Math.max(0, days)))
-    } else {
+    } else if (!form.allDay && valid) {
       const length = endMs - zonedTime(lastStart.date, lastStart.time, form.startZone)
       const end = wallTime(startMs + Math.max(length, 15 * 60_000), form.endZone)
       form.endDate = end.date
@@ -302,7 +304,7 @@
       const days = r.days.length === 1 ? [weekday(form.startDate)] : [...new Set([...r.days, weekday(form.startDate)])].sort((a, b) => a - b)
       form.repeat = moved ?? (r.freq === 'weekly' ? { ...r, days } : r)
     }
-    lastStart = { date: form.startDate, time: form.startTime }
+    lastStart = { date: form.startDate, time: form.startTime || lastStart.time }
   }
 
   // The repeat choices: Google's presets for the start date, then the rule the event has when it is none of them. An edit
@@ -479,7 +481,9 @@
       bind:value={form[key]}
       oninvalid={() => (wrong[key] = true)}
       oninput={(e) => {
-        if (e.currentTarget.validity.valid) wrong[key] = false
+        const field = e.currentTarget
+        field.setCustomValidity(type === 'time' || typed(field.value) ? '' : 'The year has four digits')
+        if (field.validity.valid) wrong[key] = false
       }}
       onchange={side === 'start' ? startChanged : undefined}
     />

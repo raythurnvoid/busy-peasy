@@ -774,6 +774,162 @@ describe('wrong fields', () => {
   })
 })
 
+describe('a new start of an event', () => {
+  // Start date, start time, end time, end date. An all-day event has only the dates.
+  const when = (): Promise<string[]> =>
+    read(() =>
+      [...document.querySelectorAll<HTMLInputElement>('.when input')].map((el) => el.value)
+    )
+  // Puts the focus on a part of a date (0 month, 1 day, 2 year) or time.
+  const part = async (name: string, n: number): Promise<void> => {
+    await read((name) => {
+      ;(document.activeElement as HTMLElement).blur()
+      document.querySelector<HTMLElement>(`dialog [aria-label="${name}"]`)!.focus()
+    }, name)
+    for (let i = 0; i < n; i++) await press('Tab')
+  }
+  // From 24 Dec 09:00 to 26 Dec 17:00.
+  const openEvent = async (): Promise<void> => {
+    await open()
+    await press('c')
+    for (const [name, value] of [
+      ['Start date', '2026-12-24'],
+      ['Start time', '09:00'],
+      ['End date', '2026-12-26'],
+      ['End time', '17:00']
+    ])
+      await agent('fill', { name, value })
+  }
+
+  it('keeps the length when its year is typed', async () => {
+    await openEvent()
+    await part('Start date', 2)
+    for (const [key, year] of [
+      ['2', '0002'],
+      ['0', '0020'],
+      ['2', '0202']
+    ]) {
+      await press(key)
+      expect(await when()).toEqual([`${year}-12-24`, '09:00', '17:00', '2026-12-26'])
+    }
+    await press('7')
+    expect(await when()).toEqual(['2027-12-24', '09:00', '17:00', '2027-12-26'])
+    // One digit too many.
+    await press('7')
+    expect(await when()).toEqual(['20277-12-24', '09:00', '17:00', '2027-12-26'])
+    await part('Start date', 2)
+    await press(...'2026', 'Enter')
+    expect(await when()).toEqual(['2026-12-24', '09:00', '17:00', '2026-12-26'])
+    await expect.poll(saves).toBe(1)
+  })
+
+  it('keeps the days of an all-day event when its year is typed', async () => {
+    await openEvent()
+    // The hidden time does not count.
+    await part('Start time', 0)
+    await press('Delete')
+    await click('label', 'All day')
+    await part('Start date', 2)
+    for (const key of '202') {
+      await press(key)
+      expect((await when())[1]).toBe('2026-12-26')
+    }
+    await press('7')
+    expect(await when()).toEqual(['2027-12-24', '2027-12-26'])
+    // The length is still there when the time comes back.
+    await click('label', 'All day')
+    await part('Start time', 0)
+    await press(...'1100a')
+    expect(await when()).toEqual(['2027-12-24', '11:00', '19:00', '2027-12-26'])
+  })
+
+  it.each([
+    ['timed', '26'],
+    ['timed', '20266'],
+    ['all-day', '26'],
+    ['all-day', '20266']
+  ])('stops Save of a %s event in the year %s', async (kind, year) => {
+    await openEvent()
+    if (kind === 'all-day') await click('label', 'All day')
+    await part('Start date', 2)
+    await press(...year, 'Ctrl+s')
+    await expect.poll(() => count('dialog .field-error')).toBe(1)
+    expect((await agent('snapshot', {})).messages).toEqual(['Enter a start date.'])
+    expect(await focus()).toBe('Start date')
+    expect(await saves()).toBe(0)
+  })
+
+  it('does not change an end that is half typed', async () => {
+    await openEvent()
+    await part('End date', 2)
+    await press('2', '0')
+    await part('Start time', 0)
+    await press('1', '1')
+    expect(await when()).toEqual(['2026-12-24', '11:00', '17:00', '0020-12-26'])
+    await part('End date', 2)
+    await press(...'2026')
+    // The length counts from the start of now.
+    await part('Start time', 0)
+    await press('1', '0')
+    expect(await when()).toEqual(['2026-12-24', '10:00', '16:00', '2026-12-26'])
+    // Only its year is missing: the month and the day stay in the field.
+    await part('End date', 2)
+    await press('Delete')
+    await part('Start date', 1)
+    await press('2', '5')
+    await part('End date', 2)
+    await press(...'2026')
+    expect(await when()).toEqual(['2026-12-25', '10:00', '16:00', '2026-12-26'])
+    // One digit too many.
+    await part('End date', 2)
+    await press(...'20266')
+    await part('Start time', 0)
+    await press('1', '1')
+    expect(await when()).toEqual(['2026-12-25', '11:00', '16:00', '20266-12-26'])
+  })
+
+  it('does not change the end of an all-day event that is half typed', async () => {
+    await openEvent()
+    await click('label', 'All day')
+    await part('End date', 2)
+    await press('Delete')
+    await part('Start date', 1)
+    await press('2', '5')
+    await part('End date', 2)
+    await press(...'2026')
+    expect(await when()).toEqual(['2026-12-25', '2026-12-26'])
+  })
+
+  it('does not add the days of the years on the way to a weekly rule', async () => {
+    await openEvent()
+    await click('.repeat-row .select', 'Recurrence')
+    await click('[role=option]', 'Custom...')
+    await click('dialog button', 'Monday')
+    await click('dialog button', 'Done')
+    await part('Start date', 2)
+    await press(...'2026')
+    expect(
+      await read(() => document.querySelector('.repeat-row .select')!.textContent!.trim())
+    ).toBe('Weekly on Monday, Thursday')
+  })
+
+  it('stops Done of a custom repeat that ends in the year 20266', async () => {
+    await openEvent()
+    await click('.repeat-row .select', 'Recurrence')
+    await click('[role=option]', 'Custom...')
+    await click('dialog label', 'On')
+    await read(() => document.querySelector<HTMLElement>('dialog dialog [type=date]')!.focus())
+    await press('Tab', 'Tab', ...'20266')
+    await click('dialog button', 'Done')
+    expect(await read(() => document.querySelector('#repeat-error')?.textContent)).toBe(
+      'Choose an end date.'
+    )
+    await press('Tab', 'Tab', ...'2027')
+    await click('dialog button', 'Done')
+    await expect.poll(() => count('dialog')).toBe(1)
+  })
+})
+
 describe('small month', () => {
   it('moves by day, week and month, and Enter picks the day', async () => {
     await open()

@@ -67,7 +67,9 @@
         message: `Repeat on must include ${dayName(startDay)}, the day the event starts.`,
         field: 'days'
       }
-    if (ends === 'until' && !until) return { message: 'Choose an end date.', field: 'until' }
+    // A year with five digits is not a date.
+    if (ends === 'until' && !/^\d{4}-/.test(until))
+      return { message: 'Choose an end date.', field: 'until' }
     if (ends === 'until' && !(until >= date))
       return { message: 'The end date is before the start date.', field: 'until' }
     if (ends === 'count' && !(Number.isInteger(count) && count >= 1 && count <= MAX_COUNT))
