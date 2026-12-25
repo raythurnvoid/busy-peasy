@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { click, clickAt, dragDown, moveTo, open, press, read, start, stop } from './window'
+import { click, clickAt, dragDown, hold, moveTo, open, press, read, start, stop } from './window'
 
 beforeAll(start)
 afterAll(stop)
@@ -927,6 +927,191 @@ describe('a new start of an event', () => {
     await press('Tab', 'Tab', ...'2027')
     await click('dialog button', 'Done')
     await expect.poll(() => count('dialog')).toBe(1)
+  })
+})
+
+describe('a held key', () => {
+  const FREE_DAY = 'main [role=gridcell]:not([aria-hidden])'
+  const focusOn = async (selector: string, name = ''): Promise<void> => {
+    await expect.poll(() => count(selector)).toBeGreaterThan(0)
+    await read(
+      (selector, name) =>
+        [...document.querySelectorAll<HTMLElement>(selector)]
+          .find((el) => el.checkVisibility() && (el.ariaLabel ?? el.textContent!).includes(name))!
+          .focus(),
+      selector,
+      name
+    )
+  }
+  const title = (): Promise<string | undefined> =>
+    read(() => document.querySelector<HTMLInputElement>('input[aria-label=Title]')?.value)
+  // Ends each save at once, so the form closes while the key is still down.
+  const saved = (): Promise<void> => read(() => window.saves.forEach((save) => save.done()))
+  const refused = (): Promise<void> => read(() => window.saves.forEach((save) => save.fail()))
+
+  it.each(['Enter', ' '])(
+    '"%s" on a free day opens the small form, and saves and types nothing',
+    async (key) => {
+      await open()
+      await focusOn(FREE_DAY)
+      await hold(key, saved)
+      expect(await count(SMALL_FORM)).toBe(1)
+      expect(await title()).toBe('')
+      expect(await saves()).toBe(0)
+    }
+  )
+
+  it.each([
+    ['the small form', 'Enter', () => press('Enter')],
+    ['the event dialog', 'Enter', () => press('c')],
+    ['the event dialog', 'Ctrl+s', () => press('c')]
+  ])('of %s saves once with %s, and opens nothing after it', async (_, key, show) => {
+    await open()
+    await focusOn(FREE_DAY)
+    await show()
+    await expect.poll(title).toBe('')
+    await press(...'lunch')
+    await hold(key, saved)
+    expect(await saves()).toBe(1)
+    await expect.poll(() => count(`${SMALL_FORM}, dialog`)).toBe(0)
+  })
+
+  it.each([
+    ['the small form', 'Enter', () => press('Enter')],
+    ['the event dialog', 'Enter', () => press('c')],
+    ['the event dialog', 'Ctrl+s', () => press('c')],
+    ['Settings', 'Ctrl+s', () => press('s')]
+  ])('of %s does not save again with %s after a failed save', async (_, key, show) => {
+    await open()
+    await focusOn(FREE_DAY)
+    await show()
+    await expect.poll(() => count('button[type=submit]')).toBe(1)
+    await hold(key, refused)
+    expect(await saves()).toBe(1)
+    // A new press does.
+    await press(key)
+    await expect.poll(saves).toBe(2)
+  })
+
+  it.each([
+    ['c', '[aria-label=Title]', ''],
+    ['g', '[aria-label=Date]', '12/24/2026'],
+    ['/', '[aria-label=Search]', '']
+  ])('"%s" does not type in the field that it opens', async (key, field, value) => {
+    await open()
+    await focusOn(FREE_DAY)
+    await hold(key)
+    expect(
+      await read((field) => document.querySelector<HTMLInputElement>(`input${field}`)?.value, field)
+    ).toBe(value)
+  })
+
+  it('Enter deletes, but does not answer the question about the guests', async () => {
+    await open()
+    await click('button', 'Design review')
+    await focusOn('[role=dialog] button', 'Delete event')
+    await hold('Enter')
+    expect(await focus()).toBe('Send')
+    expect(await count('.toast')).toBe(0)
+  })
+
+  it('Delete deletes once, also when it waits for the repeat rule', async () => {
+    await open()
+    await read(() => {
+      const waiting: (() => void)[] = []
+      window.api.getSeries = () =>
+        new Promise((_, reject) => waiting.push(() => reject(new Error('No connection'))))
+      window.endSeries = () => waiting.forEach((end) => end())
+      window.api.getEventDetails = async () => null
+      window.api.deleteEvent = () => {
+        document.title = 'sent'
+        return new Promise(() => {})
+      }
+    })
+    await click('button', 'Weekly plan')
+    await expect.poll(() => count('[role=dialog]')).toBe(1)
+    await hold('Delete')
+    await read(() => window.endSeries!())
+    await expect.poll(() => count('.toast button')).toBe(2)
+    // A second delete would send the first one, and its Undo would be gone.
+    expect(await read(() => document.title)).not.toBe('sent')
+  })
+
+  it('Enter deletes an event, and makes no new one', async () => {
+    await open()
+    await click('button', 'Dentist')
+    await focusOn('[role=dialog] button', 'Delete event')
+    await hold('Enter', saved)
+    await expect.poll(() => count('.toast button')).toBe(2)
+    expect(await count(SMALL_FORM)).toBe(0)
+    expect(await saves()).toBe(0)
+  })
+
+  it.each([
+    ['Enter', 'the event dialog', 'c'],
+    ['Escape', 'the event dialog', 'c'],
+    ['Enter', 'Settings', 's'],
+    ['Escape', 'Settings', 's']
+  ])('%s that closes %s does not answer "Discard changes?"', async (key, form, shortcut) => {
+    await open()
+    await press(shortcut)
+    if (form === 'Settings') await click('[role=tab]', 'Event settings')
+    await click('dialog button', 'Add reminder')
+    if (key === 'Enter') await focusOn('dialog button', 'Cancel')
+    await hold(key)
+    expect(await focus()).toBe('Keep editing')
+  })
+
+  it('Escape closes a list, but not the dialog around it', async () => {
+    await open()
+    await press('c')
+    await click('dialog button', 'Time zone')
+    await press('t', 'o')
+    await expect.poll(() => count('[role=option]')).toBeGreaterThan(0)
+    await hold('Escape')
+    expect(await count('dialog')).toBe(2)
+  })
+
+  it.each([
+    ['guest', () => focusOn('.guest-list button', 'Remove a@example.com'), '.guest-list .remove'],
+    ['reminder', () => focusOn('button', 'Remove reminder 1'), 'dialog .reminder']
+  ])('Enter removes one %s', async (_, prepare, rows) => {
+    await open()
+    await press('c')
+    await click('dialog button', 'Add reminder')
+    await focusOn('dialog input[aria-label=Guests]')
+    for (const name of 'abc') await press(...`${name}@example.com`, 'Enter')
+    await prepare()
+    const before = await count(rows)
+    await hold('Enter')
+    expect(await count(rows)).toBe(before - 1)
+  })
+
+  it('moves with the arrows and "j", and types and erases in its own field', async () => {
+    await open()
+    await focusOn(FREE_DAY)
+    await hold('j')
+    // Eight weeks after December 24.
+    await expect.poll(() => count('[aria-label$="Thursday, February 18"]')).toBeGreaterThan(0)
+    await press('t')
+    await press('m')
+    await focusOn(FREE_DAY)
+    const first = await focus()
+    await hold('ArrowRight')
+    // Eight days on.
+    await press('ArrowUp', 'ArrowLeft')
+    expect(await focus()).toBe(first)
+    await press('c')
+    await expect.poll(title).toBe('')
+    await hold('x')
+    expect(await title()).toBe('x'.repeat(8))
+    await hold(' ')
+    expect(await title()).toBe('x'.repeat(8) + ' '.repeat(8))
+    await hold('Backspace')
+    expect(await title()).toBe('x'.repeat(8))
+    await focusOn('dialog textarea')
+    await hold('Enter')
+    expect(await read(() => document.querySelector('textarea')!.value)).toBe('\n'.repeat(8))
   })
 })
 

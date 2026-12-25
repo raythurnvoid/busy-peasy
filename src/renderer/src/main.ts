@@ -7,6 +7,7 @@ import './styles/palazzo-core.css'
 import './styles/palazzo-busy-peasy.css'
 import './app.css'
 
+import './lib/held-key'
 import App from './App.svelte'
 import Reminder from './Reminder.svelte'
 import { loadSettings } from './lib/settings.svelte'

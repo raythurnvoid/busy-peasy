@@ -172,24 +172,41 @@ const CODES: Record<string, number> = {
   ArrowUp: 38,
   ArrowRight: 39,
   ArrowDown: 40,
+  Delete: 46,
   '.': 190
+}
+
+async function send(name: string, type: 'down' | 'up', autoRepeat = false): Promise<void> {
+  const key = name.replace(/^(Ctrl|Shift)\+/, '')
+  const modifiers = key === name ? 0 : name.startsWith('Ctrl') ? 2 : 8
+  const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined
+  await command('Input.dispatchKeyEvent', {
+    type: type === 'up' ? 'keyUp' : text ? 'keyDown' : 'rawKeyDown',
+    key,
+    code: key,
+    windowsVirtualKeyCode: CODES[key] ?? key.toUpperCase().charCodeAt(0),
+    modifiers,
+    text: type === 'up' ? undefined : text,
+    autoRepeat
+  })
 }
 
 // Presses keys one after the other: names like 'ArrowDown', single letters, 'Ctrl+s' or 'Shift+Tab'.
 export async function press(...keys: string[]): Promise<void> {
   for (const name of keys) {
-    const key = name.replace(/^(Ctrl|Shift)\+/, '')
-    const modifiers = key === name ? 0 : name.startsWith('Ctrl') ? 2 : 8
-    const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined
-    const windowsVirtualKeyCode = CODES[key] ?? key.toUpperCase().charCodeAt(0)
-    for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp'])
-      await command('Input.dispatchKeyEvent', {
-        type,
-        key,
-        code: key,
-        windowsVirtualKeyCode,
-        modifiers,
-        text: type === 'keyUp' ? undefined : text
-      })
+    await send(name, 'down')
+    await send(name, 'up')
   }
+}
+
+// Holds a key down: Windows sends it again and again. between: runs after each time.
+export async function hold(name: string, between?: () => Promise<unknown>): Promise<void> {
+  await send(name, 'down')
+  for (let i = 0; i < 7; i++) {
+    await between?.()
+    // Time for a new dialog to take the focus.
+    await read(() => new Promise((done) => setTimeout(done, 30)))
+    await send(name, 'down', true)
+  }
+  await send(name, 'up')
 }
