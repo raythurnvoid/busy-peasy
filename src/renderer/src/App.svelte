@@ -664,8 +664,10 @@
     return true
   }
 
-  // A note never replaces an Undo toast, so the delete can still be undone. ms: longer for long text.
+  // A note never replaces an Undo toast, so the delete can still be undone. But it replaces an error over that toast.
+  // ms: longer for long text.
   function showNote(text: string, ms = NOTE_MS): void {
+    if (failed?.seen) failed = null
     if (toast?.undo) return
     toast = { text, undo: null }
     // The proxy Svelte stored, so a newer toast is not hidden by this timer.

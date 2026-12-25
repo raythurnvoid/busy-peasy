@@ -734,12 +734,13 @@ describe('buttons', () => {
       if (name === 'Design review') await click('dialog button', 'Send')
       await expect.poll(failed).toMatchObject({ toast: 'Event deleted' })
     }
-    const saveLunch = async (): Promise<void> => {
+    const saveNew = async (title: string, n: number): Promise<void> => {
       await clickAt(FREE_TIME)
       await expect.poll(() => count(SMALL_FORM)).toBe(1)
-      await press(...'lunch', 'Enter')
-      await expect.poll(saves).toBe(1)
+      await press(...title, 'Enter')
+      await expect.poll(saves).toBe(n)
     }
+    const saveLunch = (): Promise<void> => saveNew('lunch', 1)
     const pickColor = async (): Promise<void> => {
       await click('button', 'Dentist', 'right')
       await expect.poll(() => count('[role=menu]')).toBe(1)
@@ -832,10 +833,7 @@ describe('buttons', () => {
     it('an error behind Settings shows after it, and only once', async () => {
       await saveLunch()
       await press('Escape')
-      await clickAt(FREE_TIME)
-      await expect.poll(() => count(SMALL_FORM)).toBe(1)
-      await press(...'dinner', 'Enter')
-      await expect.poll(saves).toBe(2)
+      await saveNew('dinner', 2)
       await press('Escape')
       await click('button', 'Settings')
       await expect.poll(() => count('dialog')).toBe(1)
@@ -946,16 +944,28 @@ describe('buttons', () => {
       await expect.poll(failed).toMatchObject({ toast: 'Undoing…' })
     })
 
-    it('the note of the small form does not replace an error that just came, but a later one does', async () => {
-      const saveDinner = async (n: number): Promise<void> => {
-        await clickAt(FREE_TIME)
-        await expect.poll(() => count(SMALL_FORM)).toBe(1)
-        await press(...'dinner', 'Enter')
-        await expect.poll(saves).toBe(n)
-      }
+    it.each([
+      ['move', () => dragDown('Dentist', 48), 'Event rescheduled'],
+      ['delete', () => deleteEvent('Dentist'), 'Event deleted']
+    ])('a later save takes away an error over the Undo of a %s', async (name, change, toast) => {
       await saveLunch()
       await press('Escape')
-      await saveDinner(2)
+      await change()
+      if (name === 'move') await read(() => window.saves[1].done())
+      await expect.poll(async () => (await failed()).toast).toMatch(toast)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      const n = (await saves()) + 1
+      await saveNew('lunch', n)
+      await read((n) => window.saves[n - 1].done(), n)
+      await expect.poll(async () => (await failed()).toast).toMatch(toast)
+      expect(await count('.toast button')).toBe(2)
+    })
+
+    it('the note of the small form does not replace an error that just came, but a later one does', async () => {
+      await saveLunch()
+      await press('Escape')
+      await saveNew('dinner', 2)
       await read(() => window.saves[0].fail())
       await expect.poll(failed).toMatchObject({ toast: LUNCH })
       // The user looks at the form.
@@ -964,7 +974,7 @@ describe('buttons', () => {
       await expect.poll(() => count(SMALL_FORM)).toBe(0)
       await nextFrame()
       expect(await failed()).toMatchObject({ toast: LUNCH })
-      await saveDinner(3)
+      await saveNew('dinner', 3)
       await read(() => window.saves[2].done())
       await expect.poll(failed).toMatchObject({ toast: 'Event saved' })
     })
@@ -988,10 +998,7 @@ describe('buttons', () => {
     it('an older error does not replace a newer one when the window shows again', async () => {
       await saveLunch()
       await press('Escape')
-      await clickAt(FREE_TIME)
-      await expect.poll(() => count(SMALL_FORM)).toBe(1)
-      await press(...'dinner', 'Enter')
-      await expect.poll(saves).toBe(2)
+      await saveNew('dinner', 2)
       await press('Escape')
       await press('c')
       await expect.poll(() => count('dialog')).toBe(1)
