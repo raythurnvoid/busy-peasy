@@ -306,9 +306,9 @@ body[data-drag='ns-resize'] * {
   transform: translateY(1px);
 }
 
-/* A button that saves is only aria-disabled, so it keeps the focus. */
+/* While a form saves, its buttons are only aria-disabled, so they keep the focus. */
 :is(.pill-btn, .filled-btn, .text-btn, .icon-btn):disabled,
-.filled-btn[aria-disabled='true'] {
+:is(.filled-btn, .text-btn)[aria-disabled='true'] {
   opacity: 0.6;
   cursor: default;
 }
@@ -322,7 +322,7 @@ body[data-drag='ns-resize'] * {
   color: var(--accent-ink);
 }
 
-.text-btn:hover:not(:disabled) {
+.text-btn:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--hover);
 }
 

@@ -75,7 +75,15 @@
       />
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="buttons">
-        <button type="button" class="text-btn" onclick={onmore}>More options</button>
+        <button
+          type="button"
+          class="text-btn"
+          aria-disabled={saving}
+          onclick={() => {
+            // Else the full dialog could save the same event again.
+            if (!saving) onmore()
+          }}>More options</button
+        >
         <button type="submit" class="filled-btn" aria-disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
       </div>
     </form>

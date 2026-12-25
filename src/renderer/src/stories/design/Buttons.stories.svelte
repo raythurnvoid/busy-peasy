@@ -87,8 +87,8 @@
     </table>
 
     <p>
-      All four look pale when they are disabled, and <code>.filled-btn</code> also with aria-disabled
-      (app.css). These components add their own style:
+      All four look pale when they are disabled, and <code>.filled-btn</code> and
+      <code>.text-btn</code> also with aria-disabled (app.css). These components add their own style:
     </p>
     <ul>
       {#each ownDisabled as { file, selector } (file + selector)}

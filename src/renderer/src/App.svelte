@@ -154,7 +154,7 @@
   let toast = $state<Toast | null>(null)
   // An error shows in place of the toast, with the toast's Undo. A newer toast replaces it only after the user can have
   // seen it. of: the event it is about. seen: a click or key came in the page, with no form or dialog open.
-  let failed = $state<{ text: string; of?: EventInput | number; seen: boolean } | null>(null)
+  let failed = $state<{ text: string; of: number | null; seen: boolean } | null>(null)
   const message = $derived(failed ?? toast)
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
@@ -543,24 +543,23 @@
 
   // An open form shows why its save failed. After it was closed, a toast does.
   async function saveFrom(form: NonNullable<typeof draft | typeof dialog>, title: string, save: Promise<void>): Promise<void> {
-    // More options opens the same new event.
-    const of = 'input' in form ? form.input : (form.eventId ?? form.initial)
+    const of = 'eventId' in form ? form.eventId : null
     try {
       await save
       // The event is saved now, so the error of an older save goes.
-      if (failed?.of === of) failed = null
+      if (of !== null && failed?.of === of) failed = null
     } catch (e) {
       if (form === draft || form === dialog) throw e
       saveFailed(title, e, of)
     }
   }
 
-  function saveFailed(title: string, e: unknown, of?: EventInput | number): void {
+  function saveFailed(title: string, e: unknown, of: number | null): void {
     const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
     showError(`Could not save "${title || '(No title)'}". ${reason}`, of)
   }
 
-  function showError(text: string, of?: EventInput | number): void {
+  function showError(text: string, of: number | null = null): void {
     failed = { text, of, seen: false }
   }
 

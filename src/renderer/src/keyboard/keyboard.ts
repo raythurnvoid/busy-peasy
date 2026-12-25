@@ -810,6 +810,33 @@ describe('buttons', () => {
     expect(await count('.toast')).toBe(0)
   })
 
+  it('More options waits while the small form saves, and works after a failed save', async () => {
+    await open()
+    await clickAt(FREE_TIME)
+    await expect.poll(() => count(SMALL_FORM)).toBe(1)
+    await press(...'lunch', 'Enter')
+    await expect.poll(saves).toBe(1)
+    await click('button', 'More options')
+    await nextFrame()
+    expect(await count('dialog')).toBe(0)
+    expect(await focus()).toBe('More options')
+    expect(await read(() => getComputedStyle(document.activeElement!).opacity)).toBe('0.6')
+    await press('Enter', ' ')
+    await expect(agent('click', { name: 'More options' })).rejects.toThrow('disabled')
+    await nextFrame()
+    expect(await count('dialog')).toBe(0)
+    expect(await focus()).toBe('More options')
+    await read(() => window.saves[0].fail())
+    await expect.poll(() => count('[role=alert]')).toBe(1)
+    await press('Enter')
+    await expect
+      .poll(() =>
+        read(() => document.querySelector<HTMLInputElement>('dialog [aria-label=Title]')?.value)
+      )
+      .toBe('lunch')
+    expect(await saves()).toBe(1)
+  })
+
   const failed = (): Promise<{ toast?: string; alerts: number }> =>
     read(() => ({
       toast: document.querySelector('.toast span')?.textContent,
@@ -818,8 +845,7 @@ describe('buttons', () => {
 
   it.each([
     ['Esc', () => press('Escape')],
-    ['a press outside', () => clickAt(OUTSIDE)],
-    ['More options', () => click('button', 'More options')]
+    ['a press outside', () => clickAt(OUTSIDE)]
   ])('a save that fails after %s closed the small form shows a message', async (_, close) => {
     await open()
     await clickAt(FREE_TIME)
@@ -858,25 +884,8 @@ describe('buttons', () => {
     expect((await failed()).toast).toBe('Could not save "lunch". No connection')
   })
 
-  it('a save that works after More options replaces the error of the small form', async () => {
-    await open()
-    await clickAt(FREE_TIME)
-    await expect.poll(() => count(SMALL_FORM)).toBe(1)
-    await press(...'lunch', 'Enter')
-    await expect.poll(saves).toBe(1)
-    await click('button', 'More options')
-    await read(() => window.saves[0].fail())
-    await expect.poll(failed).toMatchObject({ toast: 'Could not save "lunch". No connection' })
-    await press('Ctrl+s')
-    await expect.poll(saves).toBe(2)
-    await read(() => window.saves[1].done())
-    await expect.poll(() => count('dialog')).toBe(0)
-    await nextFrame()
-    expect((await failed()).toast).toMatch('Event saved')
-  })
-
-  it('a save that works replaces the error of an older save of the same event', async () => {
-    await open()
+  // Saves an event two times. The first save fails after its dialog was closed, with the second dialog open.
+  const saveTwice = async (): Promise<void> => {
     for (const n of [1, 2]) {
       await click('button', 'Dentist')
       await expect.poll(() => count('[role=dialog]')).toBe(1)
@@ -892,6 +901,11 @@ describe('buttons', () => {
     }
     await read(() => window.saves[0].fail())
     await expect.poll(failed).toMatchObject({ toast: 'Could not save "Dentist". No connection' })
+  }
+
+  it('a save that works replaces the error of an older save of the same event', async () => {
+    await open()
+    await saveTwice()
     await read(() => window.saves[1].done())
     await expect.poll(() => count('dialog')).toBe(0)
     await nextFrame()
@@ -956,13 +970,8 @@ describe('buttons', () => {
     )
 
     it('a save that works takes its older error away, also while a delete waits', async () => {
-      await deleteEvent('Dentist')
-      await saveLunch()
-      await click('button', 'More options')
-      await read(() => window.saves[0].fail())
-      await expect.poll(failed).toMatchObject({ toast: LUNCH })
-      await press('Ctrl+s')
-      await expect.poll(saves).toBe(2)
+      await deleteEvent('Design review')
+      await saveTwice()
       await read(() => window.saves[1].done())
       await expect.poll(() => count('dialog')).toBe(0)
       await nextFrame()
