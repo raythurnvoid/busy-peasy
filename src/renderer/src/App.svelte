@@ -399,16 +399,22 @@
   // Some actions wait for main or for the network before they open a window. The user can go on meanwhile, and then the
   // late window must not come over that. Call this before the wait: later it says if the user still waits. They do not
   // after a newer action that waits. With an open popover they do until it closes, without one until the next key or press.
-  let waits = 0
+  // The same action again, on a slow network, does not start the wait over: the first answer counts, and only that one.
+  let waits: unknown = null
   let inputs = 0
-  function waiting(): () => boolean {
-    const [own, open, before] = [++waits, selected, inputs]
-    return () =>
-      waits === own &&
-      selected === open &&
-      (open !== null || inputs === before) &&
-      !draft &&
-      !document.querySelector('dialog[open]')
+  function waiting(action: unknown = {}): () => boolean {
+    const [open, before] = [selected, inputs]
+    waits = action
+    return () => {
+      const still =
+        waits === action &&
+        selected === open &&
+        (open !== null || inputs === before) &&
+        !draft &&
+        !document.querySelector('dialog[open]')
+      if (still) waits = null
+      return still
+    }
   }
 
   // The event's day, with its popover open next to its chip or row. Not drawn (hidden weekend or declined, under
@@ -776,7 +782,7 @@
   // the stored guests and permissions. The popover stays open until the dialog can open.
   async function edit(event: CalendarEvent): Promise<void> {
     if (gone(event)) return
-    const stillWaits = waiting()
+    const stillWaits = waiting('edit')
     const viewOnly = !calendars.find((c) => c.id === event.calendarId)?.canEdit
     const details = await window.api.getEventDetails(event.id)
     if (!details) return showNote('The event has been removed from your calendar.')
@@ -806,7 +812,7 @@
   // Which events a drag (times) or a delete (null) can change. One choice needs no question, unless it is a split. An
   // Outlook drag moves this event only (choicesFor); an Outlook delete can still end the series.
   async function askScope(event: CalendarEvent, times: Times | null): Promise<void> {
-    const stillWaits = waiting()
+    const stillWaits = waiting(times ?? 'delete')
     const series = ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = choicesFor(series, event, times ?? event, { outlook })

@@ -1446,6 +1446,21 @@ describe('an answer that comes late', () => {
     }
   )
 
+  it.each([
+    ['e', 'Edit event', []],
+    ['Delete', 'Delete recurring event', ['Weekly plan']]
+  ])('"%s" pressed again opens its window at the first answer, once', async (key, name, left) => {
+    await openCard('Weekly plan')
+    await wait('getSeries')
+    await press(key, key)
+    await answer(1)
+    await expect.poll(async () => (await windows()).at(-1)).toBe(name)
+    await press('Escape')
+    await expect.poll(windows).toEqual(left)
+    await answer()
+    expect(await windows()).toEqual(left)
+  })
+
   it('the second of two clicks on reminders opens its event', async () => {
     await wait('listEvents')
     await showCallHome()
