@@ -460,6 +460,15 @@ it('an agent sees which option Enter picks', async () => {
   await expect.poll(active).toEqual(['(GMT+09:00) Japan Standard Time, Japan'])
 })
 
+it('an agent opens the zones with a click', async () => {
+  await open()
+  await press('c')
+  await click('button', 'Time zone')
+  await agent('click', { name: 'Event start time zone' })
+  await expect.poll(() => count('[role=option]')).toBeGreaterThan(5)
+  expect(await focus()).toBe('Event start time zone')
+})
+
 it('an agent fills a closed select by its text, and sees only the lists that are open', async () => {
   await open()
   await press('c')
@@ -706,31 +715,116 @@ describe('buttons', () => {
     expect((await failed()).toast).toMatch('Event saved')
   })
 
-  it('the error of a late save stays when the time of a delete ends', async () => {
-    await open()
-    // The test ends the 8 seconds of Undo itself.
-    await read(() => {
-      const wait = window.setTimeout
-      window.setTimeout = ((run: () => void, ms: number) =>
-        ms === 8000 ? void (window.endUndo = run) : wait(run, ms)) as never
+  describe('an error and other messages', () => {
+    const LUNCH = 'Could not save "lunch". No connection'
+    // Deletes the event. The test ends the 8 seconds of Undo itself.
+    const deleteDentist = async (): Promise<void> => {
+      await read(() => {
+        const wait = window.setTimeout
+        window.setTimeout = ((run: () => void, ms: number) =>
+          ms === 8000 ? void (window.endUndo = run) : wait(run, ms)) as never
+      })
+      await click('button', 'Dentist')
+      await expect.poll(() => count('[role=dialog]')).toBe(1)
+      await press('Delete')
+      await expect.poll(failed).toMatchObject({ toast: 'Event deleted' })
+    }
+    const saveLunch = async (): Promise<void> => {
+      await clickAt(FREE_TIME)
+      await expect.poll(() => count(SMALL_FORM)).toBe(1)
+      await press(...'lunch', 'Enter')
+      await expect.poll(saves).toBe(1)
+    }
+    beforeEach(() => open())
+
+    it('the error of a late save stays when the time of a delete ends', async () => {
+      await deleteDentist()
+      await saveLunch()
+      await press('Escape')
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      expect(await count('.toast button')).toBe(2)
+      await read(() => window.endUndo!())
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: LUNCH })
+      expect(await count('.toast button')).toBe(1)
     })
-    await click('button', 'Dentist')
-    await expect.poll(() => count('[role=dialog]')).toBe(1)
-    await press('Delete')
-    await expect.poll(failed).toMatchObject({ toast: 'Event deleted' })
-    await clickAt(FREE_TIME)
-    await expect.poll(() => count(SMALL_FORM)).toBe(1)
-    await press(...'lunch', 'Enter')
-    await expect.poll(saves).toBe(1)
-    await press('Escape')
-    await read(() => window.saves[0].fail())
-    const toast = 'Could not save "lunch". No connection'
-    await expect.poll(failed).toMatchObject({ toast })
-    expect(await count('.toast button')).toBe(2)
-    await read(() => window.endUndo!())
-    await nextFrame()
-    expect(await failed()).toMatchObject({ toast })
-    expect(await count('.toast button')).toBe(1)
+
+    it('a save that works takes its older error away, also while a delete waits', async () => {
+      await deleteDentist()
+      await saveLunch()
+      await click('button', 'More options')
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await press('Ctrl+s')
+      await expect.poll(saves).toBe(2)
+      await read(() => window.saves[1].done())
+      await expect.poll(() => count('dialog')).toBe(0)
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: 'Event deleted' })
+      expect(await count('.toast button')).toBe(2)
+    })
+
+    it('an error behind a question shows after the answer', async () => {
+      await saveLunch()
+      await press('Escape')
+      await click('button', 'Planning for the next quarter')
+      await expect.poll(() => count('[role=dialog]')).toBe(1)
+      await press('Delete')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await click('dialog button', 'Send')
+      await expect.poll(() => count('dialog')).toBe(0)
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: LUNCH })
+      // Undo of the delete.
+      expect(await count('.toast button')).toBe(2)
+    })
+
+    it('an error behind Settings shows after it, and only once', async () => {
+      await saveLunch()
+      await press('Escape')
+      await clickAt(FREE_TIME)
+      await expect.poll(() => count(SMALL_FORM)).toBe(1)
+      await press(...'dinner', 'Enter')
+      await expect.poll(saves).toBe(2)
+      await press('Escape')
+      await click('button', 'Settings')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await read(() => window.saves[1].done())
+      await expect.poll(failed).toMatchObject({ toast: 'Event saved' })
+      await press('Escape')
+      await expect.poll(() => count('dialog')).toBe(0)
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await click('.toast [aria-label=Close]')
+      await press('c')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await press('Escape')
+      await expect.poll(() => count('dialog')).toBe(0)
+      await nextFrame()
+      expect(await count('.toast')).toBe(0)
+    })
+
+    it('a delete that fails behind a dialog shows its error after it', async () => {
+      const toast = 'Could not delete "Dentist". No connection'
+      await read(() => {
+        window.api.deleteEvent = () => Promise.reject(new Error('No connection'))
+      })
+      await deleteDentist()
+      await press('c')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await read(() => window.endUndo!())
+      await expect.poll(failed).toMatchObject({ toast })
+      await press(...'lunch', 'Ctrl+s')
+      await expect.poll(saves).toBe(1)
+      await read(() => window.saves[0].done())
+      await expect.poll(() => count('dialog')).toBe(0)
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast })
+    })
   })
 
   it('a save that fails after its event dialog was closed shows a message, with the small form open', async () => {

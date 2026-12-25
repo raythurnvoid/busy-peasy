@@ -78,6 +78,10 @@
         text = zoneLabel(value, at, city)
         e.currentTarget.select()
       }}
+      onclick={() => {
+        // The press of the mouse opened the list already. An agent's click has no press.
+        open = true
+      }}
       onmousedown={(e) => {
         // A second click keeps the marked row.
         if (open && !typed) e.preventDefault()

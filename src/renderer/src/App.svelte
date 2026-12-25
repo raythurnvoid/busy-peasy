@@ -63,6 +63,8 @@
   } from './lib/time'
 
   type View = 'day' | 'week' | 'month' | 'schedule'
+  // undo: what the Undo button does. null: no Undo button. of: the event that a save error is about.
+  type Toast = { text: string; undo: (() => void) | null; of?: EventInput | number }
 
   const VIEWS: { id: View; label: string; key: string }[] = [
     { id: 'day', label: 'Day', key: 'D' },
@@ -151,10 +153,9 @@
   } | null = $state(null)
   // Sent deletes stay hidden until the delete and the reload after it finish.
   let deleting: number[] = $state([])
-  // undo: what the Undo button does. null: no Undo button.
-  let toast: { text: string; undo: (() => void) | null } | null = $state(null)
-  // An error behind the dialog of another event, shown again when that dialog closes.
-  let unseen = ''
+  let toast: Toast | null = $state(null)
+  // An error that came behind a dialog. Nobody saw it, so it shows again when the dialog closes.
+  let unseen: Toast | null = null
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
   // Dragged events, shown at their new times while the write runs. They replace the stored copy, so a failed write
@@ -542,20 +543,37 @@
 
   // An open form shows why its save failed. After it was closed, a toast does.
   async function saveFrom(form: NonNullable<typeof draft | typeof dialog>, title: string, save: Promise<void>): Promise<void> {
+    // More options opens the same new event.
+    const of = 'input' in form ? form.input : (form.eventId ?? form.initial)
     try {
       await save
+      // The event is saved now, so the error of an older save goes.
+      if (unseen?.of === of) unseen = null
+      if (toast?.of === of) toast = pendingDelete && { text: pendingDelete.text, undo: undoDelete }
     } catch (e) {
       if (form === draft || form === dialog) throw e
-      saveFailed(title, e)
-      // The next save of the same event replaces the error. More options opens the same new event.
-      const same = 'input' in form ? dialog?.initial === form.input : form.eventId !== null && dialog?.eventId === form.eventId
-      if (dialog && !same) unseen = toast!.text
+      saveFailed(title, e, of)
     }
   }
 
-  function saveFailed(title: string, e: unknown): void {
+  function saveFailed(title: string, e: unknown, of?: EventInput | number): void {
     const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
-    toast = { text: `Could not save "${title || '(No title)'}". ${reason}`, undo: pendingDelete ? undoDelete : null }
+    showError(`Could not save "${title || '(No title)'}". ${reason}`, of)
+  }
+
+  // It keeps the Undo of a delete that is still waiting.
+  function showError(text: string, of?: EventInput | number): void {
+    toast = { text, undo: pendingDelete ? undoDelete : null, of }
+    if (document.querySelector('dialog:modal')) unseen = toast
+  }
+
+  // For a dialog that is just closing: it is gone in the next frame.
+  function showUnseen(): void {
+    requestAnimationFrame(() => {
+      if (!unseen || document.querySelector('dialog:modal')) return
+      showError(unseen.text, unseen.of)
+      unseen = null
+    })
   }
 
   async function create(input: EventInput, notify?: boolean): Promise<void> {
@@ -651,6 +669,8 @@
 
   function closeSettings(): void {
     settingsOpen = false
+    // It goes away without a toggle event.
+    showUnseen()
     // After the dialog is gone: while it is open, the page behind it cannot take focus.
     void tick().then(() => gear?.focus())
   }
@@ -810,8 +830,7 @@
     toast = { text: 'Sending…', undo: null }
     window.api.respondEvent(event.id, answer, scope).then(
       () => showNote(`Responded '${ANSWER_LABELS[answer]}' to "${event.title || '(No title)'}"`),
-      // Keeps the Undo of a delete that is still waiting.
-      (e) => (toast = { text: answerError(event, e), undo: pendingDelete ? undoDelete : null })
+      (e) => showError(answerError(event, e))
     )
   }
 
@@ -845,7 +864,7 @@
     clearTimeout(timer)
     pendingDelete = null
     // An error that took the place of this toast stays, without Undo.
-    toast = toast?.undo && toast.text !== text ? { text: toast.text, undo: null } : null
+    toast = toast?.undo && toast.text !== text ? { ...toast, undo: null } : null
     // A "No" to all events of an Outlook series removes every one of them, like a delete of all events.
     const ids =
       scope === 'event' ? [event.id] : loaded.filter((e) => sameSeries(e, event) && (scope === 'series' || e.start >= event.start)).map((e) => e.id)
@@ -855,12 +874,7 @@
     ;(decline ? window.api.respondEvent(event.id, 'declined', scope) : window.api.deleteEvent(event.id, { notify, scope }))
       .then(reload, (e) => {
         const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
-        toast = {
-          text: decline
-            ? answerError(event, e)
-            : `Could not delete "${event.title || '(No title)'}". ${reason}`,
-          undo: pendingDelete ? undoDelete : null
-        }
+        showError(decline ? answerError(event, e) : `Could not delete "${event.title || '(No title)'}". ${reason}`)
       })
       .finally(() => (deleting = deleting.filter((id) => !ids.includes(id))))
   }
@@ -941,7 +955,7 @@
         moved = moved.filter((m) => m.id !== event.id)
         const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
         const title = event.title || '(No title)'
-        toast = { text: `Could not ${resize ? 'save' : 'move'} "${title}". ${reason}`, undo: pendingDelete ? undoDelete : null }
+        showError(`Could not ${resize ? 'save' : 'move'} "${title}". ${reason}`)
       }
     )
   }
@@ -1015,6 +1029,7 @@
 
 <!-- A pending delete is sent before the window goes away. -->
 <svelte:window onkeydown={onKey} onpagehide={commitDelete} />
+<svelte:document onbeforetogglecapture={(e) => e.target instanceof HTMLDialogElement && e.newState === 'closed' && showUnseen()} />
 
 <div class="shell pz-shell">
   <!-- Palazzo frame: an Ionic column beside the sidebar and a moulding under the top bar. Never inside the content. -->
@@ -1286,11 +1301,7 @@
     series={open.series}
     onsave={(input, options) =>
       saveFrom(open, input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, input, options))}
-    onclose={() => {
-      dialog = null
-      if (unseen) toast = { text: unseen, undo: pendingDelete ? undoDelete : null }
-      unseen = ''
-    }}
+    onclose={() => (dialog = null)}
   />
 {/if}
 
