@@ -47,6 +47,9 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Test the keys
+        run: pnpm test:keyboard
+
       # pnpm build also runs the type checks.
       - name: Build the installer
         run: |
