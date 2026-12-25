@@ -1334,16 +1334,6 @@ describe('an answer that comes late', () => {
   }
   const callHome = { id: 12, start: Date.UTC(2026, 11, 24, 9), allDay: false }
   const showCallHome = (): Promise<void> => read((event) => window.show(event as never), callHome)
-  // An agent opens its card. Gives what the agent hears.
-  const openCallHome = (): Promise<string> =>
-    read(
-      (event) =>
-        Promise.resolve(window.agent('openEvent', { event })).then(
-          () => 'done',
-          (e) => String(e)
-        ),
-      callHome
-    )
 
   beforeEach(async () => {
     await open()
@@ -1403,18 +1393,6 @@ describe('an answer that comes late', () => {
     // The start of Alt+Tab to another program, and a volume key.
     await press('Alt', 'AudioVolumeUp')
     await answer()
-    await expect.poll(async () => (await windows()).at(-1)).toContain(name)
-    expect(await saves()).toBe(0)
-  })
-
-  it.each(PLACES)('%s opens its window after a question of main', async (_, call, act, name) => {
-    await wait(call)
-    await act()
-    await read(() => window.ask({ id: '1', name: 'Agent', trayAccess: 'full' } as never))
-    await answer()
-    expect((await windows()).at(-1)).toBe('Allow "Agent" to use Busy Peasy?')
-    await click('button', 'Deny')
-    await read(() => window.ask(null))
     await expect.poll(async () => (await windows()).at(-1)).toContain(name)
     expect(await saves()).toBe(0)
   })
@@ -1499,7 +1477,7 @@ describe('an answer that comes late', () => {
     expect(await saves()).toBe(0)
   })
 
-  it('an answer in the middle of a second try counts', async () => {
+  it('an answer in the middle of a second try opens its window', async () => {
     await wait('getSeries')
     await dragDown('Weekly plan', 60)
     await dragDown('Weekly plan', 60, answer)
@@ -1510,14 +1488,15 @@ describe('an answer that comes late', () => {
     await deleteFromMenu()
     await click('main button', 'Weekly plan', 'right')
     await answer()
-    expect((await windows()).join()).not.toContain('Delete recurring event')
-    await click('[role=menu] button', 'Delete')
-    await expect.poll(windows).toEqual(['Delete recurring event'])
+    // On top of the menu.
+    await expect.poll(windows).toEqual(['Weekly plan', 'Delete recurring event'])
   })
 
   it.each([
     ['Close on an older message', () => click('.toast button', 'Close')],
-    ['the scroll bar', () => clickAt({ x: 1179, y: 400 })]
+    ['the scroll bar', () => clickAt({ x: 1179, y: 400 })],
+    ['a click on nothing', () => click('header .logo')],
+    ['"j"', () => press('j')]
   ])('%s does not end a drag that waits', async (_, act) => {
     await openCard('Design review')
     await click('button', 'Copy meeting link')
@@ -1528,53 +1507,6 @@ describe('an answer that comes late', () => {
     await act()
     await answer()
     await expect.poll(windows).toEqual(['Edit recurring event'])
-  })
-
-  it('an agent does not end what the user waits for', async () => {
-    await wait('getSeries')
-    await dragDown('Weekly plan', 60)
-    expect(await openCallHome()).toContain('still loading')
-    await answer()
-    await expect.poll(windows).toEqual(['Edit recurring event'])
-    await press('Escape')
-    await expect.poll(windows).toEqual([])
-    expect(await openCallHome()).toBe('done')
-    expect(await windows()).toEqual(['Call home'])
-  })
-
-  it.each(['a drag without a question', '"e" on an event that is gone'])(
-    'after %s an agent can go on',
-    async (what) => {
-      await read(() => {
-        window.api.getEventDetails = async () => null
-      })
-      if (what.includes('drag')) {
-        await dragDown('Design review', 60)
-        await expect.poll(saves).toBe(1)
-      } else {
-        await openCard('Design review')
-        await press('e')
-        await expect.poll(() => count('.toast')).toBe(1)
-      }
-      expect(await openCallHome()).toBe('done')
-      expect(await windows()).toEqual(['Call home'])
-    }
-  )
-
-  it('a read that failed keeps agents out for 30 seconds only', async () => {
-    await read(() => {
-      const list = window.api.listEvents
-      window.api.listEvents = async () => {
-        window.api.listEvents = list
-        throw new Error('No data')
-      }
-    })
-    expect(await openCallHome()).toContain('No data')
-    await read(() => {
-      const now = Date.now()
-      Date.now = () => now + 30_000
-    })
-    expect(await openCallHome()).toBe('done')
   })
 
   it('an answer for an older card does not open the edit window', async () => {
@@ -1588,29 +1520,6 @@ describe('an answer that comes late', () => {
     expect(await windows()).toEqual(['Weekly plan'])
     await answer()
     await expect.poll(windows).toEqual(['Edit event'])
-  })
-
-  it('a menu that goes away with its calendar holds no window back', async () => {
-    await click('main button', 'Weekly plan', 'right')
-    await expect.poll(() => count('[role=menu]')).toBe(1)
-    await read(() => {
-      const list = window.api.listCalendars
-      window.api.listCalendars = async () => (await list()).filter((c) => c.id !== 1)
-      window.changed!({ calendars: true } as never)
-    })
-    await expect.poll(windows).toEqual([])
-    await openCard('Call home')
-    await press('e')
-    await expect.poll(windows).toEqual(['Edit event'])
-  })
-
-  it('a press that ends in another program holds no window back', async () => {
-    await dragDown('Weekly plan', 60, async () => {
-      // Alt+Tab: the release goes to the other program.
-      await read(() => void window.dispatchEvent(new Event('blur')))
-      await showCallHome()
-      await expect.poll(windows).toEqual(['Call home'])
-    })
   })
 
   it('the edit window has the times that a sync changed meanwhile', async () => {
@@ -1634,6 +1543,21 @@ describe('an answer that comes late', () => {
       () => document.querySelector<HTMLInputElement>('dialog [aria-label="Start time"]')!.value
     )
     expect(start).toBe('08:00')
+  })
+
+  it('the edit window has the times of a move that still saves', async () => {
+    await dragDown('Dentist', 60)
+    await expect.poll(saves).toBe(1)
+    await openCard('Dentist')
+    // A sync of something else reads the stored events again, with the old times.
+    await read(() => window.changed!({ events: true } as never))
+    await nextFrame()
+    await press('e')
+    await expect.poll(windows).toEqual(['Edit event'])
+    const start = await read(
+      () => document.querySelector<HTMLInputElement>('dialog [aria-label="Start time"]')!.value
+    )
+    expect(start).toBe('16:15')
   })
 
   it('the second of two clicks on reminders opens its event', async () => {
@@ -1727,7 +1651,7 @@ describe('an answer that comes late', () => {
     expect(await focus()).toMatch(name)
   })
 
-  it('a second drag goes on, and only its own question comes', async () => {
+  it('an answer in the middle of another drag opens its question, and only that one', async () => {
     await wait('getSeries')
     await dragDown('Weekly plan', 60)
     let during: string[] | undefined
@@ -1735,9 +1659,9 @@ describe('an answer that comes late', () => {
       await answer()
       during = await windows()
     })
-    expect(during).toEqual([])
-    await expect.poll(async () => (await windows()).join()).toContain('update emails')
-    await press('Escape')
+    expect(during).toEqual(['Edit recurring event'])
+    await nextFrame()
+    expect(await windows()).toEqual(['Edit recurring event'])
     expect(await saves()).toBe(0)
   })
 

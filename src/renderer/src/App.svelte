@@ -272,9 +272,10 @@
     // Ignore answers for a range the user already left.
     if (start.getTime() === range.start.getTime() && days === range.days) {
       events = result
-      // The open popover follows sync and edits. If its event is gone, it keeps the last copy, like Google Calendar.
+      // The open popover follows sync and edits, but a move that still saves counts more. If its event is gone, it keeps
+      // the last copy, like Google Calendar.
       const open = selected
-      if (open) open.event = result.find((e) => e.id === open.event.id) ?? open.event
+      if (open) open.event = [...moved, ...result].find((e) => e.id === open.event.id) ?? open.event
     }
   }
 
@@ -331,8 +332,6 @@
       if (draft || document.querySelector('dialog[open]')) {
         throw new Error('A dialog is open in Busy Peasy. Finish it, or press Escape to close it.')
       }
-      // Not for ever: a read that failed, or an answer that never comes, does not end the wait.
-      if (someoneWaits() && Date.now() - waits!.since < 30_000) throw new Error('Something that was just started in Busy Peasy is still loading. Try again in a moment.')
       if (name === 'navigate') {
         const next = VIEWS.find((v) => v.id === args.view)
         if (args.view !== undefined && !next) throw new Error('view must be "day", "week", "month" or "schedule".')
@@ -398,24 +397,23 @@
     }
   }
 
-  // Some actions wait for main or for the network before they open a window. The user can go on meanwhile, and then the
-  // late window must not come over that. Call this before the wait: later it says if the user still waits. They do not
-  // after a newer action that waits. With an open popover they do until it closes, without one until the next key or press.
+  // Some actions wait for main or for the network before they open a window. The user can go on meanwhile. Call this
+  // before the wait: later it says if the window may open. It may not after a newer action that waits, with another
+  // popover than before, over a form, a question or Settings, or when the user went to the search box meanwhile.
   // The same action again, on a slow network, does not start the wait over: the first answer counts, and only that one.
-  let waits: { action: string | object; open: object | null; inputs: number; since: number } | null = null
-  let inputs = 0
-  let pressed = false
-  const someoneWaits = (): boolean => !!waits && waits.open === selected && (waits.open !== null || waits.inputs === inputs)
-  function waiting(action: string | object = {}): () => Promise<boolean> {
-    const open = selected
-    waits = { action, open, inputs, since: Date.now() }
-    return async () => {
-      // The user did not open a question of main, so the window comes after it. In the middle of a press or with an open
-      // menu they may be doing the same again, so look after that.
-      while (approval || pressed || document.querySelector('[role=menu]')) await new Promise((done) => setTimeout(done, 100))
-      if (waits?.action !== action || waits.open !== open || !someoneWaits()) return false
-      waits = null
-      return !draft && !document.querySelector('dialog[open]')
+  let waits: unknown = null
+  function waiting(action: unknown = {}): () => boolean {
+    const [open, searching] = [selected, document.activeElement === searchBox]
+    waits = action
+    return () => {
+      const still =
+        waits === action &&
+        selected === open &&
+        !draft &&
+        !document.querySelector('dialog[open]') &&
+        (searching || document.activeElement !== searchBox)
+      if (still) waits = null
+      return still
     }
   }
 
@@ -429,7 +427,7 @@
     const stillWaits = waiting()
     await loadEvents(range.start, range.days)
     await tick()
-    if (!(await stillWaits())) return false
+    if (!stillWaits()) return false
     const chip = document.querySelector<HTMLElement>(`main [data-id="${event.id}"]:not([aria-hidden])`)
     // In Week and Day the chip can be out of the scrolled grid. Focused, so closing the popover goes back to it.
     chip?.scrollIntoView({ block: 'center' })
@@ -596,19 +594,6 @@
 
   function seeError(): void {
     if (failed && !draft && !document.querySelector('dialog:modal')) failed.seen = true
-  }
-
-  // Only what can start something else. Not Alt (Alt+Tab only leaves the app), a volume key, the scroll bar, a message,
-  // or the answer to a question of main.
-  function countInput(e: Event): void {
-    const on = e.target as Element
-    const starts =
-      e instanceof KeyboardEvent
-        ? !/^(Alt|Control|Meta|Shift|Caps|Num|Scroll|Audio|Media)/.test(e.key)
-        : on.closest('button, input, select, textarea, label, a, [role="gridcell"]')
-    if (starts && !approval && !on.closest('.toast, .update-close')) inputs++
-    pressed = e.type === 'pointerdown'
-    seeError()
   }
 
   $effect(() => {
@@ -794,11 +779,10 @@
     const stillWaits = waiting('edit')
     const viewOnly = !calendars.find((c) => c.id === event.calendarId)?.canEdit
     const details = await window.api.getEventDetails(event.id)
-    // Offline, the dialog still opens: the repeat select says the rule did not load.
-    const series = details && ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
-    const still = await stillWaits()
     if (!details) return showNote('The event has been removed from your calendar.')
-    if (!still) return
+    // Offline, the dialog still opens: the repeat select says the rule did not load.
+    const series = ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
+    if (!stillWaits()) return
     // The card shows what a sync changed meanwhile, so the dialog starts from that.
     event = selected?.event ?? event
     selected = null
@@ -830,16 +814,15 @@
     const choices = choicesFor(series, event, times ?? event, { outlook })
     if (!asksScope(choices)) return afterScope(event, times, choices[0], stillWaits)
     const guests = !event.cancelled && (await hasGuestsToTell(event))
-    if (await stillWaits()) scoping = { event, times, choices, guests }
+    if (stillWaits()) scoping = { event, times, choices, guests }
   }
 
   // Asks about update or cancellation emails next, like Google, while the popover stays open. A drag that asks nothing
   // is always saved: no window opens.
   async function afterScope(event: CalendarEvent, times: Times | null, scope: Scope, stillWaits = waiting()): Promise<void> {
     const asks = !event.cancelled && (await hasGuestsToTell(event))
-    const still = stillWaits()
     if (times && !asks) return send(event, times, undefined, timesOf(event), scope)
-    if (!(await still)) return
+    if (!stillWaits()) return
     if (asks) asking = { event, times, scope }
     else startDelete(event, undefined, scope)
   }
@@ -1092,11 +1075,8 @@
 <svelte:window
   onkeydown={onKey}
   onpagehide={commitDelete}
-  onpointerdowncapture={countInput}
-  onpointerupcapture={() => (pressed = false)}
-  onpointercancelcapture={() => (pressed = false)}
-  onblur={() => (pressed = false)}
-  onkeydowncapture={countInput}
+  onpointerdowncapture={seeError}
+  onkeydowncapture={seeError}
   onclickcapture={seeError}
 />
 
