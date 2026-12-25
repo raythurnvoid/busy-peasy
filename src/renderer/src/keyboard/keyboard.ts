@@ -855,6 +855,7 @@ describe('buttons', () => {
       await expect.poll(() => count('dialog')).toBe(1)
       await read(() => window.saves[0].fail())
       await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      expect(await agent('getState', {})).toMatchObject({ toast: LUNCH })
       await read(() => {
         window.spoken = 0
         new MutationObserver(() => window.spoken!++).observe(
@@ -864,10 +865,10 @@ describe('buttons', () => {
         window.ask(null)
       })
       await expect.poll(() => count('dialog')).toBe(0)
+      await press('Tab')
       // A screen reader does not read the page behind a dialog, so the text comes again after it.
       await expect.poll(() => read(() => window.spoken)).toBe(1)
-      await press('Tab')
-      await nextFrame()
+      await new Promise((done) => setTimeout(done, 1200))
       expect(await read(() => window.spoken)).toBe(1)
       await closeError()
     })
@@ -927,6 +928,22 @@ describe('buttons', () => {
       await read(() => window.saves[1].done())
       await nextFrame()
       expect(await failed()).toMatchObject({ toast: LUNCH })
+    })
+
+    it('a move keeps its Undo next to an error of another event', async () => {
+      await saveLunch()
+      await press('Escape')
+      await dragDown('Dentist', 48)
+      await expect.poll(saves).toBe(2)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await read(() => window.saves[1].done())
+      await nextFrame()
+      expect(await failed()).toMatchObject({ toast: LUNCH })
+      expect(await count('.toast button')).toBe(2)
+      await click('.toast button', 'Undo')
+      await expect.poll(saves).toBe(3)
+      await expect.poll(failed).toMatchObject({ toast: 'Undoing…' })
     })
 
     it('the note of the small form does not replace an error that just came, but a later one does', async () => {

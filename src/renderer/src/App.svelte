@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import type {
     Account,
     Answer,
@@ -63,8 +63,8 @@
   } from './lib/time'
 
   type View = 'day' | 'week' | 'month' | 'schedule'
-  // undo: what the Undo button does. null: no Undo button. of: the event that a save error is about.
-  type Toast = { text: string; undo: (() => void) | null; of?: EventInput | number }
+  // undo: what the Undo button does. null: no Undo button.
+  type Toast = { text: string; undo: (() => void) | null }
 
   const VIEWS: { id: View; label: string; key: string }[] = [
     { id: 'day', label: 'Day', key: 'D' },
@@ -142,24 +142,20 @@
   // The type is on $state, so TypeScript does not take search as always null in the code below.
   let search = $state<{ text: string; ran: string; events: CalendarEvent[] | null; more: boolean } | null>(null)
   // decline: an Outlook "No" waiting to be sent, not a delete. notify: the answer to the cancellation question.
-  // text: its toast.
   let pendingDelete: {
     event: CalendarEvent
     timer: ReturnType<typeof setTimeout>
     scope: Scope
     decline: boolean
-    text: string
     notify?: boolean
   } | null = $state(null)
   // Sent deletes stay hidden until the delete and the reload after it finish.
   let deleting: number[] = $state([])
   let toast = $state<Toast | null>(null)
-  // A new error. It shows in place of the toast until the next click or key in the page, with no form or dialog open.
-  // Before that, the user may not have seen it, so no other message replaces it.
-  let unseen = $state<Toast | null>(null)
-  const message = $derived(unseen ?? toast)
-  // An unseen error keeps the Undo of a delete that is still waiting.
-  const undo = $derived(unseen ? (pendingDelete ? undoDelete : null) : (toast?.undo ?? null))
+  // An error shows in place of the toast, with the toast's Undo. A newer toast replaces it only after the user can have
+  // seen it. of: the event it is about. seen: a click or key came in the page, with no form or dialog open.
+  let failed = $state<{ text: string; of?: EventInput | number; seen: boolean } | null>(null)
+  const message = $derived(failed ?? toast)
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
   // Dragged events, shown at their new times while the write runs. They replace the stored copy, so a failed write
@@ -552,8 +548,7 @@
     try {
       await save
       // The event is saved now, so the error of an older save goes.
-      if (unseen?.of === of) unseen = null
-      if (toast?.of === of) toast = pendingDelete && { text: pendingDelete.text, undo: undoDelete }
+      if (failed?.of === of) failed = null
     } catch (e) {
       if (form === draft || form === dialog) throw e
       saveFailed(title, e, of)
@@ -566,23 +561,23 @@
   }
 
   function showError(text: string, of?: EventInput | number): void {
-    unseen = { text, undo: null, of }
+    failed = { text, of, seen: false }
   }
 
-  // Now it is a toast like the others.
   function seeError(): void {
-    if (!unseen || draft || document.querySelector('dialog:modal')) return
-    unseen.undo = undo
-    toast = unseen
-    unseen = null
+    if (failed && !draft && !document.querySelector('dialog:modal')) failed.seen = true
   }
+
+  $effect(() => {
+    if (toast && untrack(() => failed?.seen)) failed = null
+  })
 
   // A screen reader does not read the page behind a dialog. So an error that came there is set again after it.
   // Not every dialog has a close event: some just leave the page.
   $effect(() => {
-    if (!unseen || !document.querySelector('dialog:modal')) return
+    if (!failed || !document.querySelector('dialog:modal')) return
     const timer = setInterval(() => {
-      if (unseen && !document.querySelector('dialog:modal')) unseen = { ...unseen }
+      if (failed && !document.querySelector('dialog:modal')) failed = { ...failed }
     }, 500)
     return () => clearInterval(timer)
   })
@@ -813,8 +808,8 @@
     selected = null
     commitDelete()
     const google = accountOf(event.calendarId)?.provider === 'google'
+    pendingDelete = { event, scope, decline: false, notify, timer: setTimeout(commitDelete, UNDO_MS) }
     const text = event.cancelled || (google && isInvite(event)) ? 'Event removed' : isInvite(event) ? 'Event declined' : 'Event deleted'
-    pendingDelete = { event, scope, decline: false, text, notify, timer: setTimeout(commitDelete, UNDO_MS) }
     if (scope === 'following') {
       commitDelete()
       return showNote(text)
@@ -830,9 +825,8 @@
     commitDelete()
     if (answer === 'declined' && accountOf(event.calendarId)?.provider === 'outlook') {
       focusNext(event.id)
-      const text = 'Reply sent'
-      pendingDelete = { event, scope, decline: true, text, timer: setTimeout(commitDelete, UNDO_MS) }
-      toast = { text, undo: undoDelete }
+      pendingDelete = { event, scope, decline: true, timer: setTimeout(commitDelete, UNDO_MS) }
+      toast = { text: 'Reply sent', undo: undoDelete }
       return
     }
     // An Outlook sign-in renew can take a minute, so say at once that the answer is on its way.
@@ -869,11 +863,10 @@
 
   function commitDelete(): void {
     if (!pendingDelete) return
-    const { event, timer, scope, decline, text, notify } = pendingDelete
+    const { event, timer, scope, decline, notify } = pendingDelete
     clearTimeout(timer)
     pendingDelete = null
-    // An error that took the place of this toast stays, without Undo.
-    toast = toast?.undo && toast.text !== text ? { ...toast, undo: null } : null
+    toast = null
     // A "No" to all events of an Outlook series removes every one of them, like a delete of all events.
     const ids =
       scope === 'event' ? [event.id] : loaded.filter((e) => sameSeries(e, event) && (scope === 'series' || e.start >= event.start)).map((e) => e.id)
@@ -1397,10 +1390,10 @@
   <!-- Read by the live region above. Every toast has Close, like Google; some have no timer (errors). -->
   <div class="toast pz-panel" popover="manual" {@attach onTop}>
     <span>{message.text}</span>
-    {#if undo}
-      <button class="toast-btn pz-label" onclick={undo}>Undo</button>
+    {#if toast?.undo}
+      <button class="toast-btn pz-label" onclick={toast.undo}>Undo</button>
     {/if}
-    <button class="toast-btn close" aria-label="Close" onclick={() => (toast = unseen = null)}>
+    <button class="toast-btn close" aria-label="Close" onclick={() => (toast = failed = null)}>
       <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
     </button>
   </div>
