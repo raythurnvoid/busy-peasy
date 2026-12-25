@@ -111,7 +111,10 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
   const focused = last.indexOf(document.activeElement as HTMLElement)
   return {
     dialog: openDialog(),
-    messages: [...document.querySelectorAll('[role="alert"], [role="status"]')].map((el) => clean(el.textContent)).filter((text) => text),
+    messages: [...document.querySelectorAll('[role="alert"], [role="status"]')]
+      .filter((el) => el.checkVisibility())
+      .map((el) => clean(el.textContent))
+      .filter((text) => text),
     focused: focused === -1 ? null : focused,
     controls: last.map((el, ref) => {
       const control: Control = { ref, role: roleOf(el), name: nameOf(el), group: groupOf(el) }
@@ -134,7 +137,7 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
 function find(target: { ref?: unknown; name?: unknown; role?: unknown }): HTMLElement {
   if (target.ref !== undefined) {
     const el = last[target.ref as number]
-    if (!el?.isConnected) throw new Error('This ref is gone. Take a new snapshot.')
+    if (!controls().includes(el)) throw new Error('This ref is gone. Take a new snapshot.')
     return el
   }
   if (typeof target.name !== 'string') throw new Error('Give a ref or a name.')

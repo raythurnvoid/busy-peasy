@@ -446,7 +446,14 @@ it('the snooze list of a small alarm shows all its rows', async () => {
 
 type Screen = {
   messages: string[]
-  controls: { role: string; name: string; value?: string; active?: true; expanded?: boolean }[]
+  controls: {
+    ref: number
+    role: string
+    name: string
+    value?: string
+    active?: true
+    expanded?: boolean
+  }[]
 }
 const agent = (name: string, args: Record<string, unknown>): Promise<Screen> =>
   read((name, args) => window.agent(name, args) as Promise<Screen>, name, args)
@@ -961,6 +968,25 @@ describe('reminders of an event', () => {
     await expect.poll(() => count('.guest-list')).toBe(1)
   }
   const TEXT = 'Enter a whole number from 0 to 40320.'
+
+  it('an agent sees and changes only the list in use', async () => {
+    await open()
+    await press('c')
+    await type('Reminder 1 time', '')
+    await press('Ctrl+s')
+    await expect.poll(texts).toEqual([TEXT])
+    // The dialog scrolls to the text first.
+    await nextFrame()
+    const { messages, controls } = await agent('snapshot', {})
+    expect(messages).toContain(TEXT)
+    const { ref } = controls.find((c) => c.name === 'Reminder 1 time')!
+    await click('label', 'All day')
+    await expect.poll(texts).toEqual([])
+    await expect(agent('fill', { ref, value: '7' })).rejects.toThrow('This ref is gone')
+    expect((await agent('snapshot', {})).messages).not.toContain(TEXT)
+    await click('label', 'All day')
+    await expect.poll(amounts).toEqual([''])
+  })
 
   it.each([
     ['', 'the first guest', addGuest],
