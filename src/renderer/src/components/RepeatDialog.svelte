@@ -3,6 +3,7 @@
   import { MAX_COUNT, MAX_INTERVAL, isLast, nth, weekday } from '../../../shared/repeat'
   import { customDefaults, monthlyText, rule } from '../lib/repeat'
   import { formats } from '../lib/settings.svelte'
+  import SelectField from './SelectField.svelte'
 
   // Google's "Custom recurrence" dialog. Monthly and yearly rules take their day from the start date, like Google.
   let {
@@ -44,6 +45,11 @@
   // svelte-ignore state_referenced_locally
   let days = $state(r.freq === 'weekly' ? [...r.days] : [weekday(date)])
   let monthly = $state(r.monthly)
+  const monthlyRules = $derived<Repeat['monthly'][]>([
+    'day',
+    ...(nth(date) <= 4 ? (['weekday'] as const) : []),
+    ...(isLast(date) ? (['last'] as const) : [])
+  ])
   let ends = $state<'never' | 'until' | 'count'>(
     r.count !== null ? 'count' : r.until !== null ? 'until' : 'never'
   )
@@ -152,11 +158,20 @@
       aria-describedby={invalid === 'interval' ? 'repeat-error' : undefined}
       bind:value={interval}
     />
-    <select aria-label="Frequency" bind:value={freq} onchange={freqChanged}>
-      {#each Object.entries(UNITS) as [value, names] (value)}
-        <option {value}>{names[interval === 1 ? 0 : 1]}</option>
-      {/each}
-    </select>
+    <SelectField
+      label="Frequency"
+      bind:value={
+        () => freq,
+        (value) => {
+          freq = value
+          freqChanged()
+        }
+      }
+      options={Object.entries(UNITS).map(([value, names]) => ({
+        value: value as Repeat['freq'],
+        label: names[interval === 1 ? 0 : 1]
+      }))}
+    />
   </div>
 
   {#if freq === 'weekly'}
@@ -179,11 +194,11 @@
       </div>
     </div>
   {:else if freq === 'monthly'}
-    <select aria-label="Monthly on" bind:value={monthly}>
-      <option value="day">{monthlyText('day', date)}</option>
-      {#if nth(date) <= 4}<option value="weekday">{monthlyText('weekday', date)}</option>{/if}
-      {#if isLast(date)}<option value="last">{monthlyText('last', date)}</option>{/if}
-    </select>
+    <SelectField
+      label="Monthly on"
+      bind:value={monthly}
+      options={monthlyRules.map((value) => ({ value, label: monthlyText(value, date) }))}
+    />
   {/if}
 
   <fieldset class="ends">
@@ -247,8 +262,12 @@
     font-weight: 400;
   }
 
-  input,
-  select {
+  dialog :global(.select) {
+    margin-bottom: 1rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  input {
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
@@ -275,8 +294,7 @@
 
   .row,
   .field,
-  .ends,
-  select {
+  .ends {
     margin-bottom: 1rem;
   }
 

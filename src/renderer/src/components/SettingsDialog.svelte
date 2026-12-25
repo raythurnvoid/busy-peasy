@@ -6,6 +6,7 @@
   import { pcZone } from '../lib/time'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import ReminderList from './ReminderList.svelte'
+  import SelectField from './SelectField.svelte'
   import ZonePicker from './ZonePicker.svelte'
 
   let {
@@ -145,7 +146,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       // Not with a list open: its marked row is not the value yet.
-      if (!dialog?.querySelector('select:open')) dialog?.querySelector('form')?.requestSubmit()
+      if (!dialog?.querySelector('button[aria-expanded=true]')) dialog?.querySelector('form')?.requestSubmit()
     }
   }}
 >
@@ -202,14 +203,18 @@
     >
       <h3>General</h3>
       <fieldset aria-label="Time">
-        <label class="field">
-          Time format
-          <select bind:value={form.hour12}>
-            <option value={null}>Default</option>
-            <option value={true}>1:00 PM</option>
-            <option value={false}>13:00</option>
-          </select>
-        </label>
+        <div class="field">
+          <SelectField
+            label="Time format"
+            showLabel
+            bind:value={form.hour12}
+            options={[
+              { value: null, label: 'Default' },
+              { value: true, label: '1:00 PM' },
+              { value: false, label: '13:00' }
+            ]}
+          />
+        </div>
         <div class="field">Primary time zone<span>Default</span></div>
         <label class="check"
           ><input type="checkbox" bind:checked={showZones} /> Show a second time zone</label
@@ -217,7 +222,6 @@
         {#if showZones}
           <div class="zone">
             <ZonePicker
-              id="secondary-zone"
               label="Second time zone"
               bind:value={secondary}
               at={now}
@@ -282,14 +286,14 @@
       hidden={section !== 'Event settings'}
     >
       <h3>Event settings</h3>
-      <label class="field">
-        Default duration
-        <select bind:value={form.eventMinutes}>
-          {#each EVENT_MINUTES as minutes (minutes)}
-            <option value={minutes}>{minutes} minutes</option>
-          {/each}
-        </select>
-      </label>
+      <div class="field">
+        <SelectField
+          label="Default duration"
+          showLabel
+          bind:value={form.eventMinutes}
+          options={EVENT_MINUTES.map((value) => ({ value, label: `${value} minutes` }))}
+        />
+      </div>
       <div class="rule">
         <h4>Default reminders</h4>
         <p class="note">
@@ -338,15 +342,17 @@
       <div class="rule">
         <fieldset>
           <legend>Calendar</legend>
-          <label class="field">
-            Start week on
-            <select bind:value={form.weekStart}>
-              <option value={null}>Default</option>
-              {#each WEEK_STARTS as day (day)}
-                <option value={day}>{DAYS[day]}</option>
-              {/each}
-            </select>
-          </label>
+          <div class="field">
+            <SelectField
+              label="Start week on"
+              showLabel
+              bind:value={form.weekStart}
+              options={[
+                { value: null, label: 'Default' },
+                ...WEEK_STARTS.map((day) => ({ value: day, label: DAYS[day] }))
+              ]}
+            />
+          </div>
           <label class="check"
             ><input type="checkbox" bind:checked={form.showWeekends} /> Show weekends</label
           >
@@ -527,7 +533,7 @@
   }
 
   .field > span,
-  .field select,
+  .field :global(.select),
   .field input {
     width: 202px;
     padding-inline: 9px;
@@ -538,9 +544,12 @@
     color: var(--on-surface-variant);
   }
 
-  select,
+  .field :global(.select),
   .field input {
     height: 36px;
+  }
+
+  .field input {
     border: 1px solid var(--outline);
     border-radius: var(--radius);
     background: var(--surface);
@@ -591,10 +600,6 @@
     height: 36px;
     padding-right: 32px;
     text-overflow: ellipsis;
-  }
-
-  .zone :global(.options) {
-    max-height: min(170px, 25vh);
   }
 
   .themes {

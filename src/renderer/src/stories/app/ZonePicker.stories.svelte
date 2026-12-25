@@ -8,7 +8,7 @@
   const { Story } = defineMeta({
     title: 'Components/ZonePicker',
     component: ZonePicker,
-    args: { id: 'zone', label: 'Time zone', value: 'Europe/Lisbon', at: NOW }
+    args: { label: 'Time zone', value: 'Europe/Lisbon', at: NOW }
   })
 </script>
 

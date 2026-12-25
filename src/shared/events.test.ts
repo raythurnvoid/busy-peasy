@@ -10,7 +10,6 @@ import {
   isPerson,
   labelsHint,
   parseGuests,
-  pickedSuggestion,
   withoutOwn
 } from './events'
 
@@ -94,19 +93,6 @@ describe('parseGuests', () => {
       emails: ['ann@x.com', 'd@x.com', 'eve@x.com'],
       invalid: []
     })
-  })
-})
-
-describe('pickedSuggestion', () => {
-  it('adds an address typed in full, not a longer known one', () => {
-    // Known: bob@corp.com.
-    expect(pickedSuggestion('bob@corp.co', 1, 0, false)).toBe(-1)
-  })
-
-  it('takes the row the user moved to, or the first row for a part of a name', () => {
-    expect(pickedSuggestion('bob@corp.co', 2, 1, true)).toBe(1)
-    expect(pickedSuggestion('bob', 1, 0, false)).toBe(0)
-    expect(pickedSuggestion('zed', 0, 0, false)).toBe(-1)
   })
 })
 

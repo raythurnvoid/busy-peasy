@@ -72,12 +72,6 @@ export function parseGuests(text: string): { emails: string[]; invalid: string[]
   return { emails: parts.filter(isEmail), invalid: parts.filter((part) => !isEmail(part)) }
 }
 
-// The suggestion Enter takes in the guest field, or -1 for the text as typed. A row the user moved to with the arrow
-// keys wins; else an address typed in full (a known longer address must not win); else the first row.
-export function pickedSuggestion(text: string, count: number, active: number, moved: boolean): number {
-  return count > 0 && (moved || !isEmail(text.trim())) ? active : -1
-}
-
 // The event's own video call (Meet, Teams), not a link found in its location or description. Only this one can be
 // removed.
 export function hasOwnCall(e: Pick<CalendarEvent, 'joinUrl' | 'location' | 'description'>): boolean {

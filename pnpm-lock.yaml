@@ -216,8 +216,8 @@ importers:
         specifier: ^3.23.1
         version: 3.23.1(eslint@10.13.0(jiti@2.7.0)(supports-color@7.2.0))(svelte@5.57.3(@typescript-eslint/types@8.72.0))
       html-blazing-popovers:
-        specifier: github:raythurnvoid/html-blazing-popovers#e390170ec45576c549df1ba08fe5bfffe25f643e
-        version: https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/e390170ec45576c549df1ba08fe5bfffe25f643e(react@19.3.1)(svelte@5.57.3(@typescript-eslint/types@8.72.0))
+        specifier: github:raythurnvoid/html-blazing-popovers#0835e970072d621a3547c45894925a81783b1ff9
+        version: https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/0835e970072d621a3547c45894925a81783b1ff9(react@19.3.1)(svelte@5.57.3(@typescript-eslint/types@8.72.0))
       node:
         specifier: runtime:24.22.0
         version: runtime:24.22.0
@@ -1901,8 +1901,8 @@ packages:
     resolution: {integrity: sha512-kyCuEOWjJqZuDbRHzL8V93NzQhwIB71oFWSyzVo+KPZI+pnQPPxucdkrOZvkLRnrf5URsQM+IJ09Dw29cRALIA==}
     engines: {node: '>=10'}
 
-  html-blazing-popovers@https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/e390170ec45576c549df1ba08fe5bfffe25f643e:
-    resolution: {gitHosted: true, integrity: sha512-dDRSTOMG1b7ZtyNuqr7QYiDI7mB+DsQym7VwkgCNZuvwystufO4HIaMEeIj8C3RIqW4VeGa53QR2Th9Tm3c6oQ==, tarball: https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/e390170ec45576c549df1ba08fe5bfffe25f643e}
+  html-blazing-popovers@https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/0835e970072d621a3547c45894925a81783b1ff9:
+    resolution: {gitHosted: true, integrity: sha512-Zx5+8cNL0qPBGv8et7AvzaVOk4ioueu3i9YWIN3L84+qzJa/MQl8ySK9/0ngAepnj7k4wJRXtZbaWdlxkSJcLQ==, tarball: https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/0835e970072d621a3547c45894925a81783b1ff9}
     version: 0.0.0
     peerDependencies:
       react: ^19.0.0
@@ -4724,7 +4724,7 @@ snapshots:
     dependencies:
       lru-cache: 6.0.0
 
-  html-blazing-popovers@https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/e390170ec45576c549df1ba08fe5bfffe25f643e(react@19.3.1)(svelte@5.57.3(@typescript-eslint/types@8.72.0)):
+  html-blazing-popovers@https://codeload.github.com/raythurnvoid/html-blazing-popovers/tar.gz/0835e970072d621a3547c45894925a81783b1ff9(react@19.3.1)(svelte@5.57.3(@typescript-eslint/types@8.72.0)):
     optionalDependencies:
       react: 19.3.1
       svelte: 5.57.3(@typescript-eslint/types@8.72.0)

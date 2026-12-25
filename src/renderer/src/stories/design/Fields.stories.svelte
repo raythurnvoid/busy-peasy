@@ -8,17 +8,16 @@
   const fields = rules
     .filter(
       ({ selector, values }) =>
-        /\b(input|select|textarea)\b/.test(selector) && (values.border ?? '0') !== '0'
+        /\b(input|textarea)\b/.test(selector) && (values.border ?? '0') !== '0'
     )
     .map((rule) => {
-      const tag = rule.selector.includes('input') ? 'input' : 'select'
-      const parts = rule.selector.split(', ').filter((part) => part.endsWith(tag))
+      const parts = rule.selector.split(', ').filter((part) => part.endsWith('input'))
       // A component can write the width or the space of the same field in another rule.
       const all = rules.filter(
         ({ file, selector }) =>
           file === rule.file && selector.split(', ').some((part) => parts.includes(part))
       )
-      return { ...rule, tag, values: Object.assign({}, ...all.map(({ values }) => values)) }
+      return { ...rule, values: Object.assign({}, ...all.map(({ values }) => values)) }
     })
   const states = ['', 'input:disabled', "input[aria-invalid='true']"]
 </script>
@@ -26,7 +25,7 @@
 <Story name="Fields">
   <DesignPage
     title="Fields"
-    intro="There is no shared class for a field. Each component writes its own CSS. This page takes the CSS out of each file and puts it on an example. Fields with no border are not here: the titles in QuickCreate and EventDialog, and the search in App."
+    intro="There is no shared class for a field. Each component writes its own CSS. This page takes the CSS out of each file and puts it on an example. Fields with no border are not here: the titles in QuickCreate and EventDialog, and the search in App. Dropdowns have their own page: SelectField."
   >
     <table>
       <thead>
@@ -44,13 +43,7 @@
               {@const style = [rule, ...own].map(styleOf).join(';')}
               {@const disabled = state === 'input:disabled'}
               <td>
-                {#if rule.tag === 'input'}
-                  <input {style} value="Lunch" aria-label={rule.file} {disabled} />
-                {:else}
-                  <select {style} aria-label={rule.file} {disabled}>
-                    <option>Lunch</option>
-                  </select>
-                {/if}
+                <input {style} value="Lunch" aria-label={rule.file} {disabled} />
               </td>
             {/each}
             <td><code>{rule.values.height ?? 'not set'}</code></td>

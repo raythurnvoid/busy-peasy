@@ -5,6 +5,7 @@
   import { formats } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, fromDateKey } from '../lib/time'
+  import SelectField from './SelectField.svelte'
 
   // Opens on a click in empty grid space. Enter saves; "More options" moves to the full dialog.
   let {
@@ -67,11 +68,11 @@
     >
       <input class="title" placeholder="Add title" aria-label="Title" bind:value={draft.title} />
       <div class="when">{when}</div>
-      <select aria-label="Calendar" bind:value={draft.calendarId}>
-        {#each calendars as calendar (calendar.id)}
-          <option value={calendar.id}>{calendar.name}</option>
-        {/each}
-      </select>
+      <SelectField
+        label="Calendar"
+        bind:value={draft.calendarId}
+        options={calendars.map(({ id, name }) => ({ value: id, label: name }))}
+      />
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="buttons">
         <button type="button" class="text-btn" onclick={onmore}>More options</button>
@@ -108,13 +109,8 @@
     color: var(--on-surface-variant);
   }
 
-  select {
+  form :global(.select) {
     padding: 0.375rem 0.5rem;
-    border: 1px solid var(--outline);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: inherit;
-    font: inherit;
   }
 
   .error {

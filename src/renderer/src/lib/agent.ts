@@ -23,7 +23,6 @@ const CONTROLS = [
   'button',
   'a[href]',
   'input:not([type="hidden"])',
-  'select',
   'textarea',
   '[role="button"]',
   '[role="link"]',
@@ -43,10 +42,10 @@ let last: HTMLElement[] = []
 
 const clean = (text: string | null | undefined): string => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME)
 
-// A <label> around its field: without the field, so a select's options are not in the name.
+// A <label> around its field: without the field.
 function labelText(label: HTMLLabelElement): string {
   const copy = label.cloneNode(true) as HTMLElement
-  for (const field of copy.querySelectorAll('select, textarea, input')) field.remove()
+  for (const field of copy.querySelectorAll('textarea, input')) field.remove()
   return copy.textContent ?? ''
 }
 
@@ -58,7 +57,7 @@ function nameOf(el: HTMLElement): string {
   if (label) return clean(label)
   const labels = (el as HTMLInputElement).labels
   if (labels?.length) return clean([...labels].map(labelText).join(' '))
-  const own = el instanceof HTMLInputElement || el instanceof HTMLSelectElement ? '' : clean(el.textContent)
+  const own = el instanceof HTMLInputElement ? '' : clean(el.textContent)
   return own || clean(el.getAttribute('placeholder'))
 }
 
@@ -67,7 +66,6 @@ function roleOf(el: HTMLElement): string {
   if (role) return role
   if (el instanceof HTMLButtonElement) return 'button'
   if (el instanceof HTMLAnchorElement) return 'link'
-  if (el instanceof HTMLSelectElement) return 'combobox'
   if (el instanceof HTMLInputElement) {
     if (el.type === 'checkbox' || el.type === 'radio') return el.type
     return el.type === 'button' || el.type === 'submit' ? 'button' : 'textbox'
@@ -117,7 +115,7 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
       const control: Control = { ref, role: roleOf(el), name: nameOf(el), group: groupOf(el) }
       if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) control.checked = el.checked
       else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) control.value = el.value
-      else if (el instanceof HTMLSelectElement) control.value = el.selectedOptions[0]?.text ?? ''
+      else if (control.role === 'combobox') control.value = clean(el.textContent)
       control.checked ??= state(el, 'aria-checked')
       control.pressed = state(el, 'aria-pressed')
       control.selected = state(el, 'aria-selected')
@@ -167,11 +165,16 @@ export async function fill(target: { ref?: unknown; name?: unknown; value?: unkn
     if (el.checked !== (value === 'true')) el.click()
     return after()
   }
-  if (el instanceof HTMLSelectElement) {
-    const option = [...el.options].find((o) => o.value === value || clean(o.text).toLowerCase() === value.toLowerCase())
-    if (!option) throw new Error(`No option "${value}". Options: ${[...el.options].map((o) => clean(o.text)).join(', ')}`)
-    el.value = option.value
-  } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+  if (el instanceof HTMLButtonElement && roleOf(el) === 'combobox') {
+    // Its list stays in the page while it is closed (SelectField).
+    const options = [...document.getElementById(el.getAttribute('aria-controls')!)!.querySelectorAll<HTMLElement>('[role="option"]')]
+    const option = options.find((o) => o.dataset.value === value || clean(o.textContent).toLowerCase() === value.toLowerCase())
+    if (!option) throw new Error(`No option "${value}". Options: ${options.map((o) => clean(o.textContent)).join(', ')}`)
+    el.focus()
+    option.click()
+    return after()
+  }
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     el.value = value
   } else {
     throw new Error('This control is not a field.')

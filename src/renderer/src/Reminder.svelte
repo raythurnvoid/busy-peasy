@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import SelectField from './components/SelectField.svelte'
   import type { Reminder, ReminderAction, Reminders } from '../../shared/api'
   import { SNOOZE_CHOICES, beforeStart } from '../../shared/reminders'
   import { formats, loadSettings } from './lib/settings.svelte'
@@ -41,7 +42,7 @@
     if (refocus === null) return
     await tick()
     const rows = document.querySelectorAll('.alert-row, .heads-up-row')
-    rows[Math.min(refocus, rows.length - 1)]?.querySelector<HTMLElement>('button, select')?.focus()
+    rows[Math.min(refocus, rows.length - 1)]?.querySelector('button')?.focus()
     refocus = null
   }
 
@@ -193,12 +194,14 @@
         </button>
         <div class="buttons">
           {#if r.joinUrl}<button class="filled-btn" aria-label="Join {name(r)}" onclick={() => act(r, 'join')}>Join</button>{/if}
-          <select aria-label="Snooze {name(r)} for" onchange={(e) => (picked[r.eventId] = Number(e.currentTarget.value))}>
-            {#if early(r)}<option value="0" selected={choice(r) === 0}>1 min before start</option>{/if}
-            {#each SNOOZE_CHOICES.filter((m) => m > 0) as minutes (minutes)}
-              <option value={String(minutes)} selected={choice(r) === minutes}>{minutes === 60 ? '1 hour' : `${minutes} minutes`}</option>
-            {/each}
-          </select>
+          <SelectField
+            label="Snooze {name(r)} for"
+            bind:value={() => choice(r), (minutes) => (picked[r.eventId] = minutes)}
+            options={SNOOZE_CHOICES.filter((m) => m > 0 || early(r)).map((m) => ({
+              value: m,
+              label: m === 0 ? '1 min before start' : m === 60 ? '1 hour' : `${m} minutes`
+            }))}
+          />
           <button class="pill-btn" aria-label="Snooze {name(r)}" onclick={() => act(r, 'snooze', choice(r))}>Snooze</button>
           <button class="pill-btn" aria-label="Dismiss {name(r)}" onclick={() => act(r, 'dismiss')}>Dismiss</button>
         </div>
@@ -498,16 +501,22 @@
     height: 2.25rem;
   }
 
-  .buttons select {
+  .buttons :global(.select) {
     /* Fits the longest text, so Dismiss never moves to the place of Snooze. */
     min-width: 9.5rem;
     height: 2.25rem;
     padding: 0 0.75rem;
-    border: 1px solid var(--outline);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: inherit;
-    font: inherit;
+  }
+
+  /* The window has just the room above the field for its 6 rows. */
+  :global(.list-card) {
+    max-height: none;
+    padding: 0;
+  }
+
+  :global(.list-card [role='option']) {
+    min-height: 1.5rem;
+    padding-block: 0;
   }
 
   @media (forced-colors: active) {

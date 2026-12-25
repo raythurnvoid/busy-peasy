@@ -73,15 +73,15 @@
     <!-- Visible labels, like Google's, so two equal boxes say which is which. -->
     <div class="field">
       <span>Event start time zone</span>
-      <ZonePicker bind:this={startField} id="zone-start" label="Event start time zone" bind:value={start} {at} {city} />
+      <ZonePicker bind:this={startField} label="Event start time zone" bind:value={start} {at} {city} />
     </div>
     <!-- Off: the end follows the start. -->
     <div class="field">
       <span>Event end time zone</span>
       {#if separate}
-        <ZonePicker id="zone-end" label="Event end time zone" bind:value={end} at={endAt} {city} />
+        <ZonePicker label="Event end time zone" bind:value={end} at={endAt} {city} />
       {:else}
-        <ZonePicker id="zone-end" label="Event end time zone" value={start} at={endAt} {city} disabled />
+        <ZonePicker label="Event end time zone" value={start} at={endAt} {city} disabled />
       {/if}
     </div>
     <button

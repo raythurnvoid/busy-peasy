@@ -9,8 +9,9 @@
 
 <script lang="ts">
   import { tick } from 'svelte'
+  import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider } from 'html-blazing-popovers/svelte/combobox'
   import type { Guest } from '../../../shared/api'
-  import { MAX_GUESTS, parseGuests, pickedSuggestion } from '../../../shared/events'
+  import { MAX_GUESTS, isEmail, parseGuests } from '../../../shared/events'
   import { hiddenEmail, tip } from '../lib/tip'
 
   // The guest field and the guest list of the edit dialog, like Google's: type or paste addresses, pick a suggestion,
@@ -36,14 +37,11 @@
 
   let text = $state('')
   let invalid = $state(false)
-  let field: HTMLInputElement | undefined = $state()
+  let field: HTMLInputElement | undefined
   let list: HTMLUListElement | undefined = $state()
   // People seen in the account's events, read when the field first gets focus. Local, so it works offline.
   let people = $state<{ accountId: number; list: Pick<Guest, 'email' | 'name'>[] } | null>(null)
   let listOpen = $state(false)
-  let active = $state(0)
-  // The user moved in the list with the arrow keys.
-  let moved = $state(false)
 
   const matches = $derived.by(() => {
     const typed = text.trim().toLowerCase()
@@ -53,14 +51,8 @@
       .filter((p) => !taken.includes(p.email) && (p.email.includes(typed) || !!p.name?.toLowerCase().includes(typed)))
       .slice(0, 5)
   })
-  // The row Enter takes, or -1: then Enter adds the typed text.
-  const picked = $derived(pickedSuggestion(text, matches.length, Math.min(active, matches.length - 1), moved))
-
-  // Keep the row Enter takes in view while the keys move it.
-  $effect(() => {
-    const row = picked
-    void tick().then(() => document.getElementById(`guest-suggestion-${row}`)?.scrollIntoView({ block: 'nearest' }))
-  })
+  // An address typed in full marks no row: a known longer address must not win.
+  const marksFirst = $derived(!isEmail(text.trim()))
 
   async function loadPeople(): Promise<void> {
     const id = accountId
@@ -93,21 +85,11 @@
   }
 
   function onkey(e: KeyboardEvent): void {
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && matches.length > 0) {
-      e.preventDefault()
-      // With no row active (an address typed in full), the first key only marks the first row.
-      if (picked >= 0) active = (picked + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length
-      moved = true
-    } else if (e.key === 'Enter') {
-      // Enter adds guests here, like Google; it never saves the event.
-      e.preventDefault()
-      add(picked >= 0 ? matches[picked].email : text)
-    } else if (e.key === 'Escape' && matches.length > 0) {
-      // Closes only the list. The next Esc is the dialog's.
-      e.preventDefault()
-      e.stopPropagation()
-      listOpen = false
-    }
+    // The list already took the marked row.
+    if (e.key !== 'Enter' || e.defaultPrevented) return
+    // Enter adds guests here, like Google; it never saves the event.
+    e.preventDefault()
+    add(marksFirst && matches.length > 0 ? matches[0].email : text)
   }
 
   function remove(i: number): void {
@@ -127,28 +109,28 @@
 
 <section class="guests" aria-labelledby="guests-title">
   <h3 id="guests-title">Guests</h3>
-  <div class="combo">
-    <input
-      bind:this={field}
-      bind:value={text}
-      role="combobox"
+  <ComboboxProvider
+    value={text}
+    setValue={(value) => {
+      text = value
+      invalid = false
+    }}
+    open={matches.length > 0}
+    setOpen={(open) => (listOpen = open)}
+    compositeElementInFocusOrder={false}
+  >
+    <Combobox
+      {@attach (el) => {
+        field = el
+      }}
+      autoSelect={marksFirst}
+      showOnClick={false}
       aria-label="Guests"
       placeholder="Add guests"
-      autocomplete="off"
-      aria-autocomplete="list"
-      aria-expanded={matches.length > 0}
-      aria-controls="guest-suggestions"
-      aria-activedescendant={picked >= 0 ? `guest-suggestion-${picked}` : undefined}
       aria-invalid={invalid}
       aria-describedby={invalid ? 'guest-invalid' : undefined}
       disabled={guests.length >= MAX_GUESTS}
       onfocus={loadPeople}
-      oninput={() => {
-        listOpen = true
-        active = 0
-        moved = false
-        invalid = false
-      }}
       onblur={() => (listOpen = false)}
       onkeydown={onkey}
       onpaste={(e) => {
@@ -159,36 +141,19 @@
         add(`${text},${pasted}`)
       }}
     />
-    {#if matches.length > 0}
-      <!-- The focus stays in the field: Tab does not stop at a list that scrolls, and a press does not take it. -->
-      <ul
-        id="guest-suggestions"
-        class="suggestions"
-        role="listbox"
-        aria-label="Suggestions"
-        tabindex="-1"
-        onpointerdown={(e) => e.preventDefault()}
-      >
-        {#each matches as person, i (person.email)}
-          <!-- The keys work in the field (aria-activedescendant). -->
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <li
-            id="guest-suggestion-{i}"
-            role="option"
-            aria-selected={i === picked}
-            onclick={() => add(person.email)}
-          >
-            {@render avatar(person)}
-            <span class="who">
-              <!-- Outlook often stores the address as the name: show it once. -->
-              {#if person.name && person.name.toLowerCase() !== person.email}<span>{person.name}</span>{/if}
-              <span class="sub">{person.email}</span>
-            </span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
+    <ComboboxPopover gutter={4} sameWidth class="list-card pz-panel" aria-label="Suggestions">
+      {#each matches as person, i (person.email)}
+        <ComboboxItem data-autofocus={marksFirst && i === 0} onclick={() => add(person.email)}>
+          {@render avatar(person)}
+          <span class="who">
+            <!-- Outlook often stores the address as the name: show it once. -->
+            {#if person.name && person.name.toLowerCase() !== person.email}<span>{person.name}</span>{/if}
+            <span class="sub">{person.email}</span>
+          </span>
+        </ComboboxItem>
+      {/each}
+    </ComboboxPopover>
+  </ComboboxProvider>
   {#if invalid}<p id="guest-invalid" class="field-error" role="alert">Invalid email address.</p>{/if}
   {#if guests.length >= MAX_GUESTS}<p class="note">You can add up to {MAX_GUESTS} guests.</p>{/if}
   {#if guests.length > 0}
@@ -250,14 +215,7 @@
     gap: 0.25rem;
   }
 
-  .combo {
-    anchor-scope: --guests;
-    display: flex;
-    flex-direction: column;
-  }
-
-  input {
-    anchor-name: --guests;
+  .guests > :global(input) {
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
@@ -266,52 +224,22 @@
     font: inherit;
   }
 
-  input[aria-invalid='true'] {
+  .guests > :global(input[aria-invalid='true']) {
     border-color: var(--error);
     box-shadow: inset 0 -2px 0 var(--error);
   }
 
-  .suggestions,
   .guest-list {
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  .suggestions {
-    position: fixed;
-    position-anchor: --guests;
-    top: anchor(bottom);
-    left: anchor(left);
-    width: anchor-size(width);
-    /* No room below: above the field. */
-    position-try-fallbacks: flip-block;
-    z-index: 1;
-    /* Small windows: the list must stay on screen. */
-    max-height: min(16rem, 40vh);
-    padding: 0.5rem 0;
-    overflow-y: auto;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--surface);
-    box-shadow: var(--shadow-float);
-  }
-
-  .suggestions li,
   .guest {
     display: flex;
     align-items: center;
     gap: 0.75rem;
     min-height: 2.5rem;
-  }
-
-  .suggestions li {
-    padding: 0.25rem 1rem;
-    cursor: pointer;
-  }
-
-  .suggestions li[aria-selected='true'] {
-    background: var(--hover);
   }
 
   .avatar {
@@ -376,19 +304,6 @@
   @media (hover: none) {
     .row-btn {
       opacity: 1;
-    }
-  }
-
-  @media (forced-colors: active) {
-    .suggestions {
-      border: 1px solid CanvasText;
-    }
-
-    /* The background is dropped in forced colors, so the row Enter takes needs the system mark, like EventPopover. */
-    .suggestions li[aria-selected='true'] {
-      background: Highlight;
-      color: HighlightText;
-      forced-color-adjust: none;
     }
   }
 </style>

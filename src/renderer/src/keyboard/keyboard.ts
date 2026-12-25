@@ -142,7 +142,7 @@ describe('time zone field', () => {
         text: el.value,
         selected: el.value !== '' && el.selectionStart === 0 && el.selectionEnd === el.value.length,
         open: el.ariaExpanded === 'true',
-        row: document.querySelector('[role=option][aria-selected=true] span')?.textContent
+        row: document.querySelector('[data-active-item] .names span')?.textContent
       }
     })
   const openField = async (options?: Parameters<typeof open>[0]): Promise<void> => {
@@ -168,7 +168,7 @@ describe('time zone field', () => {
     await openField()
     await press(...'tok')
     await expect.poll(field).toMatchObject({ text: 'tok', open: true, row: JAPAN })
-    const rows = await count('[role=option]')
+    const rows = await count(`${START} [role=option]`)
     // From the first row to the last one and back.
     await press('ArrowUp')
     await expect.poll(async () => (await field()).row).not.toBe(JAPAN)
@@ -216,20 +216,21 @@ describe('time zone field', () => {
     await openField({ width: 720, height: 480 })
     await click('label', 'Use separate start and end time zones')
     await click('[aria-label="Event end time zone"]')
-    await expect.poll(() => count('[role=option]')).toBeGreaterThan(5)
-    const space = await read(() => {
-      const { top, bottom } = document.querySelector('[role=listbox]')!.getBoundingClientRect()
+    const LIST = '[role=listbox][aria-label="Event end time zone"]'
+    await expect.poll(() => count(`${LIST} [role=option]`)).toBeGreaterThan(5)
+    const space = await read((list) => {
+      const { top, bottom } = document.querySelector(list)!.getBoundingClientRect()
       return Math.min(top, innerHeight - bottom)
-    })
+    }, LIST)
     expect(space).toBeGreaterThanOrEqual(0)
   })
 
   it('shows the country of the marked row in high contrast', async () => {
     await openField({ highContrast: true })
     await press('ArrowDown')
-    await expect.poll(() => count('[aria-selected=true] .sub')).toBe(1)
+    await expect.poll(() => count('[data-active-item] .sub')).toBe(1)
     const [name, country] = await read(() =>
-      [...document.querySelectorAll('[aria-selected=true] span')].map(
+      [...document.querySelectorAll('[data-active-item] .names span')].map(
         (el) => getComputedStyle(el).color
       )
     )
@@ -238,6 +239,7 @@ describe('time zone field', () => {
 })
 
 describe('guest field', () => {
+  const LIST = '[role=listbox][aria-label=Suggestions]'
   beforeEach(async () => {
     await open({ width: 720, height: 480 })
     await read(() => {
@@ -249,14 +251,14 @@ describe('guest field', () => {
     // Here the list has the least room above and below the field.
     await read(() => document.activeElement!.scrollIntoView({ block: 'center' }))
     await press('e')
-    await expect.poll(() => count('#guest-suggestions li')).toBe(5)
+    await expect.poll(() => count(`${LIST} [role=option]`)).toBe(5)
   })
 
   it('shows its whole list and the row that Enter takes in a small window', async () => {
     const seen = (): Promise<{ list?: boolean; row?: boolean; name?: string }> =>
-      read(() => {
-        const list = document.querySelector('#guest-suggestions')
-        const row = document.querySelector('#guest-suggestions [aria-selected=true]')
+      read((selector) => {
+        const list = document.querySelector(selector)
+        const row = list?.querySelector('[data-active-item]')
         const [listSeen, rowSeen] = [list, row].map((el) => {
           const { x = 0, top = 0, bottom = 0 } = el?.getBoundingClientRect() ?? {}
           return [top + 2, bottom - 2].every((y) =>
@@ -265,7 +267,7 @@ describe('guest field', () => {
         })
         const name = row?.querySelector('.who span')?.textContent
         return { list: listSeen, row: rowSeen, name }
-      })
+      }, LIST)
     await expect.poll(seen).toEqual({ list: true, row: true, name: 'Guest 1' })
     await press('ArrowUp')
     await expect.poll(seen).toEqual({ list: true, row: true, name: 'Guest 5' })
@@ -279,36 +281,44 @@ describe('guest field', () => {
   })
 
   it('keeps the focus when the mouse uses its list', async () => {
-    const scrollBar = await read(() => {
-      const { right, top } = document.querySelector('#guest-suggestions')!.getBoundingClientRect()
+    const scrollBar = await read((list) => {
+      const { right, top } = document.querySelector(list)!.getBoundingClientRect()
       return { x: right - 6, y: top + 60 }
-    })
+    }, LIST)
     await clickAt(scrollBar)
     await nextFrame()
-    expect(await count('#guest-suggestions li')).toBe(5)
-    await click('#guest-suggestions li', 'Guest 1')
+    expect(await count(`${LIST} [role=option]`)).toBe(5)
+    await click(`${LIST} [role=option]`, 'Guest 1')
     await expect.poll(() => count('[aria-label^="Remove guest1@"]')).toBe(1)
     expect(await focus()).toBe('Guests')
+  })
+
+  it('adds an address typed in full, not a longer known one', async () => {
+    await press('Backspace', ...'guest1@example.co')
+    await expect.poll(() => count(`${LIST} [role=option]`)).toBe(1)
+    await press('Enter')
+    await expect.poll(() => count('[aria-label="Remove guest1@example.co from guest list"]')).toBe(1)
   })
 })
 
 const select = (selector: string): Promise<{ value?: string; open?: boolean }> =>
   read((selector) => {
-    const el = document.querySelector<HTMLSelectElement>(selector)
-    return { value: el?.selectedOptions[0].textContent.trim(), open: el?.matches(':open') }
+    const el = document.querySelector(selector)
+    const list = document.getElementById(el?.getAttribute('aria-controls') ?? '')
+    return { value: el?.textContent.trim(), open: list?.checkVisibility() }
   }, selector)
 
 describe('selects', () => {
   it.each([
     ['the event dialog', '[aria-label="Reminder 1 unit"]', () => press('c')],
     ['the small form', '[aria-label=Calendar]', () => clickAt(FREE_TIME)],
-    ['Settings', 'dialog .field select', () => click('button', 'Settings')],
+    ['Settings', 'dialog .field .select', () => click('button', 'Settings')],
     [
       'the custom repeat',
       '[aria-label=Frequency]',
       async () => {
         await press('c')
-        await expect.poll(() => count('[aria-label=Recurrence]')).toBe(1)
+        await expect.poll(() => count('[aria-label=Recurrence]')).toBeGreaterThan(0)
         await read(() => document.querySelector<HTMLElement>('[aria-label=Recurrence]')!.focus())
         await press('ArrowDown', 'End', 'Enter')
       }
@@ -336,7 +346,7 @@ describe('selects', () => {
 
   it.each([
     ['the event dialog', '[aria-label="Reminder 1 unit"]', () => press('c')],
-    ['Settings', 'dialog .field select', () => click('button', 'Settings')]
+    ['Settings', 'dialog .field .select', () => click('button', 'Settings')]
   ])('of %s let Ctrl+S save only when they are closed', async (_, selector, show) => {
     await open()
     await show()
@@ -352,9 +362,55 @@ describe('selects', () => {
   })
 })
 
+it('a press outside the calendars of the small form closes only the list', async () => {
+  const CALENDAR = '.select[aria-label=Calendar]'
+  await open()
+  await clickAt(FREE_TIME)
+  await click(CALENDAR)
+  await expect.poll(() => select(CALENDAR)).toMatchObject({ open: true })
+  await clickAt(OUTSIDE)
+  await expect.poll(() => select(CALENDAR)).toMatchObject({ open: false })
+  expect(await count(SMALL_FORM)).toBe(1)
+  expect(await focus()).toBe('Calendar')
+  await clickAt(OUTSIDE)
+  await expect.poll(() => count(SMALL_FORM)).toBe(0)
+})
+
+it('the snooze list of a small alarm shows all its rows', async () => {
+  await open({ width: 520, height: 216, hash: '#reminder=alert' })
+  await click('.select')
+  const seen = (): Promise<boolean[]> =>
+    read(() =>
+      [...document.querySelectorAll('[role=option]')].map((row) => {
+        const { x, top, bottom } = row.getBoundingClientRect()
+        return [top + 2, bottom - 2].every((y) => row.contains(document.elementFromPoint(x + 9, y)))
+      })
+    )
+  await expect.poll(seen).toEqual([true, true, true, true, true, true])
+})
+
+it('an agent fills a closed select by its text, and sees only the lists that are open', async () => {
+  await open()
+  await press('c')
+  await expect.poll(() => count('[aria-label="Reminder 1 unit"]')).toBeGreaterThan(0)
+  type Screen = { controls: { role: string; name: string; value?: string }[] }
+  const agent = (name: string, args: object): Promise<Screen> =>
+    read((name, args) => window.agent(name, args) as Promise<Screen>, name, args)
+  const { controls } = await agent('fill', { name: 'Calendar', value: 'family · ANNA@example.com' })
+  expect(controls.filter(({ role }) => role === 'option')).toEqual([])
+  expect(controls.find(({ name }) => name === 'Calendar')).toMatchObject({
+    role: 'combobox',
+    value: 'Family · anna@example.com'
+  })
+  await expect(agent('fill', { name: 'Reminder 1 unit', value: 'year' })).rejects.toThrow(
+    'No option "year". Options: minutes, hours, days, weeks'
+  )
+})
+
 describe('selects of the event dialog', () => {
-  const CALENDAR = '.repeat-row + .field select'
-  const REPEAT = '[aria-label=Recurrence]'
+  const CALENDAR = '.repeat-row + .field .select'
+  const REPEAT = '.select[aria-label=Recurrence]'
+  const COLOR = '.field:has(.dot) .select'
   const openDialog = async (
     selector: string,
     options?: Parameters<typeof open>[0]
@@ -378,6 +434,19 @@ describe('selects of the event dialog', () => {
       .toEqual({ value: 'Family · anna@example.com', open: false })
   })
 
+  it('takes the focus with a click on the label, and no key changes a closed field', async () => {
+    await openDialog(CALENDAR)
+    await press('Tab')
+    await click('.repeat-row + .field div', 'Calendar')
+    for (const key of ['f', 'Home', 'End', 'PageDown', 'ArrowLeft', 'ArrowRight']) {
+      await press(key)
+      await nextFrame()
+      expect(await select(CALENDAR), key).toEqual({ value: 'anna@example.com', open: false })
+    }
+    await press('ArrowDown')
+    await expect.poll(() => select(CALENDAR)).toMatchObject({ open: true })
+  })
+
   it('opens the repeat rules with Down, and "Custom..." only with Enter', async () => {
     await openDialog(REPEAT)
     await press('ArrowDown')
@@ -389,11 +458,11 @@ describe('selects of the event dialog', () => {
   })
 
   it('shows the colors in high contrast', async () => {
-    await openDialog('select.colors', { highContrast: true })
+    await openDialog(COLOR, { highContrast: true })
     await press('ArrowDown')
-    await expect.poll(() => select('select.colors')).toMatchObject({ open: true })
+    await expect.poll(() => select(COLOR)).toMatchObject({ open: true })
     const colors = await read(() =>
-      [...document.querySelectorAll('.colors option .dot:not(.ring)')].map(
+      [...document.querySelectorAll('[role=option] .dot:not(.ring)')].map(
         (el) => getComputedStyle(el).backgroundColor
       )
     )

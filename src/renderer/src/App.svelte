@@ -936,7 +936,7 @@
   function onKey(e: KeyboardEvent): void {
     if (e.metaKey || e.altKey || e.defaultPrevented) return
     const target = e.target as HTMLElement
-    if (target.closest('input, textarea, select, [contenteditable]')) return
+    if (target.closest('input, textarea, [contenteditable]')) return
     // Keys never act behind a modal dialog: all are native <dialog>s that exist only while open. Quick create (a
     // popover) stops the Ctrl keys too.
     if (draft || document.querySelector('dialog[open]')) return

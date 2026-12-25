@@ -18,6 +18,7 @@ export const rules: Rule[] = files.flatMap(({ name, text }) => {
   const found = css
     .replace(/\/\*.*?\*\//gs, '')
     .replace(/\s+/g, ' ')
+    .replace(/:global\(([^)]*(?:\([^)]*\))?[^)]*)\)/g, '$1')
     .matchAll(/(?:(@media[^{]+)\{)? ?([^{};]+)\{([^{}]*)\}/g)
   return [...found].map(([, media = '', selector, body]) => ({
     file: name,

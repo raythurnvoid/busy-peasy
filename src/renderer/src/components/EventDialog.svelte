@@ -13,6 +13,7 @@
   import ReminderList from './ReminderList.svelte'
   import RepeatDialog from './RepeatDialog.svelte'
   import ScopeDialog from './ScopeDialog.svelte'
+  import SelectField from './SelectField.svelte'
   import SendUpdates from './SendUpdates.svelte'
   import ZoneDialog from './ZoneDialog.svelte'
 
@@ -311,6 +312,8 @@
   })
   const repeatIndex = $derived(repeatOptions.findIndex((p) => sameRepeat(p.repeat, form.repeat)))
   let repeatOpen = $state(false)
+  // The "Custom..." row of the repeat select. It is no rule: it opens RepeatDialog.
+  const CUSTOM = 'custom'
   // The user's own series: App passes its rule (null: it did not load). Invites change this event only.
   const ownSeries = $derived(recurring && series !== undefined)
   const showRepeat = $derived(!viewOnly && (!editing || ownSeries))
@@ -450,7 +453,7 @@
   $effect(() => {
     dialog?.showModal()
     // Chromium would focus the scroll box first: focus the first field instead.
-    dialog?.querySelector<HTMLElement>('.body :is(input, select, textarea, button):not(:disabled)')?.focus()
+    dialog?.querySelector<HTMLElement>('.body :is(input, textarea, button):not(:disabled)')?.focus()
   })
 </script>
 
@@ -483,7 +486,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       // Not with a list open: its marked row is not the value yet.
-      if (!dialog?.querySelector('select:open')) dialog?.querySelector('form')?.requestSubmit()
+      if (!dialog?.querySelector('button[aria-expanded=true]')) dialog?.querySelector('form')?.requestSubmit()
     }
   }}
 >
@@ -556,55 +559,59 @@
             <p class="note">Could not load the repeat rule.</p>
           {:else if showRepeat && editing && !series?.repeat}
             <!-- Like the popover: a rule the app cannot read cannot change here. -->
-            <select aria-label="Recurrence" disabled>
-              <option>Repeating event</option>
-            </select>
+            <SelectField label="Recurrence" value="" options={[{ value: '', label: 'Repeating event' }]} disabled />
           {:else if showRepeat}
-            <select
-              aria-label="Recurrence"
-              value={String(repeatIndex)}
-              onchange={(e) => {
-                const value = e.currentTarget.value
-                if (value === 'custom') {
-                  // The select shows the rule until the dialog gives a new one.
-                  e.currentTarget.value = String(repeatIndex)
-                  repeatOpen = true
-                } else {
-                  form.repeat = repeatOptions[Number(value)].repeat
+            <SelectField
+              label="Recurrence"
+              bind:value={
+                () => repeatIndex,
+                (value) => {
+                  // The field shows the rule until the dialog gives a new one.
+                  if (value === CUSTOM) repeatOpen = true
+                  else form.repeat = repeatOptions[value].repeat
                 }
-              }}
-            >
-              {#each repeatOptions as option, i (i)}
-                <option value={String(i)}>{option.label}</option>
-              {/each}
-              <option value="custom">Custom...</option>
-            </select>
+              }
+              options={[
+                ...repeatOptions.map(({ label }, value) => ({ value, label })),
+                { value: CUSTOM, label: 'Custom...' }
+              ]}
+            />
           {/if}
         </div>
 
         {#if !editing}
-          <label class="field">
-            <span>Calendar</span>
-            <select bind:value={form.calendarId} onchange={calendarChanged}>
-              {#each calendars as calendar (calendar.id)}
-                <option value={calendar.id}>{calendar.name}</option>
-              {/each}
-            </select>
-          </label>
+          <div class="field">
+            <SelectField
+              label="Calendar"
+              showLabel
+              bind:value={
+                () => form.calendarId,
+                (id) => {
+                  form.calendarId = id
+                  calendarChanged()
+                }
+              }
+              options={calendars.map(({ id, name }) => ({ value: id, label: name }))}
+            />
+          </div>
         {/if}
 
         {#if calendar && calendar.colors.length > 0}
-          <!-- A select that shows each color next to its name (Chromium's customizable select), not a second grid. -->
-          <label class="field">
-            <span>Color</span>
-            <select class="colors" bind:value={form.colorKey} aria-describedby={colorHint ? 'color-hint' : undefined}>
-              <button type="button"><selectedcontent></selectedcontent></button>
-              <option value={null}><span class="dot ring" style:--c={calendar.color}></span>Default</option>
-              {#each calendar.colors as color (color.key)}
-                <option value={color.key}><span class="dot" style:--c={color.color}></span>{color.name}</option>
-              {/each}
-            </select>
-          </label>
+          <!-- Each color next to its name, not a second grid. -->
+          <div class="field">
+            <SelectField
+              label="Color"
+              showLabel
+              bind:value={form.colorKey}
+              options={[{ value: null, label: 'Default' }, ...calendar.colors.map(({ key, name }) => ({ value: key, label: name }))]}
+              aria-describedby={colorHint ? 'color-hint' : undefined}
+            >
+              {#snippet icon(key)}
+                {@const color = calendar.colors.find((c) => c.key === key)}
+                <span class="dot" class:ring={!color} style:--c={(color ?? calendar).color}></span>
+              {/snippet}
+            </SelectField>
+          </div>
           {#if colorHint}<p id="color-hint" class="note">Sign in again to see all event colors.</p>{/if}
         {/if}
 
@@ -818,8 +825,12 @@
     border: 0;
   }
 
+  .repeat-row > :global(.select),
+  .field > :global(.select) {
+    padding: 0.5rem 0.75rem;
+  }
+
   input,
-  select,
   textarea {
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--outline);
@@ -884,13 +895,6 @@
 
   textarea {
     resize: vertical;
-  }
-
-  .colors option,
-  .colors selectedcontent {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
   }
 
   .dot {

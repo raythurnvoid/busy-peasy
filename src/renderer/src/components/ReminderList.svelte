@@ -10,6 +10,7 @@
   import { formats } from '../lib/settings.svelte'
   import { REMINDER_UNITS, allDayReminderText, reminderUnit } from '../lib/time'
   import { tip } from '../lib/tip'
+  import SelectField from './SelectField.svelte'
 
   // Edits a list of reminders, like Google Calendar's notifications: [type] [number] [unit] before.
   // All-day events, like Google: [type] [number] [days|weeks] before at [time].
@@ -80,14 +81,14 @@
         : { amount: 10, unit: 1, time: '', alarm: false }
     )
     await tick()
-    const types = list.querySelectorAll<HTMLSelectElement>('.reminder select:first-child')
+    const types = list.querySelectorAll<HTMLElement>('.reminder .select:first-child')
     types[rows.length - 1].focus()
   }
 
   async function remove(i: number): Promise<void> {
     rows.splice(i, 1)
     await tick()
-    const buttons = list.querySelectorAll<HTMLButtonElement>('.reminder button')
+    const buttons = list.querySelectorAll<HTMLButtonElement>('.reminder .icon-btn')
     const next = buttons[i] ?? buttons[i - 1] ?? list.querySelector<HTMLButtonElement>('.add')
     next?.focus()
   }
@@ -121,10 +122,14 @@
       role={allDay ? 'group' : undefined}
       aria-label={allDay ? allDayReminderText(minutesOf(row), formats.time) : undefined}
     >
-      <select aria-label="Reminder {i + 1} type" bind:value={row.alarm}>
-        <option value={false}>Notification</option>
-        <option value={true}>Alarm</option>
-      </select>
+      <SelectField
+        label="Reminder {i + 1} type"
+        bind:value={row.alarm}
+        options={[
+          { value: false, label: 'Notification' },
+          { value: true, label: 'Alarm' }
+        ]}
+      />
       <input
         type="number"
         aria-label={allDay ? `Reminder ${i + 1} days or weeks before` : `Reminder ${i + 1} time`}
@@ -134,20 +139,21 @@
         required
         bind:value={row.amount}
       />
-      <select aria-label="Reminder {i + 1} unit" bind:value={row.unit}>
-        {#each units as unit (unit.minutes)}
-          <option value={unit.minutes}
-            >{row.amount === 1 ? unit.label.slice(0, -1) : unit.label}</option
-          >
-        {/each}
-      </select>
+      <SelectField
+        label="Reminder {i + 1} unit"
+        bind:value={row.unit}
+        options={units.map(({ minutes, label }) => ({
+          value: minutes,
+          label: row.amount === 1 ? label.slice(0, -1) : label
+        }))}
+      />
       {#if allDay}
         <span>before at</span>
-        <select aria-label="Reminder {i + 1} time of day" bind:value={row.time}>
-          {#each timesFor(row.time) as time (time)}
-            <option value={time}>{timeLabel(time)}</option>
-          {/each}
-        </select>
+        <SelectField
+          label="Reminder {i + 1} time of day"
+          bind:value={row.time}
+          options={timesFor(row.time).map((time) => ({ value: time, label: timeLabel(time) }))}
+        />
       {:else}
         <span>before</span>
       {/if}
@@ -195,7 +201,11 @@
     gap: 0.5rem;
   }
 
-  select,
+  .reminder :global(.select) {
+    height: 2.25rem;
+    padding: 0 0.5rem;
+  }
+
   input {
     height: 2.25rem;
     padding: 0 0.5rem;
@@ -211,11 +221,11 @@
   }
 
   /* Keep the next controls aligned when "Notification" changes to "Alarm", or "minutes" to "minute". */
-  .reminders:not(.settings) select:first-child {
+  .reminders:not(.settings) :global(.select:first-child) {
     min-width: 7rem;
   }
 
-  .reminders:not(.settings) input + select {
+  .reminders:not(.settings) input + :global(.select) {
     min-width: 5.5rem;
   }
 
@@ -263,13 +273,13 @@
     stroke: currentColor;
     stroke-width: 1.7;
   }
-  .settings select:first-child {
+  .settings :global(.select:first-child) {
     width: 137px;
   }
   .settings input {
     width: 82px;
   }
-  .settings input + select {
+  .settings input + :global(.select) {
     width: 98px;
   }
   .settings .reminder span {
@@ -286,10 +296,10 @@
     .settings .reminder {
       gap: 5px;
     }
-    .settings select {
+    .settings :global(.select) {
       padding-inline: 6px;
     }
-    .settings select:first-child {
+    .settings :global(.select:first-child) {
       width: 119px;
     }
     .settings input {
@@ -299,7 +309,7 @@
     .settings [role='group'] input {
       width: 54px;
     }
-    .settings input + select {
+    .settings input + :global(.select) {
       width: 86px;
     }
     .settings .icon-btn {

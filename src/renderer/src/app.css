@@ -153,6 +153,49 @@ body[data-drag='ns-resize'] * {
   outline: none;
 }
 
+/* The open list of a select, the guest field or a time zone field. The row the keys or the mouse are on is marked, and the
+   picked one has a check. */
+.list-card {
+  /* Always fits above or below its field. */
+  max-height: min(20rem, calc(50vh - 2rem));
+  overflow-y: auto;
+  padding: 0.25rem;
+  color: var(--on-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.np-SelectPositioner {
+  min-width: anchor-size(width);
+  max-width: min(24rem, calc(100vw - 1rem));
+}
+
+.list-card [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.list-card [data-active-item] {
+  background: var(--hover);
+}
+
+.list-card [aria-disabled='true'] {
+  color: var(--on-surface-variant);
+}
+
+/* The check of the picked row. */
+.list-card svg {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-left: auto;
+  fill: currentColor;
+}
+
 /* 40px icon button, used across the app. Cut stone like the rest; only toggles and the today medallion stay round. */
 .icon-btn {
   display: inline-grid;
@@ -265,32 +308,6 @@ body[data-drag='ns-resize'] * {
   background: var(--hover);
 }
 
-/* Arrows open the list, like Google. In the browser's older style they pick each value on the closed select, and
-   "Custom..." would open its dialog on the way. */
-select,
-::picker(select) {
-  appearance: base-select;
-}
-
-/* The text sits in the middle of a field with a fixed height. A long calendar name takes two lines. */
-select {
-  align-items: center;
-  overflow-wrap: anywhere;
-}
-
-::picker(select) {
-  max-width: calc(100vw - 1rem);
-}
-
-option {
-  white-space: normal;
-}
-
-/* Inside the row: the list would cut it. */
-option:focus-visible {
-  outline-offset: -2px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .pill-btn:active,
   .filled-btn:active {
@@ -300,8 +317,15 @@ option:focus-visible {
 
 @media (forced-colors: active) {
   dialog.pz-panel,
-  .popover-card {
+  .popover-card,
+  .list-card {
     border: 1px solid CanvasText;
+  }
+
+  /* Backgrounds are gone, so the marked row has a ring. Inside the row: the list would cut it. */
+  .list-card [data-active-item] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   dialog::backdrop {

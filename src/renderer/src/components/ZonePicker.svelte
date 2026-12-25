@@ -1,18 +1,16 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import { Combobox, ComboboxItem, ComboboxPopover, ComboboxProvider } from 'html-blazing-popovers/svelte/combobox'
   import { searchZones, zoneLabel, zoneList } from '../lib/time'
 
   // A time zone field like Google's: type a city, zone or country, or browse the whole list.
   let {
-    id,
     label,
     value = $bindable(),
     at,
     city = true,
     disabled = false
   }: {
-    // Makes the list and option ids unique on the page.
-    id: string
     label: string
     // IANA id.
     value: string
@@ -23,13 +21,12 @@
     disabled?: boolean
   } = $props()
 
-  let field: HTMLInputElement | undefined = $state()
+  let field: HTMLInputElement | undefined
   let text = $state('')
   let focused = $state(false)
   let open = $state(false)
   // The user typed since the field got focus. Before that the whole list shows.
   let typed = $state(false)
-  let active = $state(0)
 
   // Built only when the list opens, then again only for another moment.
   const all = $derived(zoneList(at))
@@ -37,18 +34,13 @@
     if (!open) return []
     return typed ? searchZones(all, text) : all
   })
+  // The picked zone, so the list starts there.
+  const start = $derived(matches.find((z) => z.zone === value) ?? matches[0])
   const shown = $derived(focused ? text : zoneLabel(value, at, city))
 
   // The parent sets the first focus.
   export function focus(): void {
     field?.focus()
-  }
-
-  function openList(): void {
-    if (open) return
-    open = true
-    // The picked zone, so the list starts there.
-    active = Math.max(0, matches.findIndex((z) => z.zone === value))
   }
 
   function pick(zone: string): void {
@@ -59,108 +51,79 @@
     // Like Google: typing again replaces the picked name.
     void tick().then(() => field?.select())
   }
-
-  function onkey(e: KeyboardEvent): void {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      if (!open) return openList()
-      if (matches.length > 0) active = (active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length
-    } else if (e.key === 'Enter') {
-      // Enter picks here; it never saves.
-      e.preventDefault()
-      if (matches[active]) pick(matches[active].zone)
-    } else if (e.key === 'Escape' && open) {
-      // Closes only the list. The next Esc is the dialog's.
-      e.preventDefault()
-      e.stopPropagation()
-      open = false
-    }
-  }
-
-  // Keep the active row in view while the keys move it.
-  $effect(() => {
-    if (!open) return
-    const row = active
-    void tick().then(() => document.getElementById(`${id}-option-${row}`)?.scrollIntoView({ block: 'nearest' }))
-  })
 </script>
 
 <div class="combo">
-  <input
-    bind:this={field}
+  <ComboboxProvider
     value={shown}
-    role="combobox"
-    aria-label={label}
-    placeholder="Search for a city or country"
-    autocomplete="off"
-    aria-autocomplete="list"
-    aria-expanded={open}
-    aria-controls={open ? `${id}-list` : undefined}
-    aria-activedescendant={open && matches[active] ? `${id}-option-${active}` : undefined}
-    {disabled}
-    onfocus={(e) => {
-      focused = true
-      typed = false
-      text = zoneLabel(value, at, city)
-      e.currentTarget.select()
-    }}
-    onmouseup={(e) => {
-      // A second click would take the selection away, and typing would then add to the old text.
-      if (!typed) e.preventDefault()
-    }}
-    onclick={openList}
-    oninput={(e) => {
-      text = e.currentTarget.value
+    setValue={(value) => {
+      text = value
       typed = true
-      open = true
-      active = 0
     }}
-    onblur={() => {
-      // Unfinished text keeps the last picked zone, like Google.
-      focused = false
-      open = false
-    }}
-    onkeydown={onkey}
-  />
-  {#if open}
-    <!-- The focus stays in the field: Tab does not stop at a list that scrolls, and a press does not take it. -->
-    <ul
-      id="{id}-list"
-      class="options"
-      role="listbox"
+    {open}
+    setOpen={(next) => (open = next)}
+    compositeElementInFocusOrder={false}
+  >
+    <Combobox
+      {@attach (el) => {
+        field = el
+      }}
+      autoSelect
       aria-label={label}
-      tabindex="-1"
-      onpointerdown={(e) => e.preventDefault()}
-    >
-      {#each matches as option, i (option.zone)}
-        <!-- The keys work in the field (aria-activedescendant). -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li
-          id="{id}-option-{i}"
-          role="option"
+      placeholder="Search for a city or country"
+      {disabled}
+      onfocus={(e) => {
+        focused = true
+        typed = false
+        text = zoneLabel(value, at, city)
+        e.currentTarget.select()
+      }}
+      onmousedown={(e) => {
+        // A second click keeps the marked row.
+        if (open && !typed) e.preventDefault()
+      }}
+      onmouseup={(e) => {
+        // A second click would take the selection away, and typing would then add to the old text.
+        if (!typed) e.preventDefault()
+      }}
+      onblur={() => {
+        // Unfinished text keeps the last picked zone, like Google.
+        focused = false
+        open = false
+      }}
+      onkeydown={(e) => {
+        // Enter picks here; it never saves.
+        if (e.key === 'Enter') e.preventDefault()
+      }}
+    />
+    <ComboboxPopover gutter={4} sameWidth class="list-card pz-panel" aria-label={label}>
+      {#each matches as option (option.zone)}
+        <ComboboxItem
           aria-label={option.country ? `${option.label}, ${option.country}` : option.label}
-          aria-selected={i === active}
+          aria-selected={option.zone === value}
+          data-autofocus={option === start}
           onclick={() => pick(option.zone)}
         >
-          <span>{option.label}</span>
-          {#if option.country}<span class="sub">{option.country}</span>{/if}
-        </li>
+          <span class="names">
+            <span>{option.label}</span>
+            {#if option.country}<span class="sub">{option.country}</span>{/if}
+          </span>
+          {#if option.zone === value}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg>{/if}
+        </ComboboxItem>
       {:else}
-        <li role="option" aria-selected="false" aria-disabled="true" class="none">No matches found</li>
+        <ComboboxItem disabled>No matches found</ComboboxItem>
       {/each}
-    </ul>
-  {/if}
+    </ComboboxPopover>
+  </ComboboxProvider>
 </div>
 
 <style>
   .combo {
-    anchor-scope: --zone;
     display: flex;
     flex-direction: column;
   }
 
-  input {
-    anchor-name: --zone;
+  .combo :global(input) {
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--outline);
     border-radius: var(--radius);
@@ -169,66 +132,18 @@
     font: inherit;
   }
 
-  input:disabled {
+  .combo :global(input:disabled) {
     opacity: 0.38;
   }
 
-  .options {
-    position: fixed;
-    position-anchor: --zone;
-    top: anchor(bottom);
-    left: anchor(left);
-    width: anchor-size(width);
-    /* No room below: above the field. */
-    position-try-fallbacks: flip-block;
-    z-index: 1;
-    /* Small windows: the list hangs below the dialog, so it must stay on screen. */
-    max-height: min(16rem, 40vh);
-    margin: 0;
-    padding: 0.5rem 0;
-    overflow-y: auto;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--surface);
-    box-shadow: var(--shadow-float);
-    list-style: none;
-  }
-
-  li {
+  .names {
     display: flex;
     flex-direction: column;
-    padding: 0.375rem 1rem;
-    cursor: pointer;
-  }
-
-  li[aria-selected='true'] {
-    background: var(--hover);
-  }
-
-  .none {
-    color: var(--on-surface-variant);
-    cursor: default;
+    min-width: 0;
   }
 
   .sub {
     color: var(--on-surface-variant);
     font-size: 0.75rem;
-  }
-
-  @media (forced-colors: active) {
-    .options {
-      border: 1px solid CanvasText;
-    }
-
-    /* The background is dropped in forced colors, so the active row needs the system mark, like GuestList. */
-    li[aria-selected='true'] {
-      background: Highlight;
-      color: HighlightText;
-      forced-color-adjust: none;
-    }
-
-    li[aria-selected='true'] .sub {
-      color: inherit;
-    }
   }
 </style>

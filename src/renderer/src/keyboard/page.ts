@@ -7,6 +7,8 @@ declare global {
   interface Window {
     // Each save waits here until the test ends it, so a test can look at the app while it saves.
     saves: { done: () => void; fail: () => void }[]
+    // Runs a command of an agent.
+    agent: Parameters<typeof window.api.onAgentCommand>[0]
   }
 }
 
@@ -19,5 +21,13 @@ const save = (): Promise<never> =>
     })
   })
 
-window.api = fakeApi({ createEvent: save, updateEvent: save, saveSettings: save })
+window.api = fakeApi({
+  createEvent: save,
+  updateEvent: save,
+  saveSettings: save,
+  onAgentCommand: (run) => {
+    window.agent = run
+    return () => {}
+  }
+})
 await import('../main')
