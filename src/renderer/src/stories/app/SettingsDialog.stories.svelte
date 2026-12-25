@@ -69,6 +69,14 @@
   }}
 />
 <Story
+  name="Wrong reminder"
+  play={async ({ canvas, userEvent }) => {
+    await click('Event settings', 'tab')({ canvas, userEvent })
+    await userEvent.clear(canvas.getByLabelText('Reminder 1 time'))
+    await click('Save')({ canvas, userEvent })
+  }}
+/>
+<Story
   name="Save fails"
   args={{
     onsave: async () => {

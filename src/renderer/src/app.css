@@ -101,6 +101,13 @@ body[data-drag='ns-resize'] * {
   white-space: nowrap;
 }
 
+/* What is wrong with the field above it. */
+.field-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 0.75rem;
+}
+
 /* Hover texts (lib/tip.ts): a small stone tablet. A shortcut is a key beside the text, like in the shortcut list. */
 .tip {
   max-width: min(24rem, calc(100vw - 1rem));

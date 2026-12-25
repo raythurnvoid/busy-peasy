@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { flushSync, onMount } from 'svelte'
   import type { Settings, UpdateCheck } from '../../../shared/api'
   import { EVENT_MINUTES, MAX_ZONE_LABEL, WEEK_STARTS } from '../../../shared/settings'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { pcZone } from '../lib/time'
+  import { focusWrong } from '../lib/wrong-field'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import ReminderList from './ReminderList.svelte'
   import SelectField from './SelectField.svelte'
@@ -86,16 +87,8 @@
     dialog?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[i].focus()
   }
 
-  async function save(target: HTMLFormElement): Promise<void> {
+  async function save(): Promise<void> {
     if (saving) return
-    // Only reminder amounts have constraints. Reveal the row before Chromium shows the error.
-    const invalid = target.querySelector<HTMLInputElement>('input:invalid')
-    if (invalid) {
-      section = 'Event settings'
-      await tick()
-      invalid.reportValidity()
-      return
-    }
     error = ''
     saving = true
     try {
@@ -151,10 +144,14 @@
   }}
 >
   <form
-    novalidate
+    oninvalidcapture={(e) => {
+      // Only reminder amounts have constraints. Reveal the row before it gets the focus.
+      flushSync(() => (section = 'Event settings'))
+      void focusWrong(e)
+    }}
     onsubmit={(e) => {
       e.preventDefault()
-      void save(e.currentTarget)
+      void save()
     }}
   >
     <div class="sidebar">

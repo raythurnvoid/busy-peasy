@@ -16,6 +16,8 @@ declare global {
     endSeries?: () => void
     // Counts new texts for a screen reader.
     spoken?: number
+    // Counts the message bubbles of the browser.
+    bubbles?: number
   }
 }
 

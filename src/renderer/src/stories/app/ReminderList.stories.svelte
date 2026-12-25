@@ -32,6 +32,15 @@
   args={{ reminders: Array(MAX_REMINDERS).fill(reminders[0]) }}
 />
 <Story
+  name="Wrong number"
+  play={async ({ canvas, userEvent }) => {
+    const field = canvas.getByLabelText<HTMLInputElement>('Reminder 1 time')
+    await userEvent.clear(field)
+    // Like Save of the form around the list.
+    field.checkValidity()
+  }}
+/>
+<Story
   name="In Settings"
   args={{ settings: true, label: 'Meetings', hint: 'Timed events with guests or a video link' }}
 />

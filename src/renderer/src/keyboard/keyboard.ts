@@ -445,6 +445,7 @@ it('the snooze list of a small alarm shows all its rows', async () => {
 })
 
 type Screen = {
+  messages: string[]
   controls: { role: string; name: string; value?: string; active?: true; expanded?: boolean }[]
 }
 const agent = (name: string, args: Record<string, unknown>): Promise<Screen> =>
@@ -580,6 +581,184 @@ describe('selects of the event dialog', () => {
       )
     )
     expect(new Set(colors).size).toBe(11)
+  })
+})
+
+describe('wrong fields', () => {
+  const field = (name: string): Promise<void> =>
+    read((name) => {
+      const el = document.querySelector<HTMLInputElement>(`dialog [aria-label="${name}"]`)!
+      el.focus()
+      if (el.type === 'number' || el.type === 'text') el.select()
+    }, name)
+  // Empties the first part of a date or time, such as the month. The rest stays.
+  const halve = async (name: string): Promise<void> => {
+    await field(name)
+    await press('Backspace')
+  }
+  const amount = async (value: string, n = 1): Promise<void> => {
+    await field(`Reminder ${n} time`)
+    await press('Backspace', ...value)
+  }
+  // Each wrong field with the text it points to, or nothing for a field without one.
+  const wrong = (): Promise<Record<string, string | undefined>> =>
+    read(() =>
+      Object.fromEntries(
+        [...document.querySelectorAll('dialog [aria-invalid=true]')].map((el) => [
+          el.ariaLabel,
+          document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent
+        ])
+      )
+    )
+  const countBubbles = (): Promise<void> =>
+    read(() => {
+      window.bubbles = 0
+      addEventListener(
+        'invalid',
+        (e) => setTimeout(() => e.defaultPrevented || window.bubbles!++),
+        true
+      )
+    })
+  const bubbles = async (): Promise<number | undefined> => {
+    await nextFrame()
+    return read(() => window.bubbles)
+  }
+  const START = { 'Start date': 'Enter a start date.' }
+  const END = { 'End time': 'Enter an end time.' }
+  const openEvent = async (options?: Parameters<typeof open>[0]): Promise<void> => {
+    await open(options)
+    await press('c')
+    await expect.poll(() => count('dialog [aria-label="Start date"]')).toBe(1)
+  }
+  // The dialog is on the tab "Event settings".
+  const openSettings = async (): Promise<void> => {
+    await open()
+    await click('button', 'Settings')
+    await click('[role=tab]', 'Event settings')
+    await click('button', 'Add reminder')
+    await click('button', 'Add reminder')
+  }
+
+  it.each([
+    ['Save', () => click('button', 'Save')],
+    ['Enter', () => press('Enter')],
+    ['Ctrl+S', () => press('Ctrl+s')]
+  ])('of an event stop %s, and each one has its text until it is right', async (_, save) => {
+    await openEvent()
+    await countBubbles()
+    await halve('End time')
+    await halve('Start date')
+    await press('Tab')
+    expect(await wrong()).toEqual({})
+    await save()
+    await expect.poll(wrong).toEqual({ ...START, ...END })
+    expect(await focus()).toBe('Start date')
+    expect((await agent('snapshot', {})).messages).toEqual(Object.values({ ...START, ...END }))
+    expect(await bubbles()).toBe(0)
+    // Another part of the date: the month is still missing.
+    await press('ArrowRight', 'ArrowUp')
+    expect(await wrong()).toEqual({ ...START, ...END })
+    await field('End time')
+    await press('1', '1')
+    await expect.poll(wrong).toEqual(START)
+    await press('Ctrl+s')
+    await expect.poll(focus).toBe('Start date')
+    expect(await saves()).toBe(0)
+    await press('1', '2')
+    await expect.poll(wrong).toEqual({})
+    // Wrong again: no text before the next Save.
+    await press('ArrowLeft', 'Backspace')
+    expect(await wrong()).toEqual({})
+    await press('1', '2', 'Ctrl+s')
+    await expect.poll(saves).toBe(1)
+  })
+
+  it('of an event do not move its row in a small window', async () => {
+    const row = (): Promise<string> =>
+      read(() =>
+        JSON.stringify(
+          [...document.querySelectorAll('.when input, .when span')].map((el) =>
+            el.getBoundingClientRect()
+          )
+        )
+      )
+    await openEvent({ width: 720, height: 480 })
+    const before = await row()
+    await halve('Start date')
+    await halve('End time')
+    await press('Ctrl+s')
+    await expect.poll(wrong).toEqual({ ...START, ...END })
+    expect(await row()).toBe(before)
+    // Empty is still wrong.
+    await agent('fill', { name: 'End time', value: '' })
+    expect(await wrong()).toEqual({ ...START, ...END })
+  })
+
+  it('the text of a reminder is in view, and goes with another amount or unit', async () => {
+    await openEvent({ width: 720, height: 480 })
+    await amount('41000')
+    // At the lower edge: the browser scrolls only to a field that is out of view.
+    await read(() =>
+      document.querySelector('[aria-label="Reminder 1 time"]')!.scrollIntoView({ block: 'end' })
+    )
+    await press('Enter')
+    const text = 'Enter a whole number from 0 to 40320.'
+    await expect.poll(wrong).toEqual({ 'Reminder 1 time': text })
+    await nextFrame()
+    const seen = await read(() => {
+      const el = document.querySelector('dialog [role=alert]')!
+      const { x, top, bottom } = el.getBoundingClientRect()
+      return [top + 2, bottom - 2].every((y) => el.contains(document.elementFromPoint(x + 2, y)))
+    })
+    expect(seen).toBe(true)
+    expect(await focus()).toBe('Reminder 1 time')
+    await press('Backspace')
+    await expect.poll(wrong).toEqual({})
+    await agent('fill', { name: 'Reminder 1 unit', value: 'weeks' })
+    await press('Ctrl+s')
+    await expect.poll(wrong).toEqual({ 'Reminder 1 time': 'Enter a whole number from 0 to 4.' })
+    await agent('fill', { name: 'Reminder 1 unit', value: 'minutes' })
+    await expect.poll(wrong).toEqual({})
+    expect(await saves()).toBe(0)
+  })
+
+  it('of Settings show their tab, and an agent sees the texts at once', async () => {
+    await openSettings()
+    await amount('')
+    await amount('1.5', 2)
+    await click('[role=tab]', 'General')
+    const { messages } = await agent('click', { name: 'Save' })
+    const text = 'Enter a whole number from 0 to 40320.'
+    expect(messages).toEqual([text, text])
+    expect(await focus()).toBe('Reminder 1 time')
+    await press('5')
+    await expect.poll(() => count('dialog .field-error')).toBe(1)
+    await amount('1', 2)
+    await expect.poll(() => count('dialog .field-error')).toBe(0)
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(1)
+  })
+
+  it('of Go to date keep it open until the date is right', async () => {
+    await open()
+    await countBubbles()
+    await press('g')
+    await expect.poll(focus).toBe('Date')
+    await press(...'2/31/2026')
+    expect(await wrong()).toEqual({})
+    await press('Enter')
+    await expect.poll(wrong).toEqual({ Date: 'Enter a date like 12/24/2026.' })
+    expect(await bubbles()).toBe(0)
+    await field('Date')
+    await press('Backspace')
+    expect(await wrong()).toEqual({ Date: 'Enter a date like 12/24/2026.' })
+    await press('Enter')
+    expect(await count('dialog')).toBe(1)
+    await press(...'2/28/2026')
+    await expect.poll(wrong).toEqual({})
+    await press('Enter')
+    await expect.poll(() => count('dialog')).toBe(0)
+    expect(await count('[aria-label^="Saturday, February 28"]')).toBeGreaterThan(0)
   })
 })
 

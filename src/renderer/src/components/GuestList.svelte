@@ -277,12 +277,6 @@
     color: var(--on-surface-variant);
   }
 
-  .field-error {
-    margin: 0;
-    color: var(--error);
-    font-size: 0.75rem;
-  }
-
   /* Like Google: the row buttons show on hover or keyboard focus; an optional guest's icon always shows. */
   .row-btn {
     width: 2rem;

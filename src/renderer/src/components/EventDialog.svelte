@@ -8,6 +8,7 @@
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, dateKey, fromDateKey, localeWeekStart, pcZone, wallTime, zoneLabel, zoneOffset, zonedTime } from '../lib/time'
   import { tip } from '../lib/tip'
+  import { focusWrong } from '../lib/wrong-field'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import GuestList, { type GuestRow } from './GuestList.svelte'
   import ReminderList from './ReminderList.svelte'
@@ -167,6 +168,8 @@
   // this PC's (or the event keeps its own).
   let zonePicked = $state(false)
   let zoneOpen = $state(false)
+  // The date and time fields Save found empty or half filled. The red text goes once the field is right.
+  let wrong = $state({ startDate: false, startTime: false, endDate: false, endTime: false })
   // The moments the fields say. NaN while a field is empty.
   const startMs = $derived(zonedTime(form.startDate, form.startTime, form.startZone))
   const endMs = $derived(zonedTime(form.endDate, form.endTime, form.endZone))
@@ -463,6 +466,29 @@
   <span {id} class="zone-text">{label.split(' ')[0]}<span class="sr-only">{label.slice(label.indexOf(' '))}</span></span>
 {/snippet}
 
+{#snippet moment(side: 'start' | 'end', type: 'date' | 'time')}
+  {@const key = `${side}${type === 'date' ? 'Date' : 'Time'}` as const}
+  <div class="moment">
+    <input
+      {type}
+      aria-label="{side === 'start' ? 'Start' : 'End'} {type}"
+      aria-invalid={wrong[key] || undefined}
+      aria-describedby={wrong[key] ? `${key}-error` : side === 'start' ? startNote : endNote}
+      required
+      disabled={timesLocked}
+      bind:value={form[key]}
+      oninvalid={() => (wrong[key] = true)}
+      oninput={(e) => {
+        if (e.currentTarget.validity.valid) wrong[key] = false
+      }}
+      onchange={side === 'start' ? startChanged : undefined}
+    />
+    {#if wrong[key]}
+      <p id="{key}-error" class="field-error" role="alert">Enter {side === 'start' ? 'a start' : 'an end'} {type}.</p>
+    {/if}
+  </div>
+{/snippet}
+
 <dialog
   class="pz-panel"
   bind:this={dialog}
@@ -492,6 +518,7 @@
 >
   <form
     method="dialog"
+    oninvalidcapture={focusWrong}
     onsubmit={(e) => {
       e.preventDefault()
       save()
@@ -508,32 +535,14 @@
         <input class="title" placeholder="Add title" aria-label="Title" bind:value={form.title} />
 
         <div class="when">
-          <input
-            type="date"
-            aria-label="Start date"
-            aria-describedby={startNote}
-            required
-            disabled={timesLocked}
-            bind:value={form.startDate}
-            onchange={startChanged}
-          />
+          {@render moment('start', 'date')}
           {#if !form.allDay}
-            <input
-              type="time"
-              aria-label="Start time"
-              aria-describedby={startNote}
-              required
-              disabled={timesLocked}
-              bind:value={form.startTime}
-              onchange={startChanged}
-            />
+            {@render moment('start', 'time')}
             {#if zoneShown && separate}{@render offset('start-zone', form.startZone, startMs)}{/if}
           {/if}
           <span aria-hidden="true">to</span>
-          {#if !form.allDay}
-            <input type="time" aria-label="End time" aria-describedby={endNote} required disabled={timesLocked} bind:value={form.endTime} />
-          {/if}
-          <input type="date" aria-label="End date" aria-describedby={endNote} required disabled={timesLocked} bind:value={form.endDate} />
+          {#if !form.allDay}{@render moment('end', 'time')}{/if}
+          {@render moment('end', 'date')}
           {#if !form.allDay && zoneShown && separate}{@render offset('end-zone', form.endZone, endMs)}{/if}
         </div>
         <!-- Like Google: no zone for all-day events. It stays in the form for when All day is unticked. -->
@@ -849,6 +858,27 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+  }
+
+  /* The fields stay in one line when one of them has a text below it. */
+  .when:has(.field-error) {
+    align-items: baseline;
+  }
+
+  .moment {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .moment input[aria-invalid='true'] {
+    border-color: var(--error);
+    box-shadow: inset 0 -2px 0 var(--error);
+  }
+
+  /* Never wider than the field. */
+  .moment .field-error {
+    width: 0;
+    min-width: 100%;
   }
 
   /* Like Google: the repeat select sits in the row with All day. */

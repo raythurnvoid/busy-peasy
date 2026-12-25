@@ -27,13 +27,21 @@
     settings?: boolean
     hint?: string
   } = $props()
+  const id = $props.id()
   let list: HTMLDivElement
 
   const units = $derived(allDay ? REMINDER_UNITS.filter((u) => u.minutes >= 1440) : REMINDER_UNITS)
   const pad = (n: number): string => String(n).padStart(2, '0')
 
   // Each row keeps its unit, so "2 hours" stays "2 hours" while the user types. time: HH:MM, all-day only.
-  function rowOf(r: EventReminder): { amount: number; unit: number; time: string; alarm: boolean } {
+  // wrong: Save found a wrong amount. Its red text goes once the amount is right.
+  function rowOf(r: EventReminder): {
+    amount: number
+    unit: number
+    time: string
+    alarm: boolean
+    wrong?: boolean
+  } {
     if (!allDay)
       return {
         amount: r.minutes / reminderUnit(r.minutes),
@@ -116,6 +124,7 @@
     </div>
   {/if}
   {#each rows as row, i (row)}
+    {@const max = Math.floor(MAX_REMINDER_MINUTES / row.unit)}
     <!-- All-day rows are named by their text, like Google's list. -->
     <div
       class="reminder"
@@ -133,11 +142,19 @@
       <input
         type="number"
         aria-label={allDay ? `Reminder ${i + 1} days or weeks before` : `Reminder ${i + 1} time`}
+        aria-invalid={row.wrong || undefined}
+        aria-describedby={row.wrong ? `${id}-${i}` : undefined}
         min="0"
-        max={Math.floor(MAX_REMINDER_MINUTES / row.unit)}
+        {max}
         step="1"
         required
         bind:value={row.amount}
+        oninvalid={() => (row.wrong = true)}
+        {@attach (field) => {
+          // Again after each new amount, and after a new unit: it has another limit.
+          void [row.amount, row.unit]
+          if (field.validity.valid) row.wrong = false
+        }}
       />
       <SelectField
         label="Reminder {i + 1} unit"
@@ -171,6 +188,9 @@
         >
       </button>
     </div>
+    {#if row.wrong}
+      <p id="{id}-{i}" class="field-error" role="alert">Enter a whole number from 0 to {max}.</p>
+    {/if}
   {/each}
   {#if rows.some((r) => r.alarm)}
     <p class="note">
@@ -219,6 +239,16 @@
 
   input {
     width: 4.5rem;
+  }
+
+  input[aria-invalid='true'] {
+    border-color: var(--error);
+    box-shadow: inset 0 -2px 0 var(--error);
+  }
+
+  /* Below the number: after the type and the gap. */
+  .field-error {
+    margin: -0.25rem 0 0 7.5rem;
   }
 
   /* Keep the next controls aligned when "Notification" changes to "Alarm", or "minutes" to "minute". */
@@ -280,6 +310,9 @@
   .settings input {
     width: 82px;
   }
+  .settings .field-error {
+    margin: 0 0 0 145px;
+  }
   .settings input + :global(.select) {
     width: 98px;
   }
@@ -309,6 +342,9 @@
     }
     .settings [role='group'] input {
       width: 54px;
+    }
+    .settings .field-error {
+      margin-left: 124px;
     }
     .settings input + :global(.select) {
       width: 86px;

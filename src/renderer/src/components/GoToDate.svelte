@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formats } from '../lib/settings.svelte'
   import { parseDate } from '../lib/time'
+  import { focusWrong } from '../lib/wrong-field'
 
   // "g": shows another date in the same view, like Google's "Go to date". Typed in the order of the app's language,
   // like every other date (20/10/2026 in en-GB). A date field would follow the Windows region format instead.
@@ -8,6 +9,9 @@
 
   // svelte-ignore state_referenced_locally
   let value = $state(formats.numericDate.format(initial))
+  const hint = $derived(`Enter a date like ${formats.numericDate.format(initial)}.`)
+  // Go found no date. The red text goes once there is one.
+  let wrong = $state(false)
   let dialog: HTMLDialogElement | undefined = $state()
 
   $effect(() => {
@@ -20,6 +24,7 @@
 <!-- Esc, Cancel and Go close it while it is still in the page, so focus goes back to where it was. -->
 <dialog class="pz-panel" bind:this={dialog} aria-labelledby="go-to-title" {onclose}>
   <form
+    oninvalidcapture={focusWrong}
     onsubmit={(e) => {
       e.preventDefault()
       dialog?.close()
@@ -27,16 +32,21 @@
     }}
   >
     <h2 id="go-to-title">Go to date</h2>
-    <!-- Not a date: the browser blocks Go and shows the message. -->
+    <!-- Not a date: the browser blocks Go. -->
     <input
       aria-label="Date"
+      aria-invalid={wrong || undefined}
+      aria-describedby={wrong ? 'go-to-error' : undefined}
       required
       bind:value
-      oninput={(e) =>
-        e.currentTarget.setCustomValidity(
-          parseDate(e.currentTarget.value, formats.numericDate) ? '' : `Enter a date like ${formats.numericDate.format(initial)}.`
-        )}
+      oninvalid={() => (wrong = true)}
+      oninput={(e) => {
+        const day = parseDate(e.currentTarget.value, formats.numericDate)
+        e.currentTarget.setCustomValidity(day ? '' : hint)
+        if (day) wrong = false
+      }}
     />
+    {#if wrong}<p id="go-to-error" class="field-error" role="alert">{hint}</p>{/if}
     <div class="buttons">
       <button type="button" class="pill-btn" onclick={() => dialog?.close()}>Cancel</button>
       <button class="filled-btn">Go</button>
@@ -67,6 +77,16 @@
     background: transparent;
     color: inherit;
     font: inherit;
+  }
+
+  input[aria-invalid='true'] {
+    margin-bottom: 0.25rem;
+    border-color: var(--error);
+    box-shadow: inset 0 -2px 0 var(--error);
+  }
+
+  .field-error {
+    margin-bottom: 1rem;
   }
 
   .buttons {

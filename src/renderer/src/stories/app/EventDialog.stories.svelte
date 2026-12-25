@@ -116,6 +116,14 @@
   args={{ initial: { ...newInput, end: newInput.start } }}
   play={click('Save')}
 />
+<Story
+  name="Wrong date, time and reminder"
+  play={async ({ canvas, userEvent }) => {
+    for (const name of ['Start date', 'End time', 'Reminder 1 time'])
+      await userEvent.clear(canvas.getByLabelText(name))
+    await click('Save')({ canvas, userEvent })
+  }}
+/>
 <Story name="Saving" args={{ onsave: () => new Promise(() => {}) }} play={click('Save')} />
 <Story
   name="Close with unsaved changes"

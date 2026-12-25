@@ -12,5 +12,11 @@
   })
 </script>
 
-<!-- For a wrong date, the browser shows its own message after a click on Go. -->
 <Story name="Normal" />
+<Story
+  name="Wrong date"
+  play={async ({ canvas, userEvent }) => {
+    await userEvent.clear(canvas.getByLabelText('Date'))
+    await userEvent.type(canvas.getByLabelText('Date'), '2/31/2026{Enter}')
+  }}
+/>
