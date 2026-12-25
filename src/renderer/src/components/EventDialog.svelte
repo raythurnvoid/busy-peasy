@@ -326,12 +326,17 @@
   // A new event gets the defaults of its calendar, and the meeting defaults once it has guests or a video call (what
   // will ring after the save), unless the user already changed its reminders.
   let defaultsFor = $state({ calendarId: start.calendarId, meeting: false })
+  // Counts the new defaults: only they draw the timed rows again. Else a wrong number that the user typed would change.
+  let newDefaults = $state(0)
   function followDefaults(): void {
     const next = { calendarId: form.calendarId, meeting: form.guests.length > 0 || form.conference }
     if (editing || (next.calendarId === defaultsFor.calendarId && next.meeting === defaultsFor.meeting)) return
     // Timed only: the all-day defaults are one setting for every calendar.
     const old = defaultReminders(defaultsFor.calendarId, defaultsFor.meeting)
-    if (JSON.stringify(form.reminders.timed) === JSON.stringify(old)) form.reminders.timed = defaultReminders(next.calendarId, next.meeting)
+    if (JSON.stringify(form.reminders.timed) === JSON.stringify(old)) {
+      form.reminders.timed = defaultReminders(next.calendarId, next.meeting)
+      newDefaults++
+    }
     defaultsFor = next
   }
 
@@ -697,12 +702,14 @@
       <div class="field">
         <span>Reminders</span>
         <!-- Each kind has its own list and its own ReminderList, so rows of one kind can never show or be saved as the
-             other (a click re-renders before any change handler runs). The timed one starts again when its defaults change. -->
-        {#if form.allDay}
+             other (a click re-renders before any change handler runs). The hidden one keeps what the user typed, and
+             disabled it cannot stop Save. -->
+        <fieldset hidden={!form.allDay} disabled={!form.allDay}>
           <ReminderList bind:reminders={form.reminders.allDay} label="Reminders" allDay />
-        {:else}
-          {#key defaultsFor}<ReminderList bind:reminders={form.reminders.timed} label="Reminders" />{/key}
-        {/if}
+        </fieldset>
+        <fieldset hidden={form.allDay} disabled={form.allDay}>
+          {#key newDefaults}<ReminderList bind:reminders={form.reminders.timed} label="Reminders" />{/key}
+        </fieldset>
       </div>
     </div>
 
@@ -923,8 +930,15 @@
     color: var(--on-surface-variant);
   }
 
-  .field > :last-child {
+  .field > :last-child:not(fieldset) {
     color: var(--on-surface);
+  }
+
+  .field > fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 
   textarea {

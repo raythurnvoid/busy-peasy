@@ -129,12 +129,7 @@
     }
   }
 
-  function hasChanges(): boolean {
-    // An empty amount can still have the same minutes as a saved zero.
-    return (
-      !!dialog?.querySelector('input:invalid') || JSON.stringify(next) !== JSON.stringify(initial)
-    )
-  }
+  const hasChanges = (): boolean => JSON.stringify(next) !== JSON.stringify(initial)
 
   function close(): void {
     if (hasChanges()) discard = 'close'

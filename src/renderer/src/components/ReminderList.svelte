@@ -101,8 +101,12 @@
     next?.focus()
   }
 
+  // A wrong amount has no minutes, so the list never looks the same as the saved one or the defaults.
+  const fits = (r: ReturnType<typeof rowOf>): boolean =>
+    Number.isInteger(r.amount) && r.amount >= 0 && r.amount * r.unit <= MAX_REMINDER_MINUTES
+
   $effect(() => {
-    reminders = rows.map((r) => ({ minutes: minutesOf(r), alarm: r.alarm }))
+    reminders = rows.map((r) => ({ minutes: fits(r) ? minutesOf(r) : NaN, alarm: r.alarm }))
   })
 </script>
 

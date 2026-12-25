@@ -930,6 +930,126 @@ describe('a new start of an event', () => {
   })
 })
 
+describe('reminders of an event', () => {
+  const amounts = (): Promise<string[]> =>
+    read(() =>
+      [...document.querySelectorAll<HTMLInputElement>('dialog .reminder input')]
+        .filter((el) => el.checkVisibility())
+        .map((el) => el.value)
+    )
+  const texts = (): Promise<string[]> =>
+    read(() =>
+      [...document.querySelectorAll<HTMLElement>('dialog .reminders .field-error')]
+        .filter((el) => el.checkVisibility())
+        .map((el) => el.textContent)
+    )
+  const type = async (name: string, value: string): Promise<void> => {
+    await read((name) => {
+      const el = [
+        ...document.querySelectorAll<HTMLInputElement>(`dialog [aria-label="${name}"]`)
+      ].find((el) => el.checkVisibility())!
+      el.focus()
+      el.select()
+    }, name)
+    await press('Backspace', ...value)
+  }
+  const addGuest = async (): Promise<void> => {
+    await read(() =>
+      document.querySelector<HTMLElement>('dialog input[aria-label=Guests]')!.focus()
+    )
+    await press(...'a@example.com', 'Enter')
+    await expect.poll(() => count('.guest-list')).toBe(1)
+  }
+  const TEXT = 'Enter a whole number from 0 to 40320.'
+
+  it.each([
+    ['', 'the first guest', addGuest],
+    ['99999', 'the first guest', addGuest],
+    ['1.5', 'the first guest', addGuest],
+    ['99999', 'a video call', () => click('dialog button', 'Add Google Meet')],
+    [
+      '99999',
+      'another calendar',
+      async () => {
+        await click('.repeat-row + .field .select')
+        await press('ArrowDown', 'Enter')
+      }
+    ]
+  ])('keep the wrong number "%s" after %s', async (value, _, change) => {
+    await open()
+    await press('c')
+    await type('Reminder 1 time', value)
+    await press('Ctrl+s')
+    await expect.poll(texts).toEqual([TEXT])
+    await change()
+    await nextFrame()
+    expect(await amounts()).toEqual([value])
+    expect(await texts()).toEqual([TEXT])
+    await press('Ctrl+s')
+    await nextFrame()
+    expect(await saves()).toBe(0)
+  })
+
+  // The minutes of an empty amount were 0, like this default.
+  it('keep an emptied number also when the default is 0', async () => {
+    await open()
+    await press('s')
+    await click('[role=tab]', 'Event settings')
+    await click('[aria-label="Other timed events"] button', 'Add reminder')
+    // From the type of the new row to its number.
+    await press('Tab', '0', 'Ctrl+s')
+    await expect.poll(saves).toBe(1)
+    await read(() => window.saves[0].done())
+    await expect.poll(() => count('dialog')).toBe(0)
+    // In Settings too: emptying it is a change, so Esc asks.
+    await press('s')
+    await click('[role=tab]', 'Event settings')
+    await read(() =>
+      document.querySelector<HTMLElement>('[aria-label="Other timed events"] input')!.focus()
+    )
+    await press('Backspace', 'Escape')
+    await expect.poll(focus).toBe('Keep editing')
+    await click('dialog button', 'Discard changes')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await press('c')
+    await expect.poll(amounts).toEqual(['10', '0'])
+    await type('Reminder 2 time', '')
+    await addGuest()
+    expect(await amounts()).toEqual(['10', ''])
+  })
+
+  it('keep wrong numbers of both kinds while All day goes on and off', async () => {
+    await open()
+    await press('c')
+    await type('Reminder 1 time', '')
+    await press('Ctrl+s')
+    await expect.poll(texts).toEqual([TEXT])
+    // The dialog scrolls to the text first.
+    await nextFrame()
+    await click('label', 'All day')
+    await click('dialog button', 'Add reminder')
+    await type('Reminder 1 days or weeks before', '99')
+    expect(await texts()).toEqual([])
+    await click('label', 'All day')
+    await expect.poll(amounts).toEqual([''])
+    expect(await texts()).toEqual([TEXT])
+    await click('label', 'All day')
+    await expect.poll(amounts).toEqual(['99'])
+    // The wrong number of the other kind does not stop Save.
+    await type('Reminder 1 days or weeks before', '1')
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(1)
+  })
+
+  it('follow the defaults of a meeting while they are untouched', async () => {
+    await open()
+    await press('c')
+    await expect.poll(amounts).toEqual(['10'])
+    await addGuest()
+    expect(await amounts()).toEqual(['10', '2'])
+  })
+})
+
 describe('a held key', () => {
   const FREE_DAY = 'main [role=gridcell]:not([aria-hidden])'
   const focusOn = async (selector: string, name = ''): Promise<void> => {
