@@ -42,6 +42,7 @@
   import { click, fill, openDialog, snapshot } from './lib/agent'
   import { scheduleDays } from './lib/layout'
   import { asksScope, choicesFor } from './lib/repeat'
+  import { onTop } from './lib/on-top'
   import { formats, loadSettings, prefs } from './lib/settings.svelte'
   import { errorMessage, signIn } from './lib/sign-in.svelte'
   import { tip } from './lib/tip'
@@ -62,7 +63,6 @@
   } from './lib/time'
 
   type View = 'day' | 'week' | 'month' | 'schedule'
-  type Point = { left: number; top: number; right: number; bottom: number }
 
   const VIEWS: { id: View; label: string; key: string }[] = [
     { id: 'day', label: 'Day', key: 'D' },
@@ -109,7 +109,7 @@
   let colorSaved = $state(false)
   // Counts the picks, so only the newest one's timer clears "Event saved".
   let colorSaves = 0
-  let draft: { input: EventInput; anchor: Point } | null = $state(null)
+  let draft: { input: EventInput; anchor: DOMRect } | null = $state(null)
   // details, organizer and joinUrl: only for an edit.
   let dialog: {
     initial: EventInput
@@ -393,6 +393,8 @@
     goTo(event.allDay ? fromDateKey(event.startDate!) : new Date(event.start))
     await loadEvents(range.start, range.days)
     await tick()
+    // The user opened something meanwhile: the popover would show over that dialog.
+    if (draft || document.querySelector('dialog[open]')) return
     const chip = document.querySelector<HTMLElement>(`main [data-id="${event.id}"]:not([aria-hidden])`)
     // In Week and Day the chip can be out of the scrolled grid. Focused, so closing the popover goes back to it.
     chip?.scrollIntoView({ block: 'center' })
@@ -515,7 +517,7 @@
   function startCreate(start: Date, allDay: boolean, point: { x: number; y: number }, end?: Date): void {
     const calendar = defaultCalendar()
     if (!calendar) return void (toast = { text: 'Add an account with a calendar you can edit first.', undo: null })
-    draft = { input: newInput(start, allDay, calendar, end), anchor: { left: point.x, right: point.x, top: point.y, bottom: point.y } }
+    draft = { input: newInput(start, allDay, calendar, end), anchor: new DOMRect(point.x, point.y) }
   }
 
   // The "c" key: a new event on the date in view at the next half hour, straight in the full dialog, like Google (checked
@@ -939,15 +941,14 @@
     // popover) stops the Ctrl keys too.
     if (draft || document.querySelector('dialog[open]')) return
     // Ctrl only for these two, like Google. Other Ctrl keys stay the browser's, and Ctrl+Shift+Z (redo) never undoes.
-    // Help does not open over a popover (the event's too): one Esc would close both.
+    // Help does not open over a popover (the event's too).
     if (e.ctrlKey) {
-      if (e.key === '/' && !document.querySelector('[role="dialog"]')) helpOpen = true
+      if (e.key === '/' && !openDialog()) helpOpen = true
       else if (e.key.toLowerCase() === 'z' && !e.shiftKey && toast?.undo) toast.undo()
       else return
       e.preventDefault()
       return
     }
-    // Before the Escape below: Esc with the popover open only closes the popover (its own window listener).
     if (selected) {
       // Same rule as the popover buttons: read-only calendars cannot delete, and "e" there edits only the reminders.
       // Invites can be removed only in the main calendar.
@@ -963,7 +964,7 @@
       return
     }
     // Keys pressed while another popover is open (the month "more" list) belong to it, even if focus fell out of it.
-    if (document.querySelector('[role="dialog"]')) return
+    if (openDialog()) return
     const key = e.key.toLowerCase()
     if (key === 'escape' && search) closeSearch()
     else if (key === '/') openSearch()
@@ -1342,7 +1343,7 @@
 
 {#if toast}
   <!-- Read by the live region above. Every toast has Close, like Google; some have no timer (errors). -->
-  <div class="toast pz-panel">
+  <div class="toast pz-panel" popover="manual" {@attach onTop}>
     <span>{toast.text}</span>
     {#if toast.undo}
       <button class="toast-btn pz-label" onclick={toast.undo}>Undo</button>
@@ -1355,7 +1356,7 @@
 
 {#if appUpdate}
   <!-- Like Only Whispers: a card at the bottom right with no timer. Above a toast, which can be as wide as the window. -->
-  <div class="update-card pz-panel" class:above-toast={toast} role="status">
+  <div class="update-card pz-panel" class:above-toast={toast} role="status" popover="manual" {@attach onTop}>
     <p class="update-title">Busy Peasy {appUpdate} is ready</p>
     <p class="update-text">It installs when you quit, or now with a restart.</p>
     <button class="update-btn" onclick={() => void window.api.installUpdate()}>Restart to update</button>
@@ -1415,7 +1416,7 @@
 
   /* A dialog or a popover's backdrop covers the bar, but the drag area still wins over it: a click there must close
      them, not move the window. */
-  :global(body:has(dialog:modal, .backdrop)) .top {
+  :global(body:has(dialog:modal, .np-Backdrop)) .top {
     -webkit-app-region: no-drag;
   }
 
@@ -1636,16 +1637,16 @@
   /* Bottom center, like Google. */
   .toast {
     position: fixed;
-    left: 50%;
+    inset: auto auto 1.5rem 50%;
     transform: translateX(-50%);
-    bottom: 1.5rem;
-    z-index: 20;
     display: flex;
     align-items: center;
     gap: 1.5rem;
     min-width: 18rem;
     max-width: min(40rem, calc(100vw - 2rem));
+    margin: 0;
     padding: 0.5rem 0.5rem 0.5rem 1rem;
+    overflow: visible;
     color: var(--on-surface);
     box-shadow: var(--shadow-float);
   }
@@ -1687,11 +1688,12 @@
      right like it. */
   .update-card {
     position: fixed;
-    right: 1.25rem;
-    bottom: 1.25rem;
-    z-index: 20;
+    inset: auto 1.25rem 1.25rem auto;
+    display: block;
     width: 18.75rem;
+    margin: 0;
     padding: 0.625rem 0.5rem 0.625rem 0.75rem;
+    overflow: visible;
     color: var(--on-surface);
     line-height: 1.375;
     box-shadow: var(--shadow-float);

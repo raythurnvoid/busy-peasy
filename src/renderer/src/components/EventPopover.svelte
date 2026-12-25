@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Popover, PopoverProvider } from 'html-blazing-popovers/svelte/popover'
   import { tick } from 'svelte'
   import type { Account, Answer, Calendar, CalendarEvent, EventDetails, Guest, Scope } from '../../../shared/api'
   import { ANSWER_LABELS, isInvite } from '../../../shared/events'
@@ -6,7 +7,6 @@
   import { formats } from '../lib/settings.svelte'
   import { addDays, allDayReminderText, fromDateKey, reminderText } from '../lib/time'
   import { hiddenEmail, tip } from '../lib/tip'
-  import Popover from './Popover.svelte'
 
   let {
     event,
@@ -134,16 +134,6 @@
   )
 </script>
 
-<!-- Esc closes only the scope step, like Google, also when focus is on the card. The capture phase runs before the
-     popover's own Esc. -->
-<svelte:window
-  onkeydowncapture={(e) => {
-    if (e.key !== 'Escape' || !asking) return
-    e.stopPropagation()
-    cancelStep()
-  }}
-/>
-
 {#snippet guestHead()}
   <!-- With part of the list hidden, a total would be wrong. -->
   <div>{omitted ? 'Guests' : `${guests.length} ${guests.length === 1 ? 'guest' : 'guests'}`}</div>
@@ -152,280 +142,296 @@
   {/if}
 {/snippet}
 
-<Popover {anchor} label={event.title || '(No title)'} {onclose}>
-  <div class="actions">
-    <!-- First in the markup, so it takes the first focus and Tab goes on to Edit, like Google. CSS shows it last. -->
-    <button class="icon-btn close" aria-label="Close" onclick={onclose}>
-      <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
-    </button>
-    {#if calendar?.canEdit}
-      <!-- A canceled meeting can only be removed. -->
-      {#if !event.cancelled}
+<PopoverProvider placement="right-start" open setOpen={onclose}>
+  <Popover
+    modal
+    slide
+    gutter={8}
+    class="popover-card pz-panel"
+    style="width: 28rem"
+    aria-label={event.title || '(No title)'}
+    getAnchorRect={() => anchor}
+    hideOnEscape={() => {
+      // Esc closes only the scope step, like Google, also when focus is on the card.
+      if (!asking) return true
+      cancelStep()
+      return false
+    }}
+  >
+    <div class="actions">
+      <!-- First in the markup, so it takes the first focus and Tab goes on to Edit, like Google. CSS shows it last. -->
+      <button class="icon-btn close" aria-label="Close" onclick={onclose}>
+        <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
+      </button>
+      {#if calendar?.canEdit}
+        <!-- A canceled meeting can only be removed. -->
+        {#if !event.cancelled}
+          <button
+            class="icon-btn"
+            aria-label="Edit event"
+            {@attach tip('Edit event', 'E')}
+            onclick={onedit}
+          >
+            <svg viewBox="0 0 24 24"><path d="M3 17.3V21h3.8L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z" /></svg>
+          </button>
+        {/if}
+        <!-- Outside the main calendar, removing an invite would act in the owner's name, like an answer. -->
+        {#if !invite || calendar.isPrimary}
+          <button
+            bind:this={deleteButton}
+            class="icon-btn"
+            aria-label={deleteLabel}
+            {@attach tip(deleteLabel, 'Delete')}
+            onclick={ondelete}
+          >
+            <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z" /></svg>
+          </button>
+        {/if}
+      {:else if !event.cancelled}
+        <!-- View-only calendars: the reminders are still the user's own. -->
         <button
           class="icon-btn"
-          aria-label="Edit event"
-          {@attach tip('Edit event', 'E')}
+          aria-label="Edit reminders"
+          {@attach tip('Edit reminders')}
           onclick={onedit}
         >
-          <svg viewBox="0 0 24 24"><path d="M3 17.3V21h3.8L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z" /></svg>
+          <svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z" /></svg>
         </button>
       {/if}
-      <!-- Outside the main calendar, removing an invite would act in the owner's name, like an answer. -->
-      {#if !invite || calendar.isPrimary}
-        <button
-          bind:this={deleteButton}
-          class="icon-btn"
-          aria-label={deleteLabel}
-          {@attach tip(deleteLabel, 'Delete')}
-          onclick={ondelete}
-        >
-          <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z" /></svg>
-        </button>
-      {/if}
-    {:else if !event.cancelled}
-      <!-- View-only calendars: the reminders are still the user's own. -->
-      <button
-        class="icon-btn"
-        aria-label="Edit reminders"
-        {@attach tip('Edit reminders')}
-        onclick={onedit}
-      >
-        <svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z" /></svg>
-      </button>
+    </div>
+
+    <div class="row">
+      <span class="swatch" style:background={event.color ?? calendar?.color}></span>
+      <div>
+        <h2 class="title">{event.title || '(No title)'}</h2>
+        <div class="sub">{when}</div>
+        {#if rule}<div class="sub">{rule}</div>{/if}
+        {#if event.cancelled}
+          <div class="sub">This event was canceled.</div>
+        {/if}
+      </div>
+    </div>
+
+    {#if event.cancelled && calendar?.canEdit}
+      <!-- Like Outlook: the only thing to do with a canceled meeting. It deletes, it does not decline. -->
+      <div class="row">
+        <span></span>
+        <div><button class="pill-btn" onclick={ondelete}>Remove event</button></div>
+      </div>
     {/if}
-  </div>
 
-  <div class="row">
-    <span class="swatch" style:background={event.color ?? calendar?.color}></span>
-    <div>
-      <h2 class="title">{event.title || '(No title)'}</h2>
-      <div class="sub">{when}</div>
-      {#if rule}<div class="sub">{rule}</div>{/if}
-      {#if event.cancelled}
-        <div class="sub">This event was canceled.</div>
-      {/if}
-    </div>
-  </div>
-
-  {#if event.cancelled && calendar?.canEdit}
-    <!-- Like Outlook: the only thing to do with a canceled meeting. It deletes, it does not decline. -->
-    <div class="row">
-      <span></span>
-      <div><button class="pill-btn" onclick={ondelete}>Remove event</button></div>
-    </div>
-  {/if}
-
-  {#if event.joinUrl && !event.cancelled}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z" /></svg>
-      <div class="join">
-        <button class="filled-btn" onclick={() => window.api.openLink(event.joinUrl!)}>Join meeting</button>
-        <button
-          class="icon-btn"
-          aria-label="Copy meeting link"
-          {@attach tip('Copy meeting link')}
-          onclick={oncopy}
-        >
-          <svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2m0 16H8V7h11z" /></svg>
-        </button>
-      </div>
-    </div>
-  {/if}
-
-  {#if event.location}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7m0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5" /></svg>
-      <div class="text">{event.location}</div>
-    </div>
-  {/if}
-
-  {#if details?.rooms.length}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M19 19V4h-4V3H5v16H3v2h12V6h2v15h4v-2zm-6 0H7V5h6zm-3-8h2v2h-2z" /></svg>
-      <ul class="text plain" aria-label="Rooms and resources">
-        {#each details.rooms as room, i (i)}
-          <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
-          <li
-            class="room"
-            aria-description={hiddenEmail(room)}
-            {@attach tip(hiddenEmail(room), undefined, { placement: 'right' })}
+    {#if event.joinUrl && !event.cancelled}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z" /></svg>
+        <div class="join">
+          <button class="filled-btn" onclick={() => window.api.openLink(event.joinUrl!)}>Join meeting</button>
+          <button
+            class="icon-btn"
+            aria-label="Copy meeting link"
+            {@attach tip('Copy meeting link')}
+            onclick={oncopy}
           >
-            {room.name ?? room.email}
-          </li>
-        {/each}
-      </ul>
-    </div>
-  {/if}
+            <svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2m0 16H8V7h11z" /></svg>
+          </button>
+        </div>
+      </div>
+    {/if}
 
-  <!-- attendeeCount counts rooms too, so an event with only a room has no guest row. -->
-  {#if guests.length > 0 || (event.attendeeCount > 0 && !details?.rooms.length)}
-    {@const collapsible = guests.length >= COLLAPSE_AT}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6m-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6m0 2c-2.3 0-7 1.2-7 3.5V19h14v-2.5C15 14.2 10.3 13 8 13m8 0h-1c1.2.8 2 1.9 2 3.5V19h6v-2.5c0-2.3-4.7-3.5-7-3.5" /></svg>
-      <div class="text">
-        {#if guests.length === 0}
-          <!-- Details not read yet, or a row from before the guest list was stored. -->
-          {event.attendeeCount} {event.attendeeCount === 1 ? 'guest' : 'guests'} · {RESPONSES[event.response]}
-        {:else}
-          {#if collapsible}
-            <button type="button" class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-              <span>{@render guestHead()}</span>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={expanded ? 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z' : 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z'} /></svg>
-            </button>
+    {#if event.location}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7m0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5" /></svg>
+        <div class="text">{event.location}</div>
+      </div>
+    {/if}
+
+    {#if details?.rooms.length}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M19 19V4h-4V3H5v16H3v2h12V6h2v15h4v-2zm-6 0H7V5h6zm-3-8h2v2h-2z" /></svg>
+        <ul class="text plain" aria-label="Rooms and resources">
+          {#each details.rooms as room, i (i)}
+            <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
+            <li
+              class="room"
+              aria-description={hiddenEmail(room)}
+              {@attach tip(hiddenEmail(room), undefined, { placement: 'right' })}
+            >
+              {room.name ?? room.email}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
+    <!-- attendeeCount counts rooms too, so an event with only a room has no guest row. -->
+    {#if guests.length > 0 || (event.attendeeCount > 0 && !details?.rooms.length)}
+      {@const collapsible = guests.length >= COLLAPSE_AT}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6m-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6m0 2c-2.3 0-7 1.2-7 3.5V19h14v-2.5C15 14.2 10.3 13 8 13m8 0h-1c1.2.8 2 1.9 2 3.5V19h6v-2.5c0-2.3-4.7-3.5-7-3.5" /></svg>
+        <div class="text">
+          {#if guests.length === 0}
+            <!-- Details not read yet, or a row from before the guest list was stored. -->
+            {event.attendeeCount} {event.attendeeCount === 1 ? 'guest' : 'guests'} · {RESPONSES[event.response]}
           {:else}
-            {@render guestHead()}
-          {/if}
-          <!-- A closed list renders nothing, so a long one costs nothing until opened. -->
-          {#if !collapsible || expanded}
-            <ul class="plain guests" aria-label="Guests">
-              {#each guests as guest, i (i)}
-                <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
-                <li
-                  class="guest"
-                  aria-description={hiddenEmail(guest)}
-                  {@attach tip(hiddenEmail(guest), undefined, { placement: 'right' })}
-                >
-                  <span class="avatar">
-                    <span aria-hidden="true">{(guest.name ?? guest.email).charAt(0).toUpperCase()}</span>
-                    <span class="badge {guest.response}" role="img" aria-label={GUEST_ANSWERS[guest.response]}>
-                      {#if guest.response === 'accepted'}
-                        <svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg>
-                      {:else if guest.response === 'declined'}
-                        <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
-                      {:else if guest.response === 'tentative'}?{/if}
+            {#if collapsible}
+              <button type="button" class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+                <span>{@render guestHead()}</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={expanded ? 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z' : 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z'} /></svg>
+              </button>
+            {:else}
+              {@render guestHead()}
+            {/if}
+            <!-- A closed list renders nothing, so a long one costs nothing until opened. -->
+            {#if !collapsible || expanded}
+              <ul class="plain guests" aria-label="Guests">
+                {#each guests as guest, i (i)}
+                  <!-- svelte-ignore a11y_role_supports_aria_props_implicit (it does not know aria-description) -->
+                  <li
+                    class="guest"
+                    aria-description={hiddenEmail(guest)}
+                    {@attach tip(hiddenEmail(guest), undefined, { placement: 'right' })}
+                  >
+                    <span class="avatar">
+                      <span aria-hidden="true">{(guest.name ?? guest.email).charAt(0).toUpperCase()}</span>
+                      <span class="badge {guest.response}" role="img" aria-label={GUEST_ANSWERS[guest.response]}>
+                        {#if guest.response === 'accepted'}
+                          <svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg>
+                        {:else if guest.response === 'declined'}
+                          <svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6z" /></svg>
+                        {:else if guest.response === 'tentative'}?{/if}
+                      </span>
                     </span>
-                  </span>
-                  <div>
-                    <div>{guest.name ?? guest.email}</div>
-                    {#if guest.organizer}
-                      <div class="sub">Organizer</div>
-                    {:else if guest.optional}
-                      <div class="sub">Optional</div>
-                    {/if}
-                  </div>
-                </li>
-              {/each}
-            </ul>
+                    <div>
+                      <div>{guest.name ?? guest.email}</div>
+                      {#if guest.organizer}
+                        <div class="sub">Organizer</div>
+                      {:else if guest.optional}
+                        <div class="sub">Optional</div>
+                      {/if}
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            {#if omitted}
+              <div class="sub">Some guests are not shown.</div>
+            {/if}
+            <!-- The Going? strip shows the answer. -->
+            {#if !canRespond}
+              <div class="sub">{RESPONSES[event.response]}</div>
+            {/if}
           {/if}
-          {#if omitted}
-            <div class="sub">Some guests are not shown.</div>
-          {/if}
-          <!-- The Going? strip shows the answer. -->
-          {#if !canRespond}
-            <div class="sub">{RESPONSES[event.response]}</div>
-          {/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if description}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M3 18h12v-2H3zM3 6v2h18V6zm0 7h18v-2H3z" /></svg>
+        <!-- Plain text from the provider. Only http(s) links become clickable, and they open in the browser. -->
+        <!-- A Tab stop, so the keys can scroll a long description and Shift+Tab in the popover wraps to it. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="text description" tabindex="0">
+          {#each description.split(URL_PART) as part, i (i)}
+            {#if i % 2 === 1}
+              <a href={part} onclick={(e) => (e.preventDefault(), window.api.openLink(part))}>{part}</a>
+            {:else}{part}{/if}
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <!-- A canceled meeting never rings. -->
+    {#if !event.cancelled && event.reminders.length > 0}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z" /></svg>
+        <div class="text">
+          {#each event.reminders as r (r.minutes)}
+            <!-- Mid-line, so lower case like "10 minutes before". -->
+            <div>
+              {r.alarm ? 'Alarm' : 'Notification'}, {event.allDay ? allDayReminderText(r.minutes, formats.time).replace(/^./, (c) => c.toLowerCase()) : reminderText(r.minutes)}
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <div class="row">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 16H5V9h14z" /></svg>
+      <div class="text">
+        {calendar?.name ?? 'Calendar'}
+        {#if account && account.email !== calendar?.name}
+          <div class="sub">{account.email}{calendar && !calendar.canEdit ? ' · View only' : ''}</div>
+        {:else if calendar && !calendar.canEdit}
+          <div class="sub">View only</div>
         {/if}
       </div>
     </div>
-  {/if}
 
-  {#if description}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M3 18h12v-2H3zM3 6v2h18V6zm0 7h18v-2H3z" /></svg>
-      <!-- Plain text from the provider. Only http(s) links become clickable, and they open in the browser. -->
-      <!-- A Tab stop, so the keys can scroll a long description and Shift+Tab in the popover wraps to it. -->
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="text description" tabindex="0">
-        {#each description.split(URL_PART) as part, i (i)}
-          {#if i % 2 === 1}
-            <a href={part} onclick={(e) => (e.preventDefault(), window.api.openLink(part))}>{part}</a>
-          {:else}{part}{/if}
-        {/each}
+    {#if webLink}
+      {@const link = webLink}
+      <div class="row">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2v-7h-2zM14 3v2h3.6l-9.8 9.8 1.4 1.4L19 6.4V10h2V3z" /></svg>
+        <div class="text">
+          <a class="link" href={link} onclick={(e) => (e.preventDefault(), window.api.openLink(link))}>
+            Open in {account?.provider === 'google' ? 'Google Calendar' : 'Outlook'}
+          </a>
+        </div>
       </div>
-    </div>
-  {/if}
+    {/if}
 
-  <!-- A canceled meeting never rings. -->
-  {#if !event.cancelled && event.reminders.length > 0}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z" /></svg>
-      <div class="text">
-        {#each event.reminders as r (r.minutes)}
-          <!-- Mid-line, so lower case like "10 minutes before". -->
-          <div>
-            {r.alarm ? 'Alarm' : 'Notification'}, {event.allDay ? allDayReminderText(r.minutes, formats.time).replace(/^./, (c) => c.toLowerCase()) : reminderText(r.minutes)}
-          </div>
-        {/each}
-      </div>
-    </div>
-  {/if}
-
-  <div class="row">
-    <svg class="icon" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 16H5V9h14z" /></svg>
-    <div class="text">
-      {calendar?.name ?? 'Calendar'}
-      {#if account && account.email !== calendar?.name}
-        <div class="sub">{account.email}{calendar && !calendar.canEdit ? ' · View only' : ''}</div>
-      {:else if calendar && !calendar.canEdit}
-        <div class="sub">View only</div>
-      {/if}
-    </div>
-  </div>
-
-  {#if webLink}
-    {@const link = webLink}
-    <div class="row">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2v-7h-2zM14 3v2h3.6l-9.8 9.8 1.4 1.4L19 6.4V10h2V3z" /></svg>
-      <div class="text">
-        <a class="link" href={link} onclick={(e) => (e.preventDefault(), window.api.openLink(link))}>
-          Open in {account?.provider === 'google' ? 'Google Calendar' : 'Outlook'}
-        </a>
-      </div>
-    </div>
-  {/if}
-
-  <!-- Like Google: last, in a strip that stays at the bottom while the rest scrolls. -->
-  {#if canRespond && asking}
-    {@const value = asking}
-    <!-- The keys come from the radios and buttons inside. -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <form
-      class="going"
-      bind:this={step}
-      onsubmit={(e) => {
-        e.preventDefault()
-        onrespond(value, scope)
-      }}
-      onkeydown={(e) => {
-        // Enter on a choice sends, like Google. Not left to the browser: a radio may not submit by itself.
-        if (e.key === 'Enter' && (e.target as HTMLInputElement).type === 'radio') {
+    <!-- Like Google: last, in a strip that stays at the bottom while the rest scrolls. -->
+    {#if canRespond && asking}
+      {@const value = asking}
+      <!-- The keys come from the radios and buttons inside. -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <form
+        class="going"
+        bind:this={step}
+        onsubmit={(e) => {
           e.preventDefault()
-          step?.requestSubmit()
-        }
-      }}
-    >
-      <fieldset>
-        <legend>RSVP to recurring event</legend>
-        <label><input type="radio" name="rsvp-scope" value="event" bind:group={scope} /> This event</label>
-        <label><input type="radio" name="rsvp-scope" value="series" bind:group={scope} /> All events</label>
-        <!-- Outlook keeps an answer given to a single event in the user's own calendar (seen live). -->
-        {#if account?.provider === 'google'}
-          <div class="sub">This also replaces answers you gave to single events.</div>
-        {/if}
-      </fieldset>
-      <div class="step-actions">
-        <button type="button" class="pill-btn" onclick={cancelStep}>Cancel</button>
-        <button type="submit" class="filled-btn">OK</button>
+          onrespond(value, scope)
+        }}
+        onkeydown={(e) => {
+          // Enter on a choice sends, like Google. Not left to the browser: a radio may not submit by itself.
+          if (e.key === 'Enter' && (e.target as HTMLInputElement).type === 'radio') {
+            e.preventDefault()
+            step?.requestSubmit()
+          }
+        }}
+      >
+        <fieldset>
+          <legend>RSVP to recurring event</legend>
+          <label><input type="radio" name="rsvp-scope" value="event" bind:group={scope} /> This event</label>
+          <label><input type="radio" name="rsvp-scope" value="series" bind:group={scope} /> All events</label>
+          <!-- Outlook keeps an answer given to a single event in the user's own calendar (seen live). -->
+          {#if account?.provider === 'google'}
+            <div class="sub">This also replaces answers you gave to single events.</div>
+          {/if}
+        </fieldset>
+        <div class="step-actions">
+          <button type="button" class="pill-btn" onclick={cancelStep}>Cancel</button>
+          <button type="submit" class="filled-btn">OK</button>
+        </div>
+      </form>
+    {:else if canRespond}
+      <div class="going" role="group" aria-labelledby="going-label">
+        <span id="going-label">Going?</span>
+        <!-- A pressed answer still sends: for a series it is how one answer goes to all events. -->
+        {#each CHOICES as value (value)}
+          <button
+            type="button"
+            class="pill-btn"
+            aria-pressed={event.response === value}
+            bind:this={pills[value]}
+            onclick={() => answer(value)}
+          >
+            {ANSWER_LABELS[value]}
+          </button>
+        {/each}
       </div>
-    </form>
-  {:else if canRespond}
-    <div class="going" role="group" aria-labelledby="going-label">
-      <span id="going-label">Going?</span>
-      <!-- A pressed answer still sends: for a series it is how one answer goes to all events. -->
-      {#each CHOICES as value (value)}
-        <button
-          type="button"
-          class="pill-btn"
-          aria-pressed={event.response === value}
-          bind:this={pills[value]}
-          onclick={() => answer(value)}
-        >
-          {ANSWER_LABELS[value]}
-        </button>
-      {/each}
-    </div>
-  {/if}
-</Popover>
+    {/if}
+  </Popover>
+</PopoverProvider>
 
 <style>
   .actions {
@@ -646,6 +652,11 @@
   }
 
   @media (forced-colors: active) {
+    .swatch {
+      border: 1px solid CanvasText;
+      forced-color-adjust: none;
+    }
+
     .going .pill-btn[aria-pressed='true'] {
       background: Highlight;
       color: HighlightText;

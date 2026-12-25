@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Popover, PopoverProvider } from 'html-blazing-popovers/svelte/popover'
   import { tick } from 'svelte'
   import type { Calendar, CalendarEvent, Times } from '../../../shared/api'
   import { eventName, needsRsvp } from '../../../shared/events'
@@ -9,7 +10,6 @@
   import { addDays, allDayTimes, dateKey, daysBetween, fromDateKey, isSameDay, moveDates, moveTimes, shownDays } from '../lib/time'
   import { cutTip } from '../lib/tip'
   import EventChip from './EventChip.svelte'
-  import Popover from './Popover.svelte'
 
   let {
     start,
@@ -308,34 +308,44 @@
 
 {#if more}
   {@const list = more}
-  <Popover anchor={list.anchor} label="Events on {formats.monthDay.format(list.day)}" width="15rem" onclose={() => (more = null)}>
-    <div class="more-head">
-      <div class="more-weekday">{formats.weekday.format(list.day)}</div>
-      <div class="more-date">{list.day.getDate()}</div>
-    </div>
-    <div class="more-list">
-      {#each moreEvents as e (e.id)}
-        <div class="more-item">
-          <EventChip
-            event={e}
-            color={color(e)}
-            now={now.getTime()}
-            compact
-            timeLabel={e.allDay ? 'All day' : formats.time.format(e.start)}
-            name={name(e, list.day)}
-            onopen={(anchor) => {
-              more = null
-              onopen(e, anchor)
-            }}
-            onmenu={(anchor, ev) => {
-              more = null
-              onmenu(e, anchor, ev)
-            }}
-          />
-        </div>
-      {/each}
-    </div>
-  </Popover>
+  <PopoverProvider placement="right-start" open setOpen={() => (more = null)}>
+    <Popover
+      modal
+      slide
+      gutter={8}
+      class="popover-card pz-panel"
+      style="width: 15rem"
+      aria-label="Events on {formats.monthDay.format(list.day)}"
+      getAnchorRect={() => list.anchor}
+    >
+      <div class="more-head">
+        <div class="more-weekday">{formats.weekday.format(list.day)}</div>
+        <div class="more-date">{list.day.getDate()}</div>
+      </div>
+      <div class="more-list">
+        {#each moreEvents as e (e.id)}
+          <div class="more-item">
+            <EventChip
+              event={e}
+              color={color(e)}
+              now={now.getTime()}
+              compact
+              timeLabel={e.allDay ? 'All day' : formats.time.format(e.start)}
+              name={name(e, list.day)}
+              onopen={(anchor) => {
+                more = null
+                onopen(e, anchor)
+              }}
+              onmenu={(anchor, ev) => {
+                more = null
+                onmenu(e, anchor, ev)
+              }}
+            />
+          </div>
+        {/each}
+      </div>
+    </Popover>
+  </PopoverProvider>
 {/if}
 
 <style>

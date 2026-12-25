@@ -38,7 +38,7 @@
     "electron-vite": "6.0.0",
     "eslint": "^10.12.0",
     "eslint-plugin-svelte": "^3.23.1",
-    "html-blazing-popovers": "github:raythurnvoid/html-blazing-popovers#fcc6c55f491af080dd9f66d727bc75b623551892",
+    "html-blazing-popovers": "github:raythurnvoid/html-blazing-popovers#e390170ec45576c549df1ba08fe5bfffe25f643e",
     "prettier": "^3.9.10",
     "prettier-plugin-svelte": "^4.1.1",
     "storybook": "11.1.0",

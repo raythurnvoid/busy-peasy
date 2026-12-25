@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { Popover, PopoverProvider } from 'html-blazing-popovers/svelte/popover'
   import type { Calendar, EventInput } from '../../../shared/api'
   import { formats } from '../lib/settings.svelte'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, fromDateKey } from '../lib/time'
-  import Popover from './Popover.svelte'
 
   // Opens on a click in empty grid space. Enter saves; "More options" moves to the full dialog.
   let {
@@ -17,7 +17,7 @@
   }: {
     draft: EventInput
     calendars: Calendar[]
-    anchor: { left: number; top: number; right: number; bottom: number }
+    anchor: DOMRect
     onsave: (input: EventInput) => Promise<void>
     onmore: () => void
     onclose: () => void
@@ -49,27 +49,37 @@
   }
 </script>
 
-<Popover {anchor} label="New event" width="25rem" {onclose}>
-  <form
-    onsubmit={(e) => {
-      e.preventDefault()
-      void save()
-    }}
+<PopoverProvider placement="right-start" open setOpen={onclose}>
+  <Popover
+    modal
+    slide
+    gutter={8}
+    class="popover-card pz-panel"
+    style="width: 25rem"
+    aria-label="New event"
+    getAnchorRect={() => anchor}
   >
-    <input class="title" placeholder="Add title" aria-label="Title" bind:value={draft.title} />
-    <div class="when">{when}</div>
-    <select aria-label="Calendar" bind:value={draft.calendarId}>
-      {#each calendars as calendar (calendar.id)}
-        <option value={calendar.id}>{calendar.name}</option>
-      {/each}
-    </select>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <div class="buttons">
-      <button type="button" class="text-btn" onclick={onmore}>More options</button>
-      <button type="submit" class="filled-btn" aria-disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-    </div>
-  </form>
-</Popover>
+    <form
+      onsubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      <input class="title" placeholder="Add title" aria-label="Title" bind:value={draft.title} />
+      <div class="when">{when}</div>
+      <select aria-label="Calendar" bind:value={draft.calendarId}>
+        {#each calendars as calendar (calendar.id)}
+          <option value={calendar.id}>{calendar.name}</option>
+        {/each}
+      </select>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      <div class="buttons">
+        <button type="button" class="text-btn" onclick={onmore}>More options</button>
+        <button type="submit" class="filled-btn" aria-disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  </Popover>
+</PopoverProvider>
 
 <style>
   form {

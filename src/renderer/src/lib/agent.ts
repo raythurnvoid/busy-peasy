@@ -99,9 +99,9 @@ function controls(): HTMLElement[] {
   )
 }
 
-// The name of the top dialog or popover. null: none.
+// The name of the top dialog, popover or menu. null: none.
 export function openDialog(): string | null {
-  const dialog = [...document.querySelectorAll<HTMLElement>('dialog:modal, [role="dialog"]')].at(-1)
+  const dialog = [...document.querySelectorAll<HTMLElement>('dialog:modal, [role="dialog"], [role="menu"]')].at(-1)
   return dialog ? nameOf(dialog) || 'Dialog' : null
 }
 

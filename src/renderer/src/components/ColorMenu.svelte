@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { Menu, MenuItem, MenuItemRadio, MenuProvider } from 'html-blazing-popovers/svelte/menu'
   import type { Account, Calendar, CalendarEvent } from '../../../shared/api'
   import { isInvite, labelsHint } from '../../../shared/events'
   import { textOn } from '../lib/color'
   import { tip } from '../lib/tip'
-  import Popover from './Popover.svelte'
 
-  // Google's right-click menu on an event: Delete, a line, the calendar's colors and Default. A real menu: only the
-  // current item is a tab stop, and the arrow keys move between the items.
+  // Google's right-click menu on an event: Delete, a line, the calendar's colors and Default. Left/Up: previous,
+  // Right/Down: next, like Google. The first item with data-autofocus takes focus: the checked color, else Default, so
+  // Shift+F10 then Enter never deletes.
   let {
     event,
     calendar,
@@ -37,96 +38,80 @@
   const colors = $derived(event.cancelled ? [] : calendar.colors)
   const hint = $derived(!event.cancelled && labelsHint(calendar, account))
   const CHECK = 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'
-
-  // The item that is the tab stop. It starts on the checked color, so Shift+F10 then Enter never deletes.
-  // Popover focuses the first tab stop, which is this one.
-  // svelte-ignore state_referenced_locally
-  let active = $state(colors.some((c) => c.key === event.colorKey) ? `color:${event.colorKey}` : colors.length > 0 ? 'default' : canDelete ? 'delete' : 'signin')
-  const tab = (item: string): number => (active === item ? 0 : -1)
-  let menu: HTMLDivElement | undefined = $state()
-
-  // Left/Up: previous, Right/Down: next, like Google, with no wrap. Home and End: the first and last item. Tab closes the
-  // menu, like a native one, and focus goes back to the event.
-  function move(e: KeyboardEvent): void {
-    if (e.key === 'Tab') {
-      e.preventDefault()
-      return onclose()
-    }
-    const items = [...menu!.querySelectorAll<HTMLElement>('[data-item]')]
-    const i = items.indexOf(document.activeElement as HTMLElement)
-    const to = ({ ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 } as Record<string, number>)[e.key]
-    if (to === undefined) return
-    e.preventDefault()
-    items[Math.max(0, Math.min(items.length - 1, to))].focus()
-  }
 </script>
 
-<!-- The card is named by the event, the menu by what it is, so a screen reader does not say one name twice. -->
-<Popover {anchor} label={event.title || '(No title)'} width="20rem" {onclose}>
-  <div
-    class="menu"
-    role="menu"
-    aria-label="Event options"
-    tabindex="-1"
-    bind:this={menu}
-    onkeydown={move}
-    onfocusin={(e) => (active = (e.target as HTMLElement).dataset.item ?? active)}
+<MenuProvider placement="right-start" orientation="both" virtualFocus={false} open setOpen={onclose}>
+  <Menu
+    modal
+    slide
+    gutter={8}
+    class="popover-card pz-panel"
+    style="width: 20rem"
+    aria-label={event.title || '(No title)'}
+    aria-description="Event options"
+    getAnchorRect={() => anchor}
   >
-    {#if canDelete}
-      <button type="button" class="item" role="menuitem" data-item="delete" tabindex={tab('delete')} onclick={ondelete}>{deleteLabel}</button>
-    {/if}
-    {#if colors.length > 0}
-      {#if canDelete}<div class="line" role="separator"></div>{/if}
-      <div class="swatches">
-        {#each colors as color (color.key)}
-          <button
-            type="button"
-            class="swatch"
-            role="menuitemradio"
-            aria-checked={event.colorKey === color.key}
-            aria-label={color.name}
-            {@attach tip(color.name)}
-            data-item="color:{color.key}"
-            tabindex={tab(`color:${color.key}`)}
-            style:--c={color.color}
-            onclick={() => onpick(color.key)}
-          >
-            <!-- textOn: a white check is not seen on Banana. -->
-            {#if event.colorKey === color.key}<svg viewBox="0 0 24 24" aria-hidden="true" style:fill={textOn(color.color)}><path d={CHECK} /></svg>{/if}
-          </button>
-        {/each}
-      </div>
-      <!-- Outlook has no Default: it takes off the categories that have a color, and keeps the others. -->
-      <button
-        type="button"
-        class="item"
-        role="menuitemradio"
-        aria-checked={event.colorKey === null}
-        {@attach tip(account?.provider === 'outlook' ? 'Remove color categories' : null)}
-        data-item="default"
-        tabindex={tab('default')}
-        onclick={() => onpick(null)}
-      >
-        <span class="ring" style:--c={calendar.color}>
-          {#if event.colorKey === null}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={CHECK} /></svg>{/if}
-        </span>
-        Default
-      </button>
-    {/if}
-    {#if hint}
-      <button type="button" class="item" role="menuitem" data-item="signin" tabindex={tab('signin')} onclick={onsignin}>
-        Sign in again to see all event colors
-      </button>
-    {/if}
-  </div>
-</Popover>
+    <div class="menu">
+      {#if canDelete}
+        <MenuItem data-autofocus={colors.length === 0} onclick={ondelete}>
+          {#snippet render(props)}
+            <button type="button" class="item" {...props}>{deleteLabel}</button>
+          {/snippet}
+        </MenuItem>
+      {/if}
+      {#if colors.length > 0}
+        {#if canDelete}<div class="line" role="separator"></div>{/if}
+        <div class="swatches">
+          {#each colors as color (color.key)}
+            <MenuItemRadio
+              checked={event.colorKey === color.key}
+              hideOnClick
+              data-autofocus={event.colorKey === color.key}
+              aria-label={color.name}
+              onclick={() => onpick(color.key)}
+            >
+              {#snippet render(props)}
+                <button type="button" class="swatch" style:--c={color.color} {...props} {@attach tip(color.name)}>
+                  <!-- textOn: a white check is not seen on Banana. -->
+                  {#if event.colorKey === color.key}<svg viewBox="0 0 24 24" aria-hidden="true" style:fill={textOn(color.color)}><path d={CHECK} /></svg>{/if}
+                </button>
+              {/snippet}
+            </MenuItemRadio>
+          {/each}
+        </div>
+        <!-- Outlook has no Default: it takes off the categories that have a color, and keeps the others. -->
+        <MenuItemRadio checked={event.colorKey === null} hideOnClick data-autofocus="true" onclick={() => onpick(null)}>
+          {#snippet render(props)}
+            <button
+              type="button"
+              class="item"
+              {...props}
+              {@attach tip(account?.provider === 'outlook' ? 'Remove color categories' : null)}
+            >
+              <span class="ring" style:--c={calendar.color}>
+                {#if event.colorKey === null}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={CHECK} /></svg>{/if}
+              </span>
+              Default
+            </button>
+          {/snippet}
+        </MenuItemRadio>
+      {/if}
+      {#if hint}
+        <MenuItem data-autofocus="true" onclick={onsignin}>
+          {#snippet render(props)}
+            <button type="button" class="item" {...props}>Sign in again to see all event colors</button>
+          {/snippet}
+        </MenuItem>
+      {/if}
+    </div>
+  </Menu>
+</MenuProvider>
 
 <style>
   .menu {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-    outline: none;
   }
 
   .item {
@@ -206,9 +191,15 @@
       forced-color-adjust: none;
     }
 
-    .swatch[aria-checked='true'] {
+    /* Backgrounds are gone, so the current item has a ring, also with the mouse. The check marks the picked color. */
+    .item:focus,
+    .swatch:focus {
       outline: 2px solid Highlight;
       outline-offset: 2px;
+    }
+
+    .line {
+      background: CanvasText;
     }
   }
 </style>
