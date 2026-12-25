@@ -941,6 +941,8 @@ describe('buttons', () => {
       await saveDinner(2)
       await read(() => window.saves[0].fail())
       await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      // The user looks at the form.
+      await press('Tab')
       await read(() => window.saves[1].done())
       await expect.poll(() => count(SMALL_FORM)).toBe(0)
       await nextFrame()
@@ -948,6 +950,22 @@ describe('buttons', () => {
       await saveDinner(3)
       await read(() => window.saves[2].done())
       await expect.poll(failed).toMatchObject({ toast: 'Event saved' })
+    })
+
+    it.each([
+      ['key', () => press('Tab')],
+      ['drag', () => dragDown(FREE_TIME, 48)],
+      ['click of an agent', () => agent('click', { name: 'Today' })]
+    ])('a note replaces an error after a %s in the page', async (_, use) => {
+      await saveLunch()
+      await press('Escape')
+      await dragDown('Dentist', 48)
+      await expect.poll(saves).toBe(2)
+      await read(() => window.saves[0].fail())
+      await expect.poll(failed).toMatchObject({ toast: LUNCH })
+      await use()
+      await read(() => window.saves[1].done())
+      await expect.poll(async () => (await failed()).toast).toMatch('Event rescheduled')
     })
 
     it('an older error does not replace a newer one when the window shows again', async () => {

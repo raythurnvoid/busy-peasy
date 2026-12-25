@@ -142,8 +142,11 @@ export async function clickAt(place: { x: number; y: number }, button = 'left'):
     await command('Input.dispatchMouseEvent', { type, ...place, button, clickCount: 1 })
 }
 
-export async function dragDown(name: string, distance: number): Promise<void> {
-  const { x, y } = await find('button', name)
+export async function dragDown(
+  from: string | { x: number; y: number },
+  distance: number
+): Promise<void> {
+  const { x, y } = typeof from === 'string' ? await find('button', from) : from
   const mouse = (type: string, y: number, buttons: number): Promise<void> =>
     command('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 })
   await mouse('mousePressed', y, 1)
