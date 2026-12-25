@@ -47,6 +47,9 @@
     showDeclined: 'Show declined events'
   }
 
+  // An older save can end while this window is open. Then initial changes, and the fields here do not.
+  // svelte-ignore state_referenced_locally
+  const opened = $state.snapshot(initial)
   // svelte-ignore state_referenced_locally
   let form = $state($state.snapshot(initial))
   let section = $state(SECTIONS[0])
@@ -111,12 +114,12 @@
     if (saving) return
     error = ''
     saving = true
-    const changed = (Object.keys(NAMES) as (keyof Settings)[]).filter(
-      (key) => JSON.stringify(next[key]) !== JSON.stringify(initial[key])
-    )
+    const changed = changes()
     try {
-      await onsave($state.snapshot(next))
-      onclose()
+      const edits = Object.fromEntries(changed.map((key) => [key, next[key]]))
+      await onsave($state.snapshot({ ...initial, ...edits }))
+      // Closed while it saved: onclose would close Settings that were opened again.
+      if (!closed) onclose()
     } catch (e) {
       error = errorMessage(e)
       if (closed && changed.length > 0)
@@ -129,7 +132,11 @@
     }
   }
 
-  const hasChanges = (): boolean => JSON.stringify(next) !== JSON.stringify(initial)
+  const changes = (): (keyof Settings)[] =>
+    (Object.keys(NAMES) as (keyof Settings)[]).filter(
+      (key) => JSON.stringify(next[key]) !== JSON.stringify(opened[key])
+    )
+  const hasChanges = (): boolean => changes().length > 0
 
   function close(): void {
     if (hasChanges()) discard = 'close'

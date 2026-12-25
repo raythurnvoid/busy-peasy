@@ -1936,6 +1936,45 @@ describe('buttons', () => {
     }
   })
 
+  // Settings save that weekends hide, and are opened again before the save ends.
+  const oldSettings = async (): Promise<void> => {
+    await open()
+    await read(() => {
+      const save = window.api.saveSettings
+      window.api.saveSettings = (settings) => {
+        document.title = `weekends ${settings.showWeekends}, declined ${settings.showDeclined}`
+        return save(settings)
+      }
+    })
+    await press('s')
+    await click('[role=tab]', 'Appearance')
+    await click('dialog label', 'Show weekends')
+    await press('Ctrl+s', 'Escape')
+    await click('button', 'Discard changes')
+    await press('s')
+    await click('[role=tab]', 'Appearance')
+    await read(() => window.saves[0].done())
+    await nextFrame()
+  }
+
+  it('an old Save of Settings does not close Settings that were opened again', async () => {
+    await oldSettings()
+    expect(await count('dialog[open]')).toBe(1)
+    // Nothing changed here, so no question.
+    await press('Escape')
+    await expect.poll(() => count('dialog')).toBe(0)
+  })
+
+  it('Settings that were opened during an older Save do not undo it', async () => {
+    await oldSettings()
+    await click('dialog label', 'Show declined events')
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(2)
+    expect(await read(() => document.title)).toBe('weekends false, declined false')
+    await read(() => window.saves[1].done())
+    await expect.poll(() => count('dialog')).toBe(0)
+  })
+
   it('look pale when they are disabled', async () => {
     await open()
     const looks = await read(() =>
