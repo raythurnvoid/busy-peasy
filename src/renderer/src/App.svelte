@@ -140,11 +140,13 @@
   // The type is on $state, so TypeScript does not take search as always null in the code below.
   let search = $state<{ text: string; ran: string; events: CalendarEvent[] | null; more: boolean } | null>(null)
   // decline: an Outlook "No" waiting to be sent, not a delete. notify: the answer to the cancellation question.
+  // text: its toast.
   let pendingDelete: {
     event: CalendarEvent
     timer: ReturnType<typeof setTimeout>
     scope: Scope
     decline: boolean
+    text: string
     notify?: boolean
   } | null = $state(null)
   // Sent deletes stay hidden until the delete and the reload after it finish.
@@ -538,17 +540,16 @@
     dialog = { initial: newInput(start, false, calendar), eventId: null, recurring: false, viewOnly: false, timesLocked: false }
   }
 
-  // The form that is open shows why its save failed. After it was closed, a toast does.
-  async function saveFrom(title: string, save: Promise<void>): Promise<void> {
-    const form = draft ?? dialog
-    const input = draft?.input
+  // An open form shows why its save failed. After it was closed, a toast does.
+  async function saveFrom(form: NonNullable<typeof draft | typeof dialog>, title: string, save: Promise<void>): Promise<void> {
     try {
       await save
     } catch (e) {
-      if ((draft ?? dialog) === form) throw e
+      if (form === draft || form === dialog) throw e
       saveFailed(title, e)
-      // More options opens the same event: its next save replaces the error.
-      if (dialog && dialog.initial !== input) unseen = toast!.text
+      // The next save of the same event replaces the error. More options opens the same new event.
+      const same = 'input' in form ? dialog?.initial === form.input : form.eventId !== null && dialog?.eventId === form.eventId
+      if (dialog && !same) unseen = toast!.text
     }
   }
 
@@ -783,8 +784,8 @@
     selected = null
     commitDelete()
     const google = accountOf(event.calendarId)?.provider === 'google'
-    pendingDelete = { event, scope, decline: false, notify, timer: setTimeout(commitDelete, UNDO_MS) }
     const text = event.cancelled || (google && isInvite(event)) ? 'Event removed' : isInvite(event) ? 'Event declined' : 'Event deleted'
+    pendingDelete = { event, scope, decline: false, text, notify, timer: setTimeout(commitDelete, UNDO_MS) }
     if (scope === 'following') {
       commitDelete()
       return showNote(text)
@@ -800,8 +801,9 @@
     commitDelete()
     if (answer === 'declined' && accountOf(event.calendarId)?.provider === 'outlook') {
       focusNext(event.id)
-      pendingDelete = { event, scope, decline: true, timer: setTimeout(commitDelete, UNDO_MS) }
-      toast = { text: 'Reply sent', undo: undoDelete }
+      const text = 'Reply sent'
+      pendingDelete = { event, scope, decline: true, text, timer: setTimeout(commitDelete, UNDO_MS) }
+      toast = { text, undo: undoDelete }
       return
     }
     // An Outlook sign-in renew can take a minute, so say at once that the answer is on its way.
@@ -839,10 +841,11 @@
 
   function commitDelete(): void {
     if (!pendingDelete) return
-    const { event, timer, scope, decline, notify } = pendingDelete
+    const { event, timer, scope, decline, text, notify } = pendingDelete
     clearTimeout(timer)
     pendingDelete = null
-    toast = null
+    // An error that took the place of this toast stays, without Undo.
+    toast = toast?.undo && toast.text !== text ? { text: toast.text, undo: null } : null
     // A "No" to all events of an Outlook series removes every one of them, like a delete of all events.
     const ids =
       scope === 'event' ? [event.id] : loaded.filter((e) => sameSeries(e, event) && (scope === 'series' || e.start >= event.start)).map((e) => e.id)
@@ -1257,7 +1260,7 @@
     bind:draft={draft.input}
     calendars={writable}
     anchor={draft.anchor}
-    onsave={(input) => saveFrom(input.title, create(input))}
+    onsave={(input) => saveFrom(draft!, input.title, create(input))}
     onmore={() => {
       dialog = { initial: draft!.input, eventId: null, recurring: false, viewOnly: false, timesLocked: false }
       draft = null
@@ -1282,7 +1285,7 @@
     {defaultReminders}
     series={open.series}
     onsave={(input, options) =>
-      saveFrom(input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, input, options))}
+      saveFrom(open, input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, input, options))}
     onclose={() => {
       dialog = null
       if (unseen) toast = { text: unseen, undo: pendingDelete ? undoDelete : null }

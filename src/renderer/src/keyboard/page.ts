@@ -9,6 +9,9 @@ declare global {
     saves: { done: () => void; fail: () => void }[]
     // Runs a command of an agent.
     agent: Parameters<typeof window.api.onAgentCommand>[0]
+    // Set by a test, to end a wait of the app itself.
+    endUndo?: () => void
+    endSeries?: () => void
   }
 }
 

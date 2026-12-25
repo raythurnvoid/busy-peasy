@@ -62,9 +62,7 @@
 
 <SelectProvider value={key(value)} setValue={pick} {open} setOpen={(next) => (open = next)}>
   {#if showLabel}<SelectLabel>{label}</SelectLabel>{/if}
-  <!-- typeahead: a key never changes the value of a closed field. -->
   <Select
-    typeahead={false}
     {disabled}
     aria-label={showLabel ? undefined : label}
     aria-describedby={describedby}
@@ -75,7 +73,8 @@
       >
     {/snippet}
   </Select>
-  <!-- unmountOnHide: an event with five reminders has almost 500 rows. -->
+  <!-- unmountOnHide: an event with five reminders has almost 500 rows. It also keeps a key from changing a closed
+       field. -->
   <SelectPopover
     {gutter}
     unmountOnHide

@@ -154,7 +154,8 @@ async function after(): Promise<ReturnType<typeof snapshot>> {
 export async function click(target: { ref?: unknown; name?: unknown; role?: unknown }): Promise<ReturnType<typeof snapshot>> {
   const el = find(target)
   if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('This control is disabled.')
-  el.focus()
+  // The focus stays on the field of a list, like with the mouse.
+  if (roleOf(el) !== 'option') el.focus()
   el.click()
   return after()
 }
@@ -165,6 +166,8 @@ export async function fill(target: { ref?: unknown; name?: unknown; value?: unkn
   if (typeof target.value !== 'string') throw new Error('Give a value.')
   const value = target.value
   if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+    // Like the mouse: this closes an open list.
+    el.focus()
     if (el.checked !== (value === 'true')) el.click()
     return after()
   }

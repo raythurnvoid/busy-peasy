@@ -168,13 +168,16 @@ describe('time zone field', () => {
     await openField()
     await press(...'tok')
     await expect.poll(field).toMatchObject({ text: 'tok', open: true, row: JAPAN })
-    const rows = await count(`${START} [role=option]`)
     // From the first row to the last one and back.
+    const last = await read(
+      (start) => document.querySelector(`${start} [role=option]:last-child .names span`)!.textContent,
+      START
+    )
+    expect(last).not.toBe(JAPAN)
     await press('ArrowUp')
-    await expect.poll(async () => (await field()).row).not.toBe(JAPAN)
+    await expect.poll(field).toMatchObject({ row: last })
     await press('ArrowDown')
     await expect.poll(field).toMatchObject({ row: JAPAN })
-    expect(rows).toBeGreaterThan(1)
     await press('Enter')
     await expect.poll(field).toEqual({ text: JAPAN, selected: true, open: false })
     expect(await count('dialog[open]')).toBe(2)
@@ -194,6 +197,17 @@ describe('time zone field', () => {
     await click(START)
     await press(...'tok')
     await expect.poll(field).toMatchObject({ text: 'tok', row: JAPAN })
+  })
+
+  it('keeps the marked row with a second click', async () => {
+    await openField()
+    await click(START)
+    await press('ArrowDown')
+    await expect.poll(async () => (await field()).row).not.toBe(LISBON)
+    const { row } = await field()
+    await click(START)
+    await nextFrame()
+    expect(await field()).toMatchObject({ open: true, row })
   })
 
   it('picks a zone with the mouse and keeps the focus', async () => {
@@ -244,7 +258,7 @@ describe('time zone field', () => {
     expect(space).toBeGreaterThanOrEqual(0)
   })
 
-  it('shows the country of the marked row in high contrast', async () => {
+  it('shows the marked row and its country in high contrast', async () => {
     await openField({ highContrast: true })
     await press('ArrowDown')
     await expect.poll(() => count('[data-active-item] .sub')).toBe(1)
@@ -254,6 +268,10 @@ describe('time zone field', () => {
       )
     )
     expect(country).toBe(name)
+    // The row has no background there.
+    expect(
+      await read(() => getComputedStyle(document.querySelector('[data-active-item]')!).outlineStyle)
+    ).toBe('solid')
   })
 })
 
@@ -312,13 +330,20 @@ describe('guest field', () => {
     expect(await focus()).toBe('Guests')
   })
 
-  it('adds an address typed in full, not a longer known one', async () => {
+  it('keeps the focus when an agent clicks in its list', async () => {
+    await agent('click', { name: 'G Guest 1 guest1@example.com' })
+    await expect.poll(() => count('[aria-label^="Remove guest1@"]')).toBe(1)
+    expect(await focus()).toBe('Guests')
+  })
+
+  it.each([
+    ['guest1@example.co', ['Enter']],
+    ['guest1@example.com', ['ArrowDown', 'Enter']]
+  ])('adds %s after an address typed in full and %s', async (added, keys) => {
     await press('Backspace', ...'guest1@example.co')
     await expect.poll(() => count(`${LIST} [role=option]`)).toBe(1)
-    await press('Enter')
-    await expect
-      .poll(() => count('[aria-label="Remove guest1@example.co from guest list"]'))
-      .toBe(1)
+    await press(...keys)
+    await expect.poll(() => count(`[aria-label="Remove ${added} from guest list"]`)).toBe(1)
   })
 })
 
@@ -448,6 +473,9 @@ it('an agent fills a closed select by its text, and sees only the lists that are
   await expect(agent('fill', { name: 'Reminder 1 unit', value: 'year' })).rejects.toThrow(
     'No option "year". Options: minutes, hours, days, weeks'
   )
+  await agent('click', { name: 'Calendar' })
+  await agent('fill', { name: 'All day', value: 'true' })
+  await nextFrame()
   expect(
     (await agent('snapshot', {})).controls.filter((c) => c.role === 'option' || c.expanded)
   ).toEqual([])
@@ -508,6 +536,15 @@ describe('selects of the event dialog', () => {
     }
     await press('ArrowDown')
     await expect.poll(() => select(CALENDAR)).toMatchObject({ open: true })
+  })
+
+  it('a key right after Esc does not change the closed field', async () => {
+    await openDialog(CALENDAR)
+    await press('ArrowDown')
+    await expect.poll(() => select(CALENDAR)).toMatchObject({ open: true })
+    await press('Escape', 'f')
+    await nextFrame()
+    expect(await select(CALENDAR)).toEqual({ value: 'anna@example.com', open: false })
   })
 
   it('opens the repeat rules with Down, and "Custom..." only with Enter', async () => {
@@ -644,6 +681,83 @@ describe('buttons', () => {
     await expect.poll(() => count('dialog')).toBe(0)
     await nextFrame()
     expect((await failed()).toast).toMatch('Event saved')
+  })
+
+  it('a save that works replaces the error of an older save of the same event', async () => {
+    await open()
+    for (const n of [1, 2]) {
+      await click('button', 'Dentist')
+      await expect.poll(() => count('[role=dialog]')).toBe(1)
+      await press('e')
+      await expect.poll(() => count('dialog')).toBe(1)
+      await agent('fill', { name: 'Reminder 1 time', value: '25' })
+      await press('Ctrl+s')
+      await expect.poll(saves).toBe(n)
+      if (n === 2) break
+      await press('Escape')
+      await click('button', 'Discard')
+      await expect.poll(() => count('dialog')).toBe(0)
+    }
+    await read(() => window.saves[0].fail())
+    await expect.poll(failed).toMatchObject({ toast: 'Could not save "Dentist". No connection' })
+    await read(() => window.saves[1].done())
+    await expect.poll(() => count('dialog')).toBe(0)
+    await nextFrame()
+    expect((await failed()).toast).toMatch('Event saved')
+  })
+
+  it('the error of a late save stays when the time of a delete ends', async () => {
+    await open()
+    // The test ends the 8 seconds of Undo itself.
+    await read(() => {
+      const wait = window.setTimeout
+      window.setTimeout = ((run: () => void, ms: number) =>
+        ms === 8000 ? void (window.endUndo = run) : wait(run, ms)) as never
+    })
+    await click('button', 'Dentist')
+    await expect.poll(() => count('[role=dialog]')).toBe(1)
+    await press('Delete')
+    await expect.poll(failed).toMatchObject({ toast: 'Event deleted' })
+    await clickAt(FREE_TIME)
+    await expect.poll(() => count(SMALL_FORM)).toBe(1)
+    await press(...'lunch', 'Enter')
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await read(() => window.saves[0].fail())
+    const toast = 'Could not save "lunch". No connection'
+    await expect.poll(failed).toMatchObject({ toast })
+    expect(await count('.toast button')).toBe(2)
+    await read(() => window.endUndo!())
+    await nextFrame()
+    expect(await failed()).toMatchObject({ toast })
+    expect(await count('.toast button')).toBe(1)
+  })
+
+  it('a save that fails after its event dialog was closed shows a message, with the small form open', async () => {
+    await open()
+    // The dialog waits for the rule of the series, and the small form opens first.
+    await read(() => {
+      window.api.getSeries = () => new Promise((done) => (window.endSeries = () => done(null)))
+    })
+    await click('button', 'Weekly plan')
+    await expect.poll(() => count('[role=dialog]')).toBe(1)
+    await press('e')
+    await expect.poll(() => count('[role=dialog]')).toBe(0)
+    await clickAt(FREE_TIME)
+    await expect.poll(() => count(SMALL_FORM)).toBe(1)
+    await read(() => window.endSeries!())
+    await expect.poll(() => count('dialog')).toBe(1)
+    await agent('fill', { name: 'Reminder 1 time', value: '25' })
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await click('button', 'Discard')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await read(() => window.saves[0].fail())
+    await expect
+      .poll(failed)
+      .toEqual({ toast: 'Could not save "Weekly plan". No connection', alerts: 0 })
+    expect(await count(SMALL_FORM)).toBe(1)
   })
 
   it('Save of a closed small form does not close a new one', async () => {
