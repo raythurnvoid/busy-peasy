@@ -578,6 +578,72 @@ describe('buttons', () => {
     await expect.poll(focus).toBe('Save')
     expect(await saves()).toBe(1)
     expect(await count('[role=alert]')).toBe(1)
+    expect(await count('.toast')).toBe(0)
+  })
+
+  const failed = (): Promise<{ toast?: string; alerts: number }> =>
+    read(() => ({
+      toast: document.querySelector('.toast span')?.textContent,
+      alerts: document.querySelectorAll('[role=alert]').length
+    }))
+
+  it.each([
+    ['Esc', () => press('Escape')],
+    ['a press outside', () => clickAt(OUTSIDE)],
+    ['More options', () => click('button', 'More options')]
+  ])('a save that fails after %s closed the small form shows a message', async (_, close) => {
+    await open()
+    await clickAt(FREE_TIME)
+    await expect.poll(() => count(SMALL_FORM)).toBe(1)
+    await press(...'lunch', 'Enter')
+    await expect.poll(saves).toBe(1)
+    await close()
+    await expect.poll(() => count(SMALL_FORM)).toBe(0)
+    await read(() => window.saves[0].fail())
+    await expect.poll(failed).toEqual({ toast: 'Could not save "lunch". No connection', alerts: 0 })
+  })
+
+  it('a save that fails after its event dialog was closed shows a message, and a new dialog stays as it is', async () => {
+    const title = (): Promise<string | undefined> =>
+      read(() => document.querySelector<HTMLInputElement>('dialog[open] [aria-label=Title]')?.value)
+    await open()
+    await press('c')
+    await expect.poll(title).toBe('')
+    await press(...'lunch', 'Ctrl+s')
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await click('button', 'Discard')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await press('c')
+    await expect.poll(title).toBe('')
+    await press(...'dinner')
+    await read(() => window.saves[0].fail())
+    await expect.poll(failed).toEqual({ toast: 'Could not save "lunch". No connection', alerts: 0 })
+    expect(await title()).toBe('dinner')
+    // Behind the new dialog nobody saw it, so the note of the new event does not replace it.
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(2)
+    await read(() => window.saves[1].done())
+    await expect.poll(() => count('dialog')).toBe(0)
+    await nextFrame()
+    expect((await failed()).toast).toBe('Could not save "lunch". No connection')
+  })
+
+  it('a save that works after More options replaces the error of the small form', async () => {
+    await open()
+    await clickAt(FREE_TIME)
+    await expect.poll(() => count(SMALL_FORM)).toBe(1)
+    await press(...'lunch', 'Enter')
+    await expect.poll(saves).toBe(1)
+    await click('button', 'More options')
+    await read(() => window.saves[0].fail())
+    await expect.poll(failed).toMatchObject({ toast: 'Could not save "lunch". No connection' })
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(2)
+    await read(() => window.saves[1].done())
+    await expect.poll(() => count('dialog')).toBe(0)
+    await nextFrame()
+    expect((await failed()).toast).toMatch('Event saved')
   })
 
   it('Save of a closed small form does not close a new one', async () => {

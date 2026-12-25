@@ -151,6 +151,8 @@
   let deleting: number[] = $state([])
   // undo: what the Undo button does. null: no Undo button.
   let toast: { text: string; undo: (() => void) | null } | null = $state(null)
+  // An error behind the dialog of another event, shown again when that dialog closes.
+  let unseen = ''
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
   // Dragged events, shown at their new times while the write runs. They replace the stored copy, so a failed write
@@ -536,6 +538,25 @@
     dialog = { initial: newInput(start, false, calendar), eventId: null, recurring: false, viewOnly: false, timesLocked: false }
   }
 
+  // The form that is open shows why its save failed. After it was closed, a toast does.
+  async function saveFrom(title: string, save: Promise<void>): Promise<void> {
+    const form = draft ?? dialog
+    const input = draft?.input
+    try {
+      await save
+    } catch (e) {
+      if ((draft ?? dialog) === form) throw e
+      saveFailed(title, e)
+      // More options opens the same event: its next save replaces the error.
+      if (dialog && dialog.initial !== input) unseen = toast!.text
+    }
+  }
+
+  function saveFailed(title: string, e: unknown): void {
+    const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
+    toast = { text: `Could not save "${title || '(No title)'}". ${reason}`, undo: pendingDelete ? undoDelete : null }
+  }
+
   async function create(input: EventInput, notify?: boolean): Promise<void> {
     const saved = await window.api.createEvent(input, notify)
     store('lastCalendar', String(input.calendarId))
@@ -681,10 +702,7 @@
             setTimeout(() => save === colorSaves && (colorSaved = false), NOTE_MS)
           })
         },
-        (e) => {
-          const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
-          toast = { text: `Could not save "${event.title || '(No title)'}". ${reason}`, undo: pendingDelete ? undoDelete : null }
-        }
+        (e) => saveFailed(event.title, e)
       )
       .finally(() => (coloring = coloring.filter((id) => id !== event.id)))
   }
@@ -1239,7 +1257,7 @@
     bind:draft={draft.input}
     calendars={writable}
     anchor={draft.anchor}
-    onsave={create}
+    onsave={(input) => saveFrom(input.title, create(input))}
     onmore={() => {
       dialog = { initial: draft!.input, eventId: null, recurring: false, viewOnly: false, timesLocked: false }
       draft = null
@@ -1263,8 +1281,13 @@
     joinUrl={open.joinUrl}
     {defaultReminders}
     series={open.series}
-    onsave={(input, options) => (open.eventId === null ? create(input, options.notify) : update(open.eventId, input, options))}
-    onclose={() => (dialog = null)}
+    onsave={(input, options) =>
+      saveFrom(input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, input, options))}
+    onclose={() => {
+      dialog = null
+      if (unseen) toast = { text: unseen, undo: pendingDelete ? undoDelete : null }
+      unseen = ''
+    }}
   />
 {/if}
 
