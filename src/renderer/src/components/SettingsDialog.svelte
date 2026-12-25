@@ -175,6 +175,8 @@
 >
   <form
     oninvalidcapture={(e) => {
+      // An older save set it.
+      error = ''
       // Only reminder amounts have constraints. Reveal the row before it gets the focus.
       flushSync(() => (section = 'Event settings'))
       void focusWrong(e)

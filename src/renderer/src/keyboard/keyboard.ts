@@ -1975,6 +1975,38 @@ describe('buttons', () => {
     await expect.poll(() => count('dialog')).toBe(0)
   })
 
+  it.each([
+    ['the event dialog', () => press('c'), 'End date', 'Enter an end date.'],
+    [
+      'Settings',
+      async () => {
+        await press('s')
+        await click('[role=tab]', 'Event settings')
+      },
+      'Reminder 1 time',
+      'Enter a whole number from 0 to 40320.'
+    ]
+  ])(
+    'Save of %s takes its older error away, also when it finds a wrong field',
+    async (_, show, field, text) => {
+      const alerts = (): Promise<string[]> =>
+        read(() => [...document.querySelectorAll('[role=alert]')].map((el) => el.textContent))
+      await open()
+      await show()
+      await press('Ctrl+s')
+      await expect.poll(saves).toBe(1)
+      await read(() => window.saves[0].fail())
+      await expect.poll(alerts).toEqual(['No connection'])
+      await read(
+        (field) => document.querySelector<HTMLElement>(`dialog [aria-label="${field}"]`)!.focus(),
+        field
+      )
+      await press('Backspace', 'Ctrl+s')
+      await expect.poll(alerts).toEqual([text])
+      expect(await saves()).toBe(1)
+    }
+  )
+
   it('look pale when they are disabled', async () => {
     await open()
     const looks = await read(() =>

@@ -527,7 +527,11 @@
 >
   <form
     method="dialog"
-    oninvalidcapture={focusWrong}
+    oninvalidcapture={(e) => {
+      // An older save set it.
+      error = ''
+      void focusWrong(e)
+    }}
     onsubmit={(e) => {
       e.preventDefault()
       save()
