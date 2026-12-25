@@ -144,7 +144,9 @@ export async function clickAt(place: { x: number; y: number }, button = 'left'):
 
 export async function dragDown(
   from: string | { x: number; y: number },
-  distance: number
+  distance: number,
+  // Runs while the button is still down.
+  before?: () => Promise<void>
 ): Promise<void> {
   const { x, y } = typeof from === 'string' ? await find('button', from) : from
   const mouse = (type: string, y: number, buttons: number): Promise<void> =>
@@ -152,6 +154,7 @@ export async function dragDown(
   await mouse('mousePressed', y, 1)
   await mouse('mouseMoved', y + distance / 2, 1)
   await mouse('mouseMoved', y + distance, 1)
+  await before?.()
   await mouse('mouseReleased', y + distance, 0)
 }
 

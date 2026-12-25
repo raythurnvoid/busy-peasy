@@ -78,6 +78,8 @@
   const NOTE_MS = 5000
   // The longest Schedule read. main allows 430 days (MAX_RANGE in main/api.ts), with room for a DST hour.
   const SCHEDULE_DAYS = 425
+  // For an agent whose window did not open.
+  const WENT_ON = 'It did not open, because something else was opened or done in Busy Peasy meanwhile. Try again.'
 
   // Small per-device preferences. Storage can be blocked, so never rely on it.
   function stored(key: string): string | null {
@@ -338,12 +340,17 @@
         if (args.date) goTo(fromDateKey(args.date as string))
         if (next) setView(next.id)
       } else if (name === 'openEvent') {
-        await showEvent(args.event as CalendarEvent)
+        if (!(await showEvent(args.event as CalendarEvent))) throw new Error(WENT_ON)
       } else if (name === 'editEvent') {
-        await showEvent(args.event as CalendarEvent)
-        await edit(selected?.event ?? (args.event as CalendarEvent))
+        const event = args.event as CalendarEvent
+        if (!(await showEvent(event))) throw new Error(WENT_ON)
+        await edit(selected?.event ?? event)
         // edit() only shows a note for an event that is not loaded, e.g. in a hidden calendar.
-        if (!dialog) throw new Error('This event is not shown in the app. Its calendar may be hidden.')
+        if (dialog?.eventId !== event.id) {
+          throw new Error(
+            loaded.some((e) => e.id === event.id) ? WENT_ON : 'This event is not shown in the app. Its calendar may be hidden.'
+          )
+        }
       } else if (name === 'openNewEvent') {
         const input = args.input as EventInput
         const calendar = input.calendarId === undefined ? defaultCalendar() : writable.find((c) => c.id === input.calendarId)
@@ -389,17 +396,32 @@
     }
   }
 
+  // Some actions wait for main or for the network before they open a window. The user can go on meanwhile, and then the
+  // late window must not come over that. Call this before the wait: later it says if the user still waits. They do not
+  // after a newer action that waits. With an open popover they do until it closes, without one until the next key or press.
+  let waits = 0
+  let inputs = 0
+  function waiting(): () => boolean {
+    const [own, open, before] = [++waits, selected, inputs]
+    return () =>
+      waits === own &&
+      selected === open &&
+      (open !== null || inputs === before) &&
+      !draft &&
+      !document.querySelector('dialog[open]')
+  }
+
   // The event's day, with its popover open next to its chip or row. Not drawn (hidden weekend or declined, under
-  // "N more"): next to the middle of the view.
-  async function showEvent(event: CalendarEvent): Promise<void> {
+  // "N more"): next to the middle of the view. false: the user went on meanwhile, so it did not open.
+  async function showEvent(event: CalendarEvent): Promise<boolean> {
     colorMenu = null
     selected = null
     month?.closeMore()
     goTo(event.allDay ? fromDateKey(event.startDate!) : new Date(event.start))
+    const stillWaits = waiting()
     await loadEvents(range.start, range.days)
     await tick()
-    // The user opened something meanwhile: the popover would show over that dialog.
-    if (draft || document.querySelector('dialog[open]')) return
+    if (!stillWaits()) return false
     const chip = document.querySelector<HTMLElement>(`main [data-id="${event.id}"]:not([aria-hidden])`)
     // In Week and Day the chip can be out of the scrolled grid. Focused, so closing the popover goes back to it.
     chip?.scrollIntoView({ block: 'center' })
@@ -409,6 +431,7 @@
       event: events.find((e) => e.id === event.id) ?? event,
       anchor: chip?.getBoundingClientRect() ?? new DOMRect(main.left + main.width / 2, main.top, 0, 0)
     }
+    return true
   }
 
   // The view and the search results again: results follow sync and edits too.
@@ -565,6 +588,12 @@
 
   function seeError(): void {
     if (failed && !draft && !document.querySelector('dialog:modal')) failed.seen = true
+  }
+
+  // Not Alt and the like: Alt+Tab only leaves the app.
+  function countInput(e: Event): void {
+    if (!(e instanceof KeyboardEvent && ['Alt', 'Control', 'Meta', 'Shift'].includes(e.key))) inputs++
+    seeError()
   }
 
   $effect(() => {
@@ -744,15 +773,17 @@
   }
 
   // In a view-only calendar only the reminders can change. An invitee cannot change the times. The dialog starts from
-  // the stored guests and permissions.
+  // the stored guests and permissions. The popover stays open until the dialog can open.
   async function edit(event: CalendarEvent): Promise<void> {
     if (gone(event)) return
-    selected = null
+    const stillWaits = waiting()
     const viewOnly = !calendars.find((c) => c.id === event.calendarId)?.canEdit
     const details = await window.api.getEventDetails(event.id)
     if (!details) return showNote('The event has been removed from your calendar.')
     // Offline, the dialog still opens: the repeat select says the rule did not load.
     const series = ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
+    if (!stillWaits()) return
+    selected = null
     dialog = {
       initial: inputOf(event),
       eventId: event.id,
@@ -775,17 +806,22 @@
   // Which events a drag (times) or a delete (null) can change. One choice needs no question, unless it is a split. An
   // Outlook drag moves this event only (choicesFor); an Outlook delete can still end the series.
   async function askScope(event: CalendarEvent, times: Times | null): Promise<void> {
+    const stillWaits = waiting()
     const series = ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = choicesFor(series, event, times ?? event, { outlook })
-    if (asksScope(choices)) scoping = { event, times, choices, guests: !event.cancelled && (await hasGuestsToTell(event)) }
-    else void afterScope(event, times, choices[0])
+    if (!asksScope(choices)) return afterScope(event, times, choices[0], stillWaits)
+    const guests = !event.cancelled && (await hasGuestsToTell(event))
+    if (stillWaits()) scoping = { event, times, choices, guests }
   }
 
-  // Asks about update or cancellation emails next, like Google, while the popover stays open.
-  async function afterScope(event: CalendarEvent, times: Times | null, scope: Scope): Promise<void> {
-    if (!event.cancelled && (await hasGuestsToTell(event))) return void (asking = { event, times, scope })
-    if (times) send(event, times, undefined, timesOf(event), scope)
+  // Asks about update or cancellation emails next, like Google, while the popover stays open. A drag that asks nothing
+  // is always saved: no window opens.
+  async function afterScope(event: CalendarEvent, times: Times | null, scope: Scope, stillWaits = waiting()): Promise<void> {
+    const asks = !event.cancelled && (await hasGuestsToTell(event))
+    if (times && !asks) return send(event, times, undefined, timesOf(event), scope)
+    if (!stillWaits()) return
+    if (asks) asking = { event, times, scope }
     else startDelete(event, undefined, scope)
   }
 
@@ -995,7 +1031,8 @@
       const event = selected.event
       const calendar = calendars.find((c) => c.id === event.calendarId)
       const canEdit = calendar?.canEdit
-      if (e.key === 'e' && !event.cancelled) void edit(event)
+      // Held, it would ask again and again.
+      if (e.key === 'e' && !e.repeat && !event.cancelled) void edit(event)
       else if ((e.key === 'Delete' || e.key === 'Backspace') && canEdit && (!isInvite(event) || calendar!.isPrimary)) void remove(event)
       else return
       // Else the edit dialog's title field, focused at once, also gets the key.
@@ -1036,8 +1073,8 @@
 <svelte:window
   onkeydown={onKey}
   onpagehide={commitDelete}
-  onpointerdowncapture={seeError}
-  onkeydowncapture={seeError}
+  onpointerdowncapture={countInput}
+  onkeydowncapture={countInput}
   onclickcapture={seeError}
 />
 

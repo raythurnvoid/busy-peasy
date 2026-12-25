@@ -63,8 +63,11 @@
     if (removing.has(account.id)) return
     actionError = null
     removing.add(account.id)
+    const button = document.activeElement
     try {
-      if (await window.api.removeAccount(account.id)) add.focus()
+      // The focus goes away with the button. But it stays in a field where the user types by now.
+      if ((await window.api.removeAccount(account.id)) && [button, document.body].includes(document.activeElement as HTMLElement))
+        add.focus()
     } catch (e) {
       actionError = { id: account.id, message: errorMessage(e) }
     } finally {

@@ -12,11 +12,14 @@ declare global {
     // Main says that its data changed, or that an update is ready.
     changed?: Parameters<typeof window.api.onDataChanged>[0]
     updateReady?: Parameters<typeof window.api.onUpdateReady>[0]
+    // A click on a reminder's text.
+    show: Parameters<typeof window.api.onShowEvent>[0]
     // Shows a question of main, and null takes it away.
     ask: Parameters<typeof window.api.onAgentApproval>[0]
     // Set by a test, to end a wait of the app itself.
     endUndo?: () => void
     endSeries?: () => void
+    answer?: (count?: number) => void
     // Counts new texts for a screen reader.
     spoken?: number
     // Counts the message bubbles of the browser.
@@ -39,6 +42,10 @@ window.api = fakeApi({
   saveSettings: save,
   onAgentCommand: (run) => {
     window.agent = run
+    return () => {}
+  },
+  onShowEvent: (show) => {
+    window.show = show
     return () => {}
   },
   onAgentApproval: (ask) => {

@@ -42,7 +42,8 @@
     if (refocus === null) return
     await tick()
     const rows = document.querySelectorAll('.alert-row, .heads-up-row')
-    rows[Math.min(refocus, rows.length - 1)]?.querySelector('button')?.focus()
+    // Not when the user is on another button by now.
+    if (!document.activeElement?.matches('button')) rows[Math.min(refocus, rows.length - 1)]?.querySelector('button')?.focus()
     refocus = null
   }
 

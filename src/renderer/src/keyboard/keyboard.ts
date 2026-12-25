@@ -1235,6 +1235,354 @@ describe('a held key', () => {
   })
 })
 
+describe('an answer that comes late', () => {
+  type Call = 'getSeries' | 'getEventDetails' | 'listEvents' | 'removeAccount'
+  // From now on main answers this call only at answer().
+  const wait = (call: Call): Promise<void> =>
+    read((call) => {
+      const api = window.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+      const now = api[call]
+      const waiting: (() => void)[] = []
+      api[call] = (...args) => new Promise((done) => waiting.push(() => done(now(...args))))
+      window.answer = (count) => waiting.splice(0, count).forEach((end) => end())
+    }, call)
+  // count: only the first ones.
+  const answer = async (count = 9): Promise<void> => {
+    await read((count) => window.answer!(count), count)
+    await nextFrame()
+  }
+  // The names of the open windows.
+  const windows = (): Promise<string[]> =>
+    read(() =>
+      [...document.querySelectorAll('dialog[open], [role=dialog], [role=menu]')].map((el) => {
+        const title = document.getElementById(el.getAttribute('aria-labelledby') ?? '')
+        return (title?.textContent ?? el.ariaLabel)!.trim()
+      })
+    )
+  const openCard = async (name: string): Promise<void> => {
+    await click('main button', name)
+    await expect.poll(windows).toEqual([name])
+  }
+  const lunch = async (): Promise<void> => {
+    await press('Escape')
+    await expect.poll(windows).toEqual([])
+    await clickAt(FREE_TIME)
+    await expect.poll(focus).toBe('Title')
+    await press(...'lunch')
+  }
+  const search = async (): Promise<void> => {
+    await click('button', 'Search')
+    await expect.poll(focus).toBe('Search')
+    await press('m', 'e')
+  }
+  const deleteFromMenu = async (): Promise<void> => {
+    await click('main button', 'Weekly plan', 'right')
+    await click('[role=menu] button', 'Delete')
+  }
+  const callHome = { id: 12, start: Date.UTC(2026, 11, 24, 9), allDay: false }
+  const showCallHome = (): Promise<void> => read((event) => window.show(event as never), callHome)
+
+  beforeEach(async () => {
+    await open()
+    await read(() => {
+      const repeat = {
+        freq: 'weekly',
+        interval: 1,
+        days: [1],
+        monthly: 'day',
+        until: null,
+        count: null
+      }
+      window.api.getSeries = async () =>
+        ({ repeat, first: Date.UTC(2026, 11, 7, 9), zone: 'Europe/Lisbon' }) as never
+    })
+  })
+
+  const PLACES: [string, Call, () => Promise<void>, string][] = [
+    [
+      '"e" on a series',
+      'getSeries',
+      () => openCard('Weekly plan').then(() => press('e')),
+      'Edit event'
+    ],
+    [
+      'the pencil',
+      'getEventDetails',
+      () => openCard('Dentist').then(() => click('button', 'Edit event')),
+      'Edit event'
+    ],
+    [
+      'Delete on a series',
+      'getSeries',
+      () => openCard('Weekly plan').then(() => press('Delete')),
+      'Delete recurring event'
+    ],
+    [
+      'Delete on a meeting',
+      'getEventDetails',
+      () => openCard('Design review').then(() => press('Delete')),
+      'cancellation emails'
+    ],
+    ['Delete in the menu', 'getSeries', deleteFromMenu, 'Delete recurring event'],
+    ['a drag of a series', 'getSeries', () => dragDown('Weekly plan', 60), 'Edit recurring event'],
+    [
+      'a drag of a meeting',
+      'getEventDetails',
+      () => dragDown('Design review', 60),
+      'update emails'
+    ],
+    ['a click on a reminder', 'listEvents', showCallHome, 'Call home']
+  ]
+
+  it.each(PLACES)('%s still opens its window', async (_, call, act, name) => {
+    await wait(call)
+    await act()
+    // The start of Alt+Tab to another program.
+    await press('Alt')
+    await answer()
+    await expect.poll(async () => (await windows()).at(-1)).toContain(name)
+    expect(await saves()).toBe(0)
+  })
+
+  it.each(PLACES)('%s does not cover a new event that the user types', async (_, call, act) => {
+    await wait(call)
+    await act()
+    await lunch()
+    await answer()
+    expect(await windows()).toEqual(['New event'])
+    await press('!')
+    expect(
+      await read(() => document.querySelector<HTMLInputElement>('[aria-label=Title]')!.value)
+    ).toBe('lunch!')
+    expect(await saves()).toBe(0)
+  })
+
+  it.each(PLACES)('%s does not replace the card that the user opens', async (_, call, act) => {
+    await wait(call)
+    await act()
+    if (await count('[role=dialog]')) await press('Escape')
+    await openCard('Movie night')
+    await answer()
+    expect(await windows()).toEqual(['Movie night'])
+  })
+
+  it.each(PLACES)('%s opens nothing after Esc and a search', async (_, call, act) => {
+    await wait(call)
+    await act()
+    await press('Escape')
+    await expect.poll(windows).toEqual([])
+    await search()
+    await answer()
+    expect(await windows()).toEqual([])
+    expect(await focus()).toBe('Search')
+  })
+
+  it.each([
+    ['Delete', 'e', 'Edit event'],
+    ['e', 'Delete', 'Delete recurring event']
+  ])(
+    'after %s and then "%s", only the second one opens its window',
+    async (first, second, name) => {
+      await openCard('Weekly plan')
+      await wait('getSeries')
+      await press(first, second)
+      await answer(1)
+      expect(await windows()).toEqual(['Weekly plan'])
+      await answer()
+      await expect.poll(async () => (await windows()).at(-1)).toBe(name)
+    }
+  )
+
+  it('the second of two clicks on reminders opens its event', async () => {
+    await wait('listEvents')
+    await showCallHome()
+    await read((event) => window.show(event as never), {
+      id: 13,
+      start: Date.UTC(2026, 11, 26, 19),
+      allDay: false
+    })
+    await answer()
+    await expect.poll(windows).toEqual(['Movie night'])
+  })
+
+  it('a held "e" asks for the rule once', async () => {
+    await openCard('Weekly plan')
+    await read(() => {
+      window.api.getSeries = () => {
+        document.title += 'asked '
+        return new Promise(() => {})
+      }
+    })
+    await hold('e')
+    expect((await read(() => document.title)).split('asked')).toHaveLength(2)
+  })
+
+  it.each([
+    [
+      'a question of main',
+      () => read(() => window.ask({ id: '1', name: 'Agent', trayAccess: 'full' } as never)),
+      'Allow "Agent" to use Busy Peasy?'
+    ],
+    [
+      'a form that an agent opens',
+      () => read(() => document.querySelector<HTMLElement>('main [role=gridcell]')!.click()),
+      'New event'
+    ]
+  ])('a drag does not cover %s', async (_, open, name) => {
+    await wait('getSeries')
+    await dragDown('Weekly plan', 60)
+    await open()
+    await expect.poll(windows).toEqual([name])
+    await answer()
+    expect(await windows()).toEqual([name])
+  })
+
+  it.each([
+    ['goes to the next alarm', () => click('button', 'Dismiss Al'), /^In .+Bravo/],
+    [
+      'goes there from the card too',
+      () =>
+        read(() => {
+          document.querySelector<HTMLElement>('.card')!.focus()
+          document.querySelector<HTMLElement>('[aria-label="Dismiss Al"]')!.click()
+        }),
+      /^In .+Bravo/
+    ],
+    [
+      'stays where the user is by now',
+      () => click('button', 'Dismiss Al').then(() => press('Tab', 'Tab', 'Tab')),
+      /^Snooze Bravo$/
+    ]
+  ])('after Dismiss the focus %s', async (_, dismiss, name) => {
+    await open({ width: 520, height: 400, hash: '#reminder=alert' })
+    const show = (...titles: string[]): Promise<void> =>
+      read((titles) => {
+        const alarm = { start: Date.now() + 600_000, end: Date.now() + 1_200_000, allDay: false }
+        const alerts = titles.map((title) => ({
+          ...alarm,
+          title,
+          eventId: title.length,
+          stale: []
+        }))
+        window.api.listReminders = async () => ({ headsUp: [], alerts }) as never
+        window.changed!({ reminders: true } as never)
+      }, titles)
+    await show('Al', 'Bravo', 'Charlie')
+    await dismiss()
+    await show('Bravo', 'Charlie')
+    await expect.poll(() => count('.alert-row')).toBe(2)
+    await nextFrame()
+    expect(await focus()).toMatch(name)
+  })
+
+  it('a second drag goes on, and only its own question comes', async () => {
+    await wait('getSeries')
+    await dragDown('Weekly plan', 60)
+    let during: string[] | undefined
+    await dragDown('Design review', 60, async () => {
+      await answer()
+      during = await windows()
+    })
+    expect(during).toEqual([])
+    await expect.poll(async () => (await windows()).join()).toContain('update emails')
+    await press('Escape')
+    expect(await saves()).toBe(0)
+  })
+
+  it('the question about the guests does not come over a new event either', async () => {
+    await dragDown('Weekly plan', 60)
+    await expect.poll(async () => (await windows()).join()).toBe('Edit recurring event')
+    await wait('getEventDetails')
+    await press('Enter')
+    await expect.poll(windows).toEqual([])
+    await lunch()
+    await answer()
+    expect(await windows()).toEqual(['New event'])
+    expect(await saves()).toBe(0)
+  })
+
+  it.each(['drag', 'delete'])('a %s without a question', async (kind) => {
+    await read(() => {
+      window.api.getEventDetails = async () => null
+    })
+    await wait('getEventDetails')
+    if (kind === 'drag') await dragDown('Design review', 60)
+    else await openCard('Design review').then(() => press('Delete'))
+    await press('Escape')
+    await openCard('Movie night')
+    await answer()
+    // The drag is saved: no window opens for it. A late delete would close the card.
+    await expect.poll(saves).toBe(kind === 'drag' ? 1 : 0)
+    expect(await count('.toast')).toBe(kind === 'drag' ? 1 : 0)
+    expect(await windows()).toEqual(['Movie night'])
+  })
+
+  it.each(['openEvent', 'editEvent'])('an agent hears that %s did not open', async (command) => {
+    await wait('listEvents')
+    const says = read(
+      (command, event) =>
+        Promise.resolve(window.agent(command, { event })).then(
+          () => 'done',
+          (e) => String(e)
+        ),
+      command,
+      callHome
+    )
+    await search()
+    await answer()
+    expect(await says).toContain('something else was opened or done')
+    expect(await windows()).toEqual([])
+  })
+
+  it('an agent hears that the edit window did not open', async () => {
+    await wait('getEventDetails')
+    const says = read(
+      (event) =>
+        Promise.resolve(window.agent('editEvent', { event })).then(
+          () => 'done',
+          (e) => String(e)
+        ),
+      callHome
+    )
+    await expect.poll(windows).toEqual(['Call home'])
+    await lunch()
+    await answer()
+    expect(await says).toContain('something else was opened or done')
+    expect(await windows()).toEqual(['New event'])
+  })
+
+  it('gives the focus back to the event after an edit', async () => {
+    await openCard('Weekly plan')
+    await press('e')
+    await expect.poll(focus).toBe('Title')
+    await press('Escape')
+    await expect.poll(focus).toContain('Weekly plan')
+  })
+
+  it.each([
+    ['a new event', lunch, 'lunch'],
+    ['a search', search, 'me']
+  ])('an account that goes away leaves the focus in %s', async (_, act, text) => {
+    await wait('removeAccount')
+    await read(() => {
+      const now = window.api.removeAccount
+      window.api.removeAccount = (id) => now(id).then(() => true)
+    })
+    await click('button', 'Remove account')
+    await act()
+    await answer()
+    expect(await read(() => (document.activeElement as HTMLInputElement).value)).toBe(text)
+  })
+
+  it('an account that goes away gives the focus to "Add account"', async () => {
+    await read(() => {
+      window.api.removeAccount = async () => true
+    })
+    await click('button', 'Remove account')
+    await expect.poll(focus).toBe('Add account')
+  })
+})
+
 describe('small month', () => {
   it('moves by day, week and month, and Enter picks the day', async () => {
     await open()
@@ -1803,17 +2151,9 @@ describe('buttons', () => {
 
   it('a save that fails after its event dialog was closed shows a message, with the small form open', async () => {
     await open()
-    // The dialog waits for the rule of the series, and the small form opens first.
-    await read(() => {
-      window.api.getSeries = () => new Promise((done) => (window.endSeries = () => done(null)))
-    })
     await click('button', 'Weekly plan')
     await expect.poll(() => count('[role=dialog]')).toBe(1)
     await press('e')
-    await expect.poll(() => count('[role=dialog]')).toBe(0)
-    await clickAt(FREE_TIME)
-    await expect.poll(() => count(SMALL_FORM)).toBe(1)
-    await read(() => window.endSeries!())
     await expect.poll(() => count('dialog')).toBe(1)
     await agent('fill', { name: 'Reminder 1 time', value: '25' })
     await press('Ctrl+s')
@@ -1821,6 +2161,8 @@ describe('buttons', () => {
     await press('Escape')
     await click('button', 'Discard')
     await expect.poll(() => count('dialog')).toBe(0)
+    await clickAt(FREE_TIME)
+    await expect.poll(() => count(SMALL_FORM)).toBe(1)
     await read(() => window.saves[0].fail())
     await expect
       .poll(failed)
