@@ -331,6 +331,8 @@
       if (draft || document.querySelector('dialog[open]')) {
         throw new Error('A dialog is open in Busy Peasy. Finish it, or press Escape to close it.')
       }
+      // Not for ever: a read that failed, or an answer that never comes, does not end the wait.
+      if (someoneWaits() && Date.now() - waits!.since < 30_000) throw new Error('Something that was just started in Busy Peasy is still loading. Try again in a moment.')
       if (name === 'navigate') {
         const next = VIEWS.find((v) => v.id === args.view)
         if (args.view !== undefined && !next) throw new Error('view must be "day", "week", "month" or "schedule".')
@@ -400,20 +402,20 @@
   // late window must not come over that. Call this before the wait: later it says if the user still waits. They do not
   // after a newer action that waits. With an open popover they do until it closes, without one until the next key or press.
   // The same action again, on a slow network, does not start the wait over: the first answer counts, and only that one.
-  let waits: unknown = null
+  let waits: { action: string | object; open: object | null; inputs: number; since: number } | null = null
   let inputs = 0
-  function waiting(action: unknown = {}): () => boolean {
-    const [open, before] = [selected, inputs]
-    waits = action
-    return () => {
-      const still =
-        waits === action &&
-        selected === open &&
-        (open !== null || inputs === before) &&
-        !draft &&
-        !document.querySelector('dialog[open]')
-      if (still) waits = null
-      return still
+  let pressed = false
+  const someoneWaits = (): boolean => !!waits && waits.open === selected && (waits.open !== null || waits.inputs === inputs)
+  function waiting(action: string | object = {}): () => Promise<boolean> {
+    const open = selected
+    waits = { action, open, inputs, since: Date.now() }
+    return async () => {
+      // The user did not open a question of main, so the window comes after it. In the middle of a press or with an open
+      // menu they may be doing the same again, so look after that.
+      while (approval || pressed || document.querySelector('[role=menu]')) await new Promise((done) => setTimeout(done, 100))
+      if (waits?.action !== action || waits.open !== open || !someoneWaits()) return false
+      waits = null
+      return !draft && !document.querySelector('dialog[open]')
     }
   }
 
@@ -427,7 +429,7 @@
     const stillWaits = waiting()
     await loadEvents(range.start, range.days)
     await tick()
-    if (!stillWaits()) return false
+    if (!(await stillWaits())) return false
     const chip = document.querySelector<HTMLElement>(`main [data-id="${event.id}"]:not([aria-hidden])`)
     // In Week and Day the chip can be out of the scrolled grid. Focused, so closing the popover goes back to it.
     chip?.scrollIntoView({ block: 'center' })
@@ -596,9 +598,16 @@
     if (failed && !draft && !document.querySelector('dialog:modal')) failed.seen = true
   }
 
-  // Not Alt and the like: Alt+Tab only leaves the app.
+  // Only what can start something else. Not Alt (Alt+Tab only leaves the app), a volume key, the scroll bar, a message,
+  // or the answer to a question of main.
   function countInput(e: Event): void {
-    if (!(e instanceof KeyboardEvent && ['Alt', 'Control', 'Meta', 'Shift'].includes(e.key))) inputs++
+    const on = e.target as Element
+    const starts =
+      e instanceof KeyboardEvent
+        ? !/^(Alt|Control|Meta|Shift|Caps|Num|Scroll|Audio|Media)/.test(e.key)
+        : on.closest('button, input, select, textarea, label, a, [role="gridcell"]')
+    if (starts && !approval && !on.closest('.toast, .update-close')) inputs++
+    pressed = e.type === 'pointerdown'
     seeError()
   }
 
@@ -785,10 +794,13 @@
     const stillWaits = waiting('edit')
     const viewOnly = !calendars.find((c) => c.id === event.calendarId)?.canEdit
     const details = await window.api.getEventDetails(event.id)
-    if (!details) return showNote('The event has been removed from your calendar.')
     // Offline, the dialog still opens: the repeat select says the rule did not load.
-    const series = ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
-    if (!stillWaits()) return
+    const series = details && ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
+    const still = await stillWaits()
+    if (!details) return showNote('The event has been removed from your calendar.')
+    if (!still) return
+    // The card shows what a sync changed meanwhile, so the dialog starts from that.
+    event = selected?.event ?? event
     selected = null
     dialog = {
       initial: inputOf(event),
@@ -812,21 +824,22 @@
   // Which events a drag (times) or a delete (null) can change. One choice needs no question, unless it is a split. An
   // Outlook drag moves this event only (choicesFor); an Outlook delete can still end the series.
   async function askScope(event: CalendarEvent, times: Times | null): Promise<void> {
-    const stillWaits = waiting(times ?? 'delete')
+    const stillWaits = waiting(JSON.stringify([event.id, times]))
     const series = ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = choicesFor(series, event, times ?? event, { outlook })
     if (!asksScope(choices)) return afterScope(event, times, choices[0], stillWaits)
     const guests = !event.cancelled && (await hasGuestsToTell(event))
-    if (stillWaits()) scoping = { event, times, choices, guests }
+    if (await stillWaits()) scoping = { event, times, choices, guests }
   }
 
   // Asks about update or cancellation emails next, like Google, while the popover stays open. A drag that asks nothing
   // is always saved: no window opens.
   async function afterScope(event: CalendarEvent, times: Times | null, scope: Scope, stillWaits = waiting()): Promise<void> {
     const asks = !event.cancelled && (await hasGuestsToTell(event))
+    const still = stillWaits()
     if (times && !asks) return send(event, times, undefined, timesOf(event), scope)
-    if (!stillWaits()) return
+    if (!(await still)) return
     if (asks) asking = { event, times, scope }
     else startDelete(event, undefined, scope)
   }
@@ -1080,6 +1093,9 @@
   onkeydown={onKey}
   onpagehide={commitDelete}
   onpointerdowncapture={countInput}
+  onpointerupcapture={() => (pressed = false)}
+  onpointercancelcapture={() => (pressed = false)}
+  onblur={() => (pressed = false)}
   onkeydowncapture={countInput}
   onclickcapture={seeError}
 />
