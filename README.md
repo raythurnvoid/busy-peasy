@@ -109,6 +109,8 @@ node resources/busy-peasy.mjs press '{"key":"Escape"}'
 node resources/busy-peasy.mjs screenshot                   # prints the path of a JPEG
 ```
 
+In an open list, `snapshot` marks the option that Enter picks with `active: true`.
+
 MCP (the same methods as tools):
 
 ```bash

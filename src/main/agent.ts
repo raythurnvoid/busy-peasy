@@ -370,7 +370,8 @@ function methods(o: AgentOptions): Record<string, Method> {
     snapshot: {
       about:
         'The controls on screen, like a screen reader: ref, role, name, value, state and shortcut. Inside an open ' +
-        'modal dialog, only its controls. Refs are valid until the next snapshot or action.',
+        'modal dialog, only its controls. In an open list, Enter picks the option with active: true. Refs are valid ' +
+        'until the next snapshot or action.',
       params: {},
       write: false,
       run: () => o.command('snapshot', {})

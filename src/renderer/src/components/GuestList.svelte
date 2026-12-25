@@ -141,7 +141,8 @@
         add(`${text},${pasted}`)
       }}
     />
-    <ComboboxPopover gutter={4} sameWidth class="list-card pz-panel" aria-label="Suggestions">
+    <!-- tabindex: Tab does not stop at a list that scrolls. -->
+    <ComboboxPopover gutter={4} sameWidth blurOnHoverEnd={false} class="list-card pz-panel" aria-label="Suggestions" tabindex={-1}>
       {#each matches as person, i (person.email)}
         <ComboboxItem data-autofocus={marksFirst && i === 0} onclick={() => add(person.email)}>
           {@render avatar(person)}

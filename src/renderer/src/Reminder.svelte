@@ -201,6 +201,7 @@
               value: m,
               label: m === 0 ? '1 min before start' : m === 60 ? '1 hour' : `${m} minutes`
             }))}
+            gutter={2}
           />
           <button class="pill-btn" aria-label="Snooze {name(r)}" onclick={() => act(r, 'snooze', choice(r))}>Snooze</button>
           <button class="pill-btn" aria-label="Dismiss {name(r)}" onclick={() => act(r, 'dismiss')}>Dismiss</button>
@@ -509,12 +510,12 @@
   }
 
   /* The window has just the room above the field for its 6 rows. */
-  :global(.list-card) {
+  .buttons :global(.list-card) {
     max-height: none;
     padding: 0;
   }
 
-  :global(.list-card [role='option']) {
+  .buttons :global(.list-card [role='option']) {
     min-height: 1.5rem;
     padding-block: 0;
   }

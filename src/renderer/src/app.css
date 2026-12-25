@@ -164,9 +164,14 @@ body[data-drag='ns-resize'] * {
   box-shadow: var(--shadow-float);
 }
 
+/* Like the color menu: the ring is on the marked row, not around the list that has the focus. */
+.list-card:focus {
+  outline: none;
+}
+
 .np-SelectPositioner {
   min-width: anchor-size(width);
-  max-width: min(24rem, calc(100vw - 1rem));
+  max-width: min(36rem, calc(100vw - 1rem));
 }
 
 .list-card [role='option'] {
@@ -181,6 +186,12 @@ body[data-drag='ns-resize'] * {
 
 .list-card [data-active-item] {
   background: var(--hover);
+}
+
+/* Inside the row: the list would cut it. :where: high contrast has its own ring below. */
+.list-card:focus-visible :where([data-active-item]) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .list-card [aria-disabled='true'] {

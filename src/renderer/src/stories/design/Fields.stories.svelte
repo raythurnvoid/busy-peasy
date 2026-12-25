@@ -39,7 +39,9 @@
           <tr>
             <td>{rule.file}<br /><code>{rule.selector}</code></td>
             {#each states as state (state)}
-              {@const own = rules.filter((r) => r.file === rule.file && r.selector === state)}
+              {@const own = rules.filter(
+                (r) => r.file === rule.file && state && r.selector.endsWith(state)
+              )}
               {@const style = [rule, ...own].map(styleOf).join(';')}
               {@const disabled = state === 'input:disabled'}
               <td>

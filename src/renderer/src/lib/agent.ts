@@ -13,6 +13,8 @@ export interface Control {
   checked?: boolean
   pressed?: boolean
   selected?: boolean
+  // The option that Enter picks.
+  active?: true
   expanded?: boolean
   disabled?: true
   // The key that does the same, like "S" for Settings.
@@ -119,6 +121,7 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
       control.checked ??= state(el, 'aria-checked')
       control.pressed = state(el, 'aria-pressed')
       control.selected = state(el, 'aria-selected')
+      if (control.role === 'option' && el.hasAttribute('data-active-item')) control.active = true
       control.expanded = state(el, 'aria-expanded')
       if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') control.disabled = true
       control.shortcut = el.getAttribute('aria-keyshortcuts') ?? undefined
@@ -166,11 +169,17 @@ export async function fill(target: { ref?: unknown; name?: unknown; value?: unkn
     return after()
   }
   if (el instanceof HTMLButtonElement && roleOf(el) === 'combobox') {
-    // Its list stays in the page while it is closed (SelectField).
+    if (el.disabled) throw new Error('This control is disabled.')
+    // Its options are in the page only while its list is open (SelectField).
+    const closed = el.getAttribute('aria-expanded') !== 'true'
+    if (closed) el.click()
+    await tick()
     const options = [...document.getElementById(el.getAttribute('aria-controls')!)!.querySelectorAll<HTMLElement>('[role="option"]')]
     const option = options.find((o) => o.dataset.value === value || clean(o.textContent).toLowerCase() === value.toLowerCase())
-    if (!option) throw new Error(`No option "${value}". Options: ${options.map((o) => clean(o.textContent)).join(', ')}`)
-    el.focus()
+    if (!option) {
+      if (closed) el.click()
+      throw new Error(`No option "${value}". Options: ${options.map((o) => clean(o.textContent)).join(', ')}`)
+    }
     option.click()
     return after()
   }

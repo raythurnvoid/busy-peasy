@@ -204,6 +204,7 @@
   .reminder :global(.select) {
     height: 2.25rem;
     padding: 0 0.5rem;
+    color: inherit;
   }
 
   input {

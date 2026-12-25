@@ -564,7 +564,7 @@
             <SelectField
               label="Recurrence"
               bind:value={
-                () => repeatIndex,
+                (): number | typeof CUSTOM => repeatIndex,
                 (value) => {
                   // The field shows the rule until the dialog gives a new one.
                   if (value === CUSTOM) repeatOpen = true

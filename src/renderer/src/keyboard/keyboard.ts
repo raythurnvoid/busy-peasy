@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { click, clickAt, open, press, read, start, stop } from './window'
+import { click, clickAt, moveTo, open, press, read, start, stop } from './window'
 
 beforeAll(start)
 afterAll(stop)
@@ -204,6 +204,25 @@ describe('time zone field', () => {
     expect(await focus()).toBe('Event start time zone')
   })
 
+  it('keeps a marked row for Enter when the list gets shorter under the mouse', async () => {
+    await openField()
+    await press('ArrowDown')
+    await expect.poll(field).toMatchObject({ open: true })
+    await moveTo(
+      await read((start) => {
+        const { x, bottom } = document
+          .querySelector(`[role=listbox]${start}`)!
+          .getBoundingClientRect()
+        return { x: x + 40, y: bottom - 20 }
+      }, START)
+    )
+    await press(...'tok')
+    await nextFrame()
+    await expect.poll(field).toMatchObject({ text: 'tok', row: JAPAN })
+    await press('Enter')
+    await expect.poll(field).toMatchObject({ text: JAPAN, open: false })
+  })
+
   it('gives the focus to the next control with Tab', async () => {
     await openField()
     await press('ArrowDown')
@@ -297,7 +316,9 @@ describe('guest field', () => {
     await press('Backspace', ...'guest1@example.co')
     await expect.poll(() => count(`${LIST} [role=option]`)).toBe(1)
     await press('Enter')
-    await expect.poll(() => count('[aria-label="Remove guest1@example.co from guest list"]')).toBe(1)
+    await expect
+      .poll(() => count('[aria-label="Remove guest1@example.co from guest list"]'))
+      .toBe(1)
   })
 })
 
@@ -305,7 +326,7 @@ const select = (selector: string): Promise<{ value?: string; open?: boolean }> =
   read((selector) => {
     const el = document.querySelector(selector)
     const list = document.getElementById(el?.getAttribute('aria-controls') ?? '')
-    return { value: el?.textContent.trim(), open: list?.checkVisibility() }
+    return { value: el?.textContent.trim(), open: !!list?.checkVisibility() }
   }, selector)
 
 describe('selects', () => {
@@ -387,15 +408,37 @@ it('the snooze list of a small alarm shows all its rows', async () => {
       })
     )
   await expect.poll(seen).toEqual([true, true, true, true, true, true])
+  // And the field: the list is above it.
+  const field = await read(() => {
+    const { x, y } = document.querySelector('.select')!.getBoundingClientRect()
+    return document
+      .elementFromPoint(x + 9, y + 2)
+      ?.closest('.select')
+      ?.textContent.trim()
+  })
+  expect(field).toBe('1 min before start')
+})
+
+type Screen = {
+  controls: { role: string; name: string; value?: string; active?: true; expanded?: boolean }[]
+}
+const agent = (name: string, args: Record<string, unknown>): Promise<Screen> =>
+  read((name, args) => window.agent(name, args) as Promise<Screen>, name, args)
+
+it('an agent sees which option Enter picks', async () => {
+  await open()
+  await press('c')
+  await click('button', 'Time zone')
+  await agent('fill', { name: 'Event start time zone', value: 'tok' })
+  const active = async (): Promise<string[]> =>
+    (await agent('snapshot', {})).controls.filter((c) => c.active).map((c) => c.name)
+  await expect.poll(active).toEqual(['(GMT+09:00) Japan Standard Time, Japan'])
 })
 
 it('an agent fills a closed select by its text, and sees only the lists that are open', async () => {
   await open()
   await press('c')
   await expect.poll(() => count('[aria-label="Reminder 1 unit"]')).toBeGreaterThan(0)
-  type Screen = { controls: { role: string; name: string; value?: string }[] }
-  const agent = (name: string, args: object): Promise<Screen> =>
-    read((name, args) => window.agent(name, args) as Promise<Screen>, name, args)
   const { controls } = await agent('fill', { name: 'Calendar', value: 'family · ANNA@example.com' })
   expect(controls.filter(({ role }) => role === 'option')).toEqual([])
   expect(controls.find(({ name }) => name === 'Calendar')).toMatchObject({
@@ -405,6 +448,9 @@ it('an agent fills a closed select by its text, and sees only the lists that are
   await expect(agent('fill', { name: 'Reminder 1 unit', value: 'year' })).rejects.toThrow(
     'No option "year". Options: minutes, hours, days, weeks'
   )
+  expect(
+    (await agent('snapshot', {})).controls.filter((c) => c.role === 'option' || c.expanded)
+  ).toEqual([])
 })
 
 describe('selects of the event dialog', () => {
@@ -432,6 +478,23 @@ describe('selects of the event dialog', () => {
     await expect
       .poll(() => select(CALENDAR))
       .toEqual({ value: 'Family · anna@example.com', open: false })
+  })
+
+  it('closes the calendars with Shift+Tab and stays on the field, and with Tab goes on', async () => {
+    await openDialog(CALENDAR)
+    for (const [key, next] of [
+      ['Shift+Tab', 'Calendar'],
+      ['Tab', 'Color']
+    ]) {
+      await press('ArrowDown')
+      await expect.poll(() => select(CALENDAR)).toMatchObject({ open: true })
+      await press('ArrowDown', key)
+      await expect
+        .poll(() => select(CALENDAR), { message: key })
+        .toEqual({ value: 'anna@example.com', open: false })
+      const name = await read(() => document.activeElement!.getAttribute('aria-labelledby') ?? '')
+      expect(await read((id) => document.getElementById(id)?.textContent, name), key).toBe(next)
+    }
   })
 
   it('takes the focus with a click on the label, and no key changes a closed field', async () => {

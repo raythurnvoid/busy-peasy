@@ -142,7 +142,12 @@ export async function clickAt(place: { x: number; y: number }, button = 'left'):
     await command('Input.dispatchMouseEvent', { type, ...place, button, clickCount: 1 })
 }
 
+export async function moveTo(place: { x: number; y: number }): Promise<void> {
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...place })
+}
+
 const CODES: Record<string, number> = {
+  Backspace: 8,
   Tab: 9,
   Enter: 13,
   Escape: 27,
@@ -153,14 +158,15 @@ const CODES: Record<string, number> = {
   ArrowLeft: 37,
   ArrowUp: 38,
   ArrowRight: 39,
-  ArrowDown: 40
+  ArrowDown: 40,
+  '.': 190
 }
 
-// Presses keys one after the other: names like 'ArrowDown', single letters, or 'Ctrl+s'.
+// Presses keys one after the other: names like 'ArrowDown', single letters, 'Ctrl+s' or 'Shift+Tab'.
 export async function press(...keys: string[]): Promise<void> {
   for (const name of keys) {
-    const key = name.replace('Ctrl+', '')
-    const modifiers = key === name ? 0 : 2
+    const key = name.replace(/^(Ctrl|Shift)\+/, '')
+    const modifiers = key === name ? 0 : name.startsWith('Ctrl') ? 2 : 8
     const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined
     const windowsVirtualKeyCode = CODES[key] ?? key.toUpperCase().charCodeAt(0)
     for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp'])

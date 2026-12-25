@@ -96,7 +96,8 @@
         if (e.key === 'Enter') e.preventDefault()
       }}
     />
-    <ComboboxPopover gutter={4} sameWidth class="list-card pz-panel" aria-label={label}>
+    <!-- tabindex: Tab does not stop at a list that scrolls. -->
+    <ComboboxPopover gutter={4} sameWidth blurOnHoverEnd={false} class="list-card pz-panel" aria-label={label} tabindex={-1}>
       {#each matches as option (option.zone)}
         <ComboboxItem
           aria-label={option.country ? `${option.label}, ${option.country}` : option.label}
