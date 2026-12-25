@@ -14,7 +14,8 @@
       initial: DEFAULT_SETTINGS,
       readyVersion: null,
       onsave: fn(async () => {}),
-      onclose: fn()
+      onclose: fn(),
+      onlateerror: fn()
     },
     parameters: { docs: { story: { height: '600px' } } }
   })

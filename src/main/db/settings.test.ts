@@ -32,4 +32,10 @@ describe('settings', () => {
     saveSettings(db, { hour12: null })
     expect(getSettings(db)).toMatchObject({ meetingReminders: [], theme: 'dark', weekStart: 1, hour12: null, showDeclined: true })
   })
+
+  it('a failed save stores nothing', () => {
+    db.exec("CREATE TRIGGER full BEFORE INSERT ON settings WHEN NEW.key = 'theme' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    expect(() => saveSettings(db, { hour12: true, theme: 'dark' })).toThrow('disk full')
+    expect(getSettings(db)).toMatchObject({ hour12: null, theme: 'system' })
+  })
 })

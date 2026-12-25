@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, onMount } from 'svelte'
+  import { flushSync, onDestroy, onMount } from 'svelte'
   import type { Settings, UpdateCheck } from '../../../shared/api'
   import { EVENT_MINUTES, MAX_ZONE_LABEL, WEEK_STARTS } from '../../../shared/settings'
   import { errorMessage } from '../lib/sign-in.svelte'
@@ -14,12 +14,15 @@
     initial,
     readyVersion,
     onsave,
-    onclose
+    onclose,
+    onlateerror
   }: {
     initial: Settings
     readyVersion: string | null
     onsave: (settings: Settings) => Promise<void>
     onclose: () => void
+    // Something failed after this dialog was closed.
+    onlateerror: (text: string, of?: 'settings') => void
   } = $props()
 
   const SECTIONS = ['General', 'Event settings', 'Appearance']
@@ -29,6 +32,20 @@
     { id: 'light', label: 'Light' },
     { id: 'dark', label: 'Dark' }
   ] as const
+  // For an error after the dialog was closed.
+  const NAMES: Record<keyof Settings, string> = {
+    hour12: 'Time format',
+    secondaryTimeZone: 'Second time zone',
+    secondaryTimeZoneLabel: 'Label for second time zone',
+    eventMinutes: 'Default duration',
+    meetingReminders: 'Default reminders for meetings',
+    eventReminders: 'Default reminders for other timed events',
+    allDayReminders: 'Default reminders for all-day events',
+    theme: 'Theme',
+    weekStart: 'Start week on',
+    showWeekends: 'Show weekends',
+    showDeclined: 'Show declined events'
+  }
 
   // svelte-ignore state_referenced_locally
   let form = $state($state.snapshot(initial))
@@ -41,6 +58,7 @@
   let discard = $state<'close' | 'restart' | null>(null)
   let installError = $state('')
   let dialog: HTMLDialogElement | undefined = $state()
+  let closed = false
   const now = Date.now()
   // Like Google's checkbox: off saves no secondary zone, and the picked zone and label stay here.
   // svelte-ignore state_referenced_locally
@@ -53,6 +71,7 @@
   )
 
   onMount(() => void checkUpdates())
+  onDestroy(() => (closed = true))
 
   async function checkUpdates(): Promise<void> {
     checking = true
@@ -73,6 +92,7 @@
     } catch (e) {
       installError = errorMessage(e)
       restarting = false
+      if (closed) onlateerror(`Could not restart to update. ${installError}`)
     }
   }
 
@@ -91,11 +111,19 @@
     if (saving) return
     error = ''
     saving = true
+    const changed = (Object.keys(NAMES) as (keyof Settings)[]).filter(
+      (key) => JSON.stringify(next[key]) !== JSON.stringify(initial[key])
+    )
     try {
       await onsave($state.snapshot(next))
       onclose()
     } catch (e) {
       error = errorMessage(e)
+      if (closed && changed.length > 0)
+        onlateerror(
+          `Could not save Settings: ${changed.map((key) => NAMES[key]).join(', ')}. ${error}`,
+          'settings'
+        )
     } finally {
       saving = false
     }

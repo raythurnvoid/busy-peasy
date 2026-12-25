@@ -153,8 +153,8 @@
   let deleting: number[] = $state([])
   let toast = $state<Toast | null>(null)
   // An error shows in place of the toast, with the toast's Undo. A newer toast replaces it only after the user can have
-  // seen it. of: the event it is about. seen: a click or key came in the page, with no form or dialog open.
-  let failed = $state<{ text: string; of: number | null; seen: boolean } | null>(null)
+  // seen it. of: the event it is about, or the Settings dialog. seen: a click or key came in the page, with no form or dialog open.
+  let failed = $state<{ text: string; of: number | 'settings' | null; seen: boolean } | null>(null)
   const message = $derived(failed ?? toast)
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
@@ -559,7 +559,7 @@
     showError(`Could not save "${title || '(No title)'}". ${reason}`, of)
   }
 
-  function showError(text: string, of: number | null = null): void {
+  function showError(text: string, of: number | 'settings' | null = null): void {
     failed = { text, of, seen: false }
   }
 
@@ -683,6 +683,7 @@
   async function saveSettings(next: Settings): Promise<void> {
     await window.api.saveSettings(next)
     prefs.settings = next
+    if (failed?.of === 'settings') failed = null
   }
 
   function openEvent(event: CalendarEvent, element: HTMLElement): void {
@@ -1351,7 +1352,7 @@
 {/if}
 
 {#if settingsOpen}
-  <SettingsDialog initial={settings} readyVersion={appUpdate} onsave={saveSettings} onclose={closeSettings} />
+  <SettingsDialog initial={settings} readyVersion={appUpdate} onsave={saveSettings} onclose={closeSettings} onlateerror={showError} />
 {/if}
 
 {#if helpOpen}

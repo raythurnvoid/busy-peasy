@@ -1255,6 +1255,79 @@ describe('buttons', () => {
     })
   })
 
+  it('Settings that fail after they were closed show their names, and the old values', async () => {
+    const checked = (): Promise<string[]> =>
+      read(() =>
+        [...document.querySelectorAll('dialog :checked')].map((el) =>
+          el.parentElement!.textContent.trim()
+        )
+      )
+    await open()
+    await click('button', 'Settings')
+    await click('[role=tab]', 'Appearance')
+    const old = await checked()
+    await click('label', 'Dark')
+    await click('label', 'Show weekends')
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(1)
+    // Still open: the dialog shows the error itself.
+    await read(() => window.saves[0].fail())
+    await expect.poll(failed).toEqual({ alerts: 1 })
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(2)
+    await press('Escape')
+    await click('button', 'Discard')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await click('button', 'Settings')
+    await click('[role=tab]', 'Appearance')
+    await read(() => window.saves[1].fail())
+    const toast = 'Could not save Settings: Theme, Show weekends. No connection'
+    await expect.poll(failed).toEqual({ toast, alerts: 0 })
+    expect(await checked()).toEqual(old)
+    // A later save that works takes the error away.
+    await click('label', 'Show declined events')
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(3)
+    await read(() => window.saves[2].done())
+    await expect.poll(() => count('dialog')).toBe(0)
+    await nextFrame()
+    expect(await count('.toast')).toBe(0)
+  })
+
+  it('Settings that fail after they were closed show nothing when nothing was changed', async () => {
+    await open()
+    await click('button', 'Settings')
+    await press('Ctrl+s')
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await read(() => window.saves[0].fail())
+    await nextFrame()
+    expect(await count('.toast')).toBe(0)
+  })
+
+  it('a restart that fails after Settings were closed shows a message', async () => {
+    await open()
+    await read(() => {
+      window.api.checkForUpdates = async () => ({
+        status: 'ready',
+        currentVersion: '1.0.0',
+        updateVersion: '1.0.1'
+      })
+      // It waits like a save.
+      window.api.installUpdate = window.api.saveSettings as never
+    })
+    await click('button', 'Settings')
+    await click('dialog button', 'Restart to update')
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await read(() => window.saves[0].fail())
+    await expect
+      .poll(failed)
+      .toEqual({ toast: 'Could not restart to update. No connection', alerts: 0 })
+  })
+
   it('a save that fails after its event dialog was closed shows a message, with the small form open', async () => {
     await open()
     // The dialog waits for the rule of the series, and the small form opens first.
