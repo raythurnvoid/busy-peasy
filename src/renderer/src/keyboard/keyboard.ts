@@ -482,12 +482,16 @@ it('an agent fills a closed select by its text, and sees only the lists that are
   await expect(agent('fill', { name: 'Reminder 1 unit', value: 'year' })).rejects.toThrow(
     'No option "year". Options: minutes, hours, days, weeks'
   )
+  const lists = async (): Promise<Screen['controls']> => {
+    await nextFrame()
+    const { controls } = await agent('snapshot', {})
+    return controls.filter((c) => c.role === 'option' || c.expanded)
+  }
+  expect(await lists()).toEqual([])
   await agent('click', { name: 'Calendar' })
+  expect(await lists()).not.toEqual([])
   await agent('fill', { name: 'All day', value: 'true' })
-  await nextFrame()
-  expect(
-    (await agent('snapshot', {})).controls.filter((c) => c.role === 'option' || c.expanded)
-  ).toEqual([])
+  expect(await lists()).toEqual([])
 })
 
 describe('selects of the event dialog', () => {
