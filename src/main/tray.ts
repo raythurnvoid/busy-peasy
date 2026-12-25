@@ -77,7 +77,8 @@ export function createTray(actions: {
         type: 'checkbox',
         // A dev build would register electron.exe itself, so only the installed app offers this.
         enabled: app.isPackaged,
-        checked: app.getLoginItemSettings().openAtLogin,
+        // Windows finds the login item only with its own arguments.
+        checked: app.getLoginItemSettings({ args: [HIDDEN_ARG] }).openAtLogin,
         click: (item) => {
           app.setLoginItemSettings({ openAtLogin: item.checked, args: [HIDDEN_ARG] })
           tray?.setContextMenu(menu())

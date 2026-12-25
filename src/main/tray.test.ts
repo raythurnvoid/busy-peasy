@@ -1,11 +1,19 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { Account } from '../shared/api'
-import { createTray } from './tray'
+import { createTray, enableStartAtLoginOnce } from './tray'
 
 const tray = vi.hoisted(() => ({ setToolTip: vi.fn(), setContextMenu: vi.fn(), on: vi.fn() }))
+// The arguments of the login item. null: no login item. Like Windows, it counts only with the same arguments.
+const login = vi.hoisted(() => ({ args: null as string[] | null }))
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getLoginItemSettings: () => ({ openAtLogin: false }) },
+  app: {
+    isPackaged: true,
+    getLoginItemSettings: ({ args = [] }: { args?: string[] } = {}) => ({ openAtLogin: login.args?.join() === args.join() }),
+    setLoginItemSettings: ({ openAtLogin, args = [] }: { openAtLogin: boolean; args?: string[] }) => {
+      login.args = openAtLogin ? args : null
+    }
+  },
   // The menu is its template, so the test can read it.
   Menu: { buildFromTemplate: (template: unknown) => template },
   nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
@@ -67,6 +75,18 @@ describe('createTray', () => {
     ])
     lastMenu()[0].click!({} as never, undefined, {} as never)
     expect(update).toHaveBeenCalled()
+  })
+
+  it('shows if the app starts at login, and turns it off and on', () => {
+    enableStartAtLoginOnce(true)
+    createTray(actions())
+    const item = (): MenuItemConstructorOptions => lastMenu().find((item) => item.label === 'Start at login')!
+    expect(item().checked).toBe(true)
+    // Electron changes the check mark before it calls click.
+    item().click!({ checked: false } as never, undefined, {} as never)
+    expect(item().checked).toBe(false)
+    item().click!({ checked: true } as never, undefined, {} as never)
+    expect(item().checked).toBe(true)
   })
 
   it('shows the saved agent access and saves a new pick', () => {
