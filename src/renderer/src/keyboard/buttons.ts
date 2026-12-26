@@ -317,6 +317,43 @@ describe('buttons', () => {
     expect(await saves()).toBe(2)
   })
 
+  it('an agent cannot replace a saving small form from the calendar', async () => {
+    await open()
+    const before = await agent('snapshot', {})
+    const cell = before.controls.find((c) => c.role === 'gridcell' && c.name.includes('all-day'))!
+    await clickAt(FREE_TIME)
+    await press(...'Lunch', 'Enter')
+    await expect.poll(saves).toBe(1)
+    await expect(agent('click', { ref: cell.ref })).rejects.toThrow('saving')
+    const locked = await agent('snapshot', {})
+    expect(locked.controls.some((c) => c.role === 'gridcell')).toBe(false)
+    await expect(agent('click', { name: cell.name })).rejects.toThrow('saving')
+    await read(() => window.saves[0].fail())
+    await expect.poll(focus).toBe('Title')
+    expect(await read(() => (document.activeElement as HTMLInputElement).value)).toBe('Lunch')
+  })
+
+  it.each(['Second time zone', 'Guests'])('Ctrl+S waits for the open %s list', async (name) => {
+    await open()
+    if (name === 'Guests') {
+      await read(() => {
+        window.api.listPeople = async () => [{ email: 'test@example.com', name: 'Test' }]
+      })
+      await press('c')
+    } else {
+      await click('button', 'Settings')
+      await click('dialog label', 'Show a second time zone')
+    }
+    const text = name === 'Guests' ? 'tes' : 'tok'
+    await click(`input[aria-label="${name}"]`)
+    await press(...text)
+    await expect.poll(() => count('input[aria-expanded=true]')).toBe(1)
+    await press('Ctrl+s')
+    await nextFrame()
+    expect(await saves()).toBe(0)
+    expect(await read(() => (document.activeElement as HTMLInputElement).value)).toBe(text)
+  })
+
   it('moving focus while saving keeps it on Cancel after a failure', async () => {
     await open()
     await press('c')

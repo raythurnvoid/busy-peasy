@@ -838,6 +838,34 @@
     pending.delete(event.id)
   }
 
+  // A sync can replace an event under the same local id while a question is open.
+  function targetChanged(event: CalendarEvent): boolean {
+    const current = loaded.find((e) => e.id === event.id)
+    if (!current) {
+      // Going to another week while waiting is allowed.
+      if (
+        event.end <= range.start.getTime() ||
+        event.start >= addDays(range.start, range.days).getTime()
+      )
+        return false
+      return gone(event)
+    }
+    const now = withMove(current)
+    if (
+      now.calendarId === event.calendarId &&
+      now.seriesRemoteId === event.seriesRemoteId &&
+      now.title === event.title &&
+      now.start === event.start &&
+      now.end === event.end &&
+      now.isOrganizer === event.isOrganizer &&
+      now.cancelled === event.cancelled &&
+      now.attendeeCount === event.attendeeCount
+    )
+      return false
+    showError(`"${event.title || '(No title)'}" changed. Please try again.`, event.id)
+    return true
+  }
+
   async function askScope(
     event: CalendarEvent,
     times: Times | null,
@@ -857,6 +885,9 @@
     const series = needsRule ? await window.api.getSeries(event.id).catch(() => null) : null
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = chosen ? [chosen] : choicesFor(series, event, times ?? event, { outlook })
+    // Sync may have added the first guest during the rule read or the scope question.
+    const current = loaded.find((e) => e.id === event.id)
+    if (current) event = { ...event, attendeeCount: current.attendeeCount }
     const guests = !event.cancelled && (await hasGuestsToTell(event).catch(() => null))
     if (pending.get(event.id) !== action) return
     const scope = choices[0]
@@ -866,6 +897,7 @@
     // An independent move with no question can still save after the user goes on.
     if ((!times || askWhich || guests !== false) && !stillWaits()) return cancelPending(event)
     pending.delete(event.id)
+    if (targetChanged(event)) return
     if (guests === null) {
       // Retry the same step. A missing guest list never means permission to send mail.
       asking = { event, times, scope, retry: () => void askScope(event, times, chosen) }
@@ -955,6 +987,7 @@
     clearTimeout(timer)
     pendingDelete = null
     toast = null
+    if (!decline && targetChanged(event)) return
     // A "No" to all events of an Outlook series removes every one of them, like a delete of all events.
     const ids =
       scope === 'event' ? [event.id] : loaded.filter((e) => sameSeries(e, event) && (scope === 'series' || e.start >= event.start)).map((e) => e.id)
@@ -1426,6 +1459,7 @@
         if (!times) popover?.focusDelete()
         return
       }
+      if (targetChanged(event)) return
       if (times) send(event, times, notify, timesOf(event), scope)
       else startDelete(event, notify, scope)
     }}

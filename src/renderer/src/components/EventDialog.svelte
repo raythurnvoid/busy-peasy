@@ -524,7 +524,8 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       // Not with a list open: its marked row is not the value yet.
-      if (!dialog?.querySelector('button[aria-expanded=true]')) dialog?.querySelector('form')?.requestSubmit()
+      if (!dialog?.querySelector('[aria-expanded=true]'))
+        dialog?.querySelector('form')?.requestSubmit()
     }
   }}
 >

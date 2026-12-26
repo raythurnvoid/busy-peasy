@@ -1068,7 +1068,10 @@ describe('an answer that comes late', () => {
   const wait = (call: Call, newestFirst = false): Promise<void> =>
     read(
       (call, newestFirst) => {
-        const api = window.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+        const api = window.api as unknown as Record<
+          string,
+          (...args: unknown[]) => Promise<unknown>
+        >
         const now = api[call]
         const waiting: (() => void)[] = []
         api[call] = (...args) => new Promise((done) => waiting.push(() => done(now(...args))))
@@ -1748,6 +1751,54 @@ describe('an answer that comes late', () => {
     await click('dialog button', 'Cancel')
     expect(await windows()).toEqual([])
     expect(await saves()).toBe(0)
+  })
+
+  it('guests added during the scope question need an answer', async () => {
+    await read(() => {
+      const list = window.api.listEvents
+      window.api.listEvents = async (range) =>
+        (await list(range)).map((e) => (e.id === 5 ? { ...e, attendeeCount: 0 } : e))
+      window.changed!({ events: true } as never)
+    })
+    await nextFrame()
+    await dragDown('Weekly plan', 60)
+    await expect.poll(focus).toBe('Edit recurring event')
+    await read(() => {
+      const list = window.api.listEvents
+      window.api.listEvents = async (range) =>
+        (await list(range)).map((e) => (e.id === 5 ? { ...e, attendeeCount: 4 } : e))
+      window.changed!({ events: true } as never)
+    })
+    await nextFrame()
+    await click('dialog button', 'OK')
+    await nextFrame()
+    expect(await saves()).toBe(0)
+    expect(await focus()).toContain('update emails')
+  })
+
+  it.each(['Retry', 'Send'])('%s cannot change a replacement event', async (button) => {
+    if (button === 'Retry') {
+      await read(() => {
+        window.api.getEventDetails = async () => null
+      })
+    }
+    await dragDown('Design review', 60)
+    await expect.poll(focus).toContain(button === 'Retry' ? 'check the guests' : 'update emails')
+    await read(() => {
+      const list = window.api.listEvents
+      window.api.listEvents = async (range) =>
+        (await list(range)).map((e) =>
+          e.id === 1 ? { ...e, calendarId: 2, title: 'Other', attendeeCount: 0 } : e
+        )
+      window.api.getEventDetails = async () => ({ guests: [] }) as never
+      window.changed!({ events: true } as never)
+    })
+    await nextFrame()
+    await click('dialog button', button)
+    await nextFrame()
+    expect(await saves()).toBe(0)
+    expect(await windows()).toEqual([])
+    expect(await read(() => document.querySelector('.toast')?.textContent)).toContain('changed')
   })
 
   it('a guest read failure after choosing a series keeps that scope on retry', async () => {

@@ -93,7 +93,11 @@ function state(el: HTMLElement, name: string): boolean | undefined {
 
 // Only what the user can reach: inside the top modal dialog if one is open, shown, and not hidden from screen readers.
 function controls(): HTMLElement[] {
-  const root = [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? document.body
+  // Quick Create is a popover. While it saves, a calendar click could replace its draft.
+  const root =
+    [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ??
+    document.querySelector('form > [inert]')?.parentElement ??
+    document.body
   return [...root.querySelectorAll<HTMLElement>(CONTROLS)].filter(
     (el) => el.checkVisibility({ visibilityProperty: true }) && !el.closest('[aria-hidden="true"], [inert]')
   )
