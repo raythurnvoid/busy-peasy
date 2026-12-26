@@ -205,6 +205,8 @@ async function sendSeriesChange(
   const cut = record.originalStart ?? record.start
   // Made once, before a sign-in renew can run the write again, so a re-run finds the same new series.
   const newId = splitId(record.seriesRemoteId!, cut)
+  // Only a token refresh for this same action may finish its pending Google split.
+  const retry = {}
   // Off for Outlook: it has no list of deleted events, so a new series would bring them back and invite every guest to
   // them again. updateOutlookSeries can split; turn it on when the app can find those events.
   if (calendar.provider === 'outlook' && scope === 'following') throw new Error('Change this and following events in Outlook.')
@@ -250,7 +252,8 @@ async function sendSeriesChange(
               scope,
               newId,
               calendar.windowEnd ?? Date.now() + WINDOW_MS,
-              expected
+              expected,
+              retry
             )
           )
     return series

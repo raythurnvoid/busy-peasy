@@ -90,10 +90,37 @@ const conferenceFlag = (out: Record<string, unknown>): string => ('conferenceDat
 const labelFlag = (out: Record<string, unknown>): string => ('eventLabelId' in out ? '&eventLabelVersion=1' : '')
 
 // Google ignores colorId next to a label, so a classic color the answer does not have goes in a PATCH of its own, on the
-// copy the first one made. null: nothing to send.
-function colorIdPatch(deps: GoogleDeps, url: string, answer: GoogleEvent, change: EventChange): Promise<GoogleEvent> | null {
-  if (change.colorId === undefined || (answer.colorId ?? null) === change.colorId) return null
-  return googleRequest<GoogleEvent>(deps, url, { method: 'PATCH', body: { colorId: change.colorId }, headers: { 'If-Match': answer.etag! } })
+// copy the first one made. Never replay a sent update to retry a private color.
+async function colorIdPatch(
+  deps: GoogleDeps,
+  url: string,
+  answer: GoogleEvent,
+  change: EventChange
+): Promise<GoogleEvent> {
+  if (change.colorId === undefined || (answer.colorId ?? null) === change.colorId) return answer
+  const patch = (event: GoogleEvent): Promise<GoogleEvent> =>
+    googleRequest(deps, url + '?sendUpdates=none', {
+      method: 'PATCH',
+      body: { colorId: change.colorId },
+      headers: { 'If-Match': event.etag! }
+    })
+  try {
+    try {
+      return await patch(answer)
+    } catch (error) {
+      if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
+      const latest = await googleRequest<GoogleEvent>(deps, url)
+      if (
+        latest.status === 'cancelled' ||
+        latest.eventLabelId !== answer.eventLabelId ||
+        latest.colorId !== answer.colorId
+      )
+        throw error
+      return await patch(latest)
+    }
+  } catch (error) {
+    throw new Error('The event was saved, but its color could not be changed.', { cause: error })
+  }
 }
 
 // reminders: minutes, or undefined for the calendar's defaults. notify false: guests get no invitation. color: the
@@ -167,7 +194,7 @@ export async function updateGoogleEvent(
       body: out,
       headers: version ? { 'If-Match': version } : {}
     })
-    return toRecord((await colorIdPatch(deps, url('sendUpdates=none'), updated, change)) ?? updated)
+    return toRecord(await colorIdPatch(deps, url(), updated, change))
   }
   try {
     const latest = change.reminders || change.guests || change.conference !== undefined ? await read() : undefined
@@ -288,6 +315,8 @@ function sameGuests(master: GoogleEvent, latest: GoogleEvent): boolean {
   return guests(latest) === guests(master)
 }
 
+type SplitRetry = { original?: string; created?: string }
+
 // "This and following" or "All events" for one event of the user's own series. newId: the new series' id for a split
 // (splitId). windowEnd: deleted events are read up to the end of the synced dates. Returns the series after the write.
 export async function updateGoogleSeries(
@@ -298,7 +327,8 @@ export async function updateGoogleSeries(
   scope: 'following' | 'series',
   newId: string,
   windowEnd: number,
-  expectedGuests?: string | null
+  expectedGuests?: string | null,
+  retry: SplitRetry = {}
 ): Promise<EventRecord> {
   const url = (id: string, query?: string): string => eventUrl(calendarRemoteId, id, query)
   try {
@@ -324,7 +354,7 @@ export async function updateGoogleSeries(
         if (plan.rewrite || plan.moved) out.recurrence = await recurrenceOf(deps, calendarRemoteId, latest, plan, windowEnd)
         const query = send + conferenceFlag(out) + labelFlag(out)
         const updated = await googleRequest<GoogleEvent>(deps, url(latest.id, query), { method: 'PATCH', body: out, headers: { 'If-Match': latest.etag! } })
-        return toRecord((await colorIdPatch(deps, url(latest.id, 'sendUpdates=none'), updated, change)) ?? updated)
+        return toRecord(await colorIdPatch(deps, url(latest.id), updated, change))
       }
       try {
         return await patch(master)
@@ -338,7 +368,13 @@ export async function updateGoogleSeries(
         return await patch(latest)
       }
     }
-    return await splitSeries(deps, calendarRemoteId, master, instance, change, plan, { newId, windowEnd, send, times })
+    return await splitSeries(deps, calendarRemoteId, master, instance, change, plan, {
+      newId,
+      windowEnd,
+      send,
+      times,
+      retry
+    })
   } catch (error) {
     if (!(error instanceof GoogleHttpError)) throw error
     if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
@@ -356,7 +392,13 @@ async function splitSeries(
   instance: EventRecord,
   change: EventChange,
   plan: ReturnType<typeof seriesPlan>,
-  o: { newId: string; windowEnd: number; send: string; times: Partial<EventChange> }
+  o: {
+    newId: string
+    windowEnd: number
+    send: string
+    times: Partial<EventChange>
+    retry: SplitRetry
+  }
 ): Promise<EventRecord> {
   const url = (id: string, query?: string): string => eventUrl(calendarRemoteId, id, query)
   const cut = instance.originalStart ?? instance.start
@@ -371,6 +413,8 @@ async function splitSeries(
   let created: GoogleEvent
   try {
     created = await googleRequest<GoogleEvent>(deps, eventUrl(calendarRemoteId, undefined, query), { method: 'POST', body: out })
+    o.retry.original = master.etag
+    o.retry.created = created.etag
   } catch (error) {
     // A re-run with a fresh token posts the same id again: safe.
     if (error instanceof GoogleAuthError) throw error
@@ -387,6 +431,11 @@ async function splitSeries(
     }
     // Google keeps a deleted id. A cancelled copy is a split that was undone: never end the old series then.
     if (existing.status === 'cancelled') throw new Error('This split was undone before. Change these events in Google Calendar.', { cause: error })
+    // The id identifies the cut, not the edit or the send choice. Only resume our own unchanged pair.
+    if (!o.retry.created || existing.etag !== o.retry.created || master.etag !== o.retry.original)
+      throw new Error('Another copy of this series exists. Check both series in Google Calendar.', {
+        cause: error
+      })
     created = existing
   }
   // Google answers 412 when the series changed since the copy the If-Match names.
@@ -426,7 +475,11 @@ async function splitSeries(
       if (rule !== JSON.stringify(master.recurrence ?? [])) throw unknown(error)
     }
     try {
-      await googleRequest(deps, url(o.newId, o.send), { method: 'DELETE' })
+      if (!created.etag) throw error
+      await googleRequest(deps, url(o.newId, o.send), {
+        method: 'DELETE',
+        headers: { 'If-Match': created.etag }
+      })
     } catch (rollbackError) {
       throw new Error(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause: rollbackError })
     }

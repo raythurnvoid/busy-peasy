@@ -448,6 +448,6 @@
   }
 
   .extra:not(.warn) {
-    color: var(--primary);
+    color: var(--accent-ink);
   }
 </style>

@@ -415,7 +415,8 @@ describe('google series writes', () => {
       if (c.method === 'GET')
         return instance(c.path.slice(-16, -8).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))
       if (c.method === 'DELETE') return new Response(null, { status: 204 })
-      return { ...master, ...c.body, id: (c.body?.id as string) ?? 's1' }
+      if (c.method === 'POST') return { ...master, ...c.body, etag: '"n1"' }
+      return { ...master, ...c.body }
     }
   const writes = (): string[] => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path.slice(EVENTS.length) || '/'}`)
   const END = at('2027-12-01')
@@ -533,34 +534,40 @@ describe('google series writes', () => {
     route = google((c) => (c.method === 'PATCH' ? new Response('{}', { status: 403 }) : undefined))
     await expect(split()).rejects.toThrow('Could not change this and following events.')
     expect(writes()).toEqual(['POST /', 'PATCH /s1', 'DELETE /n1'])
-    expect(calls.at(-1)!.headers['If-Match']).toBe('"m1"')
+    expect(calls.at(-1)!.headers['If-Match']).toBe('"n1"')
     route = google((c) => (c.method === 'PATCH' || c.method === 'DELETE' ? new Response('{}', { status: 403 }) : undefined))
     await expect(split()).rejects.toThrow('Some events may show twice: Standup v2 from')
   })
 
-  it.each(['already cut', 'different edit'])('never cuts or rolls back another split (%s)', async (state) => {
-    let cut = false
-    route = google((c) => {
-      if (c.method === 'POST') return new Response('{}', { status: 409 })
-      if (c.path === `${EVENTS}/n1`) return { ...master, id: 'n1', summary: 'Earlier edit', etag: '"n1"' }
-      if (c.method === 'PATCH' && state === 'already cut') {
-        cut = true
-        return new Response('{}', { status: 412 })
-      }
-      if (cut && c.path === `${EVENTS}/s1`)
-        return { ...master, recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261214T235959Z'] }
-      return undefined
-    })
-    await expect(split()).rejects.toThrow()
-    expect(writes()).toEqual(['POST /'])
-  })
+  it.each(['already cut', 'different edit'])(
+    'never cuts or rolls back another split (%s)',
+    async (state) => {
+      let cut = false
+      route = google((c) => {
+        if (c.method === 'POST') return new Response('{}', { status: 409 })
+        if (c.path === `${EVENTS}/n1`)
+          return { ...master, id: 'n1', summary: 'Earlier edit', etag: '"n1"' }
+        if (c.method === 'PATCH' && state === 'already cut') {
+          cut = true
+          return new Response('{}', { status: 412 })
+        }
+        if (cut && c.path === `${EVENTS}/s1`)
+          return { ...master, recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261214T235959Z'] }
+        return undefined
+      })
+      await expect(split()).rejects.toThrow()
+      expect(writes()).toEqual(['POST /'])
+    }
+  )
 
   it('never retries a sent title when only the color patch gets a 412', async () => {
     let patches = 0
     const changed = { ...master, summary: 'Daily', colorId: '11', etag: '"m2"' }
     route = google((c) => {
       if (c.method === 'GET' && c.path === `${EVENTS}/s1`)
-        return patches ? { ...changed, etag: '"m3"' } : { ...master, eventLabelId: 'cobalt', colorId: '11' }
+        return patches
+          ? { ...changed, etag: '"m3"' }
+          : { ...master, eventLabelId: 'cobalt', colorId: '11' }
       if (c.method !== 'PATCH') return undefined
       if (++patches === 1) return changed
       if (patches === 2) return new Response('{}', { status: 412 })
@@ -574,18 +581,45 @@ describe('google series writes', () => {
     expect(sent[2].headers['If-Match']).toBe('"m3"')
   })
 
-  it('after a token error at the cut, the re-run finds the new series by its id and ends the old one, with no rollback', async () => {
-    let cuts = 0
-    route = google((c) => {
-      if (c.method === 'PATCH' && cuts++ === 0) return new Response('{}', { status: 401 })
-      if (c.method === 'POST' && cuts > 0) return new Response('{}', { status: 409 })
-      if (c.method === 'GET' && c.path === `${EVENTS}/n1`) return { ...master, id: 'n1', etag: '"n1"' }
-      return undefined
-    })
-    await expect(split()).rejects.toThrow(GoogleAuthError)
-    await split()
-    expect(writes()).toEqual(['POST /', 'PATCH /s1', 'POST /', 'PATCH /s1'])
-  })
+  it.each([false, true])(
+    'after a token error only resumes our unchanged split, changed %s',
+    async (changed) => {
+      let cuts = 0
+      let created: GoogleEvent
+      route = google((c) => {
+        if (c.method === 'PATCH' && cuts++ === 0) return new Response('{}', { status: 401 })
+        if (c.method === 'POST' && cuts > 0) return new Response('{}', { status: 409 })
+        if (c.method === 'POST') {
+          created = { ...master, ...c.body, id: 'n1', etag: '"n1"' }
+          return created
+        }
+        if (c.method === 'GET' && c.path === `${EVENTS}/n1`)
+          return changed ? { ...created, etag: '"n2"', summary: 'Newer edit' } : created
+        return undefined
+      })
+      const retry = {}
+      const again = (): Promise<EventRecord> =>
+        updateGoogleSeries(
+          deps,
+          'me@gmail.com',
+          toRecord(occurrence),
+          { title: 'Standup v2' },
+          'following',
+          'n1',
+          END,
+          undefined,
+          retry
+        )
+      await expect(again()).rejects.toThrow(GoogleAuthError)
+      if (changed) {
+        await expect(again()).rejects.toThrow('Another copy')
+        expect(writes()).toEqual(['POST /', 'PATCH /s1', 'POST /'])
+        return
+      }
+      await expect(again()).resolves.toMatchObject({ remoteId: 'n1', title: 'Standup v2' })
+      expect(writes()).toEqual(['POST /', 'PATCH /s1', 'POST /', 'PATCH /s1'])
+    }
+  )
 
   it('never ends the old series when the new id was deleted before, or when nothing was made', async () => {
     route = google((c) => {

@@ -180,6 +180,12 @@
     color: var(--on-primary);
   }
 
+  @media (prefers-color-scheme: light) {
+    .today:hover {
+      background: var(--primary);
+    }
+  }
+
   /* Backgrounds are gone in forced colors: today keeps a system color, the selected day a border. */
   @media (forced-colors: active) {
     .selected {

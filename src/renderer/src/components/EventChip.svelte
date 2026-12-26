@@ -144,7 +144,7 @@
   .past.needs-rsvp,
   .past.declined {
     background: var(--surface);
-    color: color-mix(in srgb, var(--c) 30%, var(--on-surface-variant));
+    color: light-dark(var(--past-event), color-mix(in srgb, var(--c) 30%, var(--on-surface-variant)));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 50%, var(--surface));
   }
 
