@@ -336,6 +336,7 @@ export async function updateGoogleSeries(
   retry: SplitRetry = {}
 ): Promise<EventRecord> {
   const url = (id: string, query?: string): string => eventUrl(calendarRemoteId, id, query)
+  let hadConflict = false
   try {
     // Fresh copies: a shown change to this event since the last sync is a conflict, and the series decides the rest.
     const instance = toRecord(await googleRequest<GoogleEvent>(deps, url(record.remoteId)))
@@ -368,6 +369,7 @@ export async function updateGoogleSeries(
         return await patch(master, body(edits, master))
       } catch (error) {
         if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
+        hadConflict = true
         const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
         const out = body(edits, latest)
         if (!canRetry(master, latest, Object.keys(out))) throw error
@@ -382,6 +384,9 @@ export async function updateGoogleSeries(
       retry
     })
   } catch (error) {
+    // After a 412, restarting the edit with a fresh token would forget the original series version.
+    if (hadConflict && error instanceof GoogleAuthError)
+      throw new Error(EVENT_CHANGED, { cause: error })
     if (!(error instanceof GoogleHttpError)) throw error
     if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
     if (error.status !== 412) throw error

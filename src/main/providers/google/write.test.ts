@@ -645,6 +645,32 @@ describe('google series writes', () => {
 
   const occurrence = instance('2026-12-15')
 
+  it.each(['master', 'instances', 'patch'])(
+    'does not let a 401 on the %s restart all events after a 412',
+    async (step) => {
+      const selected = { ...occurrence, summary: 'Tuesday only' }
+      const denied = new Response('{}', { status: 401 })
+      let patches = 0
+      route = google((c) => {
+        if (c.path === `${EVENTS}/${selected.id}`) return selected
+        if (c.method === 'PATCH' && patches++ === 0) return new Response('{}', { status: 412 })
+        if (!patches) return undefined
+        if (step === 'instances' && c.path.endsWith('/instances')) return denied
+        if (step === 'patch' && c.method === 'PATCH') return denied
+        if (c.method === 'GET' && c.path === `${EVENTS}/s1`)
+          return step === 'master' ? denied : { ...master, etag: '"m2"' }
+        return undefined
+      })
+      const change: EventChange = { title: 'Daily' }
+      if (step === 'instances') change.times = times('2026-12-15', '11:00', '11:30')
+      const record = toRecord(selected)
+      const write = updateGoogleSeries(deps, 'me@gmail.com', record, change, 'series', 'x', END)
+      await expect(write).rejects.not.toBeInstanceOf(GoogleAuthError)
+      await expect(write).rejects.toThrow('This event changed. Please check it and try again.')
+      expect(writes()).toEqual(step === 'patch' ? ['PATCH /s1', 'PATCH /s1'] : ['PATCH /s1'])
+    }
+  )
+
   it.each(['series', 'following'])('protects a concurrent edit on a %s retry', async (scope) => {
     const changed = scope === 'series' ? { summary: 'Other title' } : { location: 'New room' }
     let patches = 0
