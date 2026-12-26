@@ -242,7 +242,7 @@ const MATCH = `(e.title LIKE ?N ESCAPE '\\' OR e.location LIKE ?N ESCAPE '\\'
       WHERE g.value ->> 'name' LIKE ?N ESCAPE '\\' OR g.value ->> 'email' LIKE ?N ESCAPE '\\')))`
 
 // Each word reads every guest list again, so main stays free only with a few words.
-const MAX_WORDS = 10
+export const MAX_WORDS = 10
 
 // Upsert keeps the local id stable, so reminder acks and open popovers survive a re-sync.
 export function upsertEvents(db: Db, calendarId: number, records: EventRecord[], generation: number): void {

@@ -1,0 +1,220 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { isAbsolute, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { readBody } from '../agent'
+import { openDb } from '../db/db'
+import { agentApi } from './api'
+import { Google } from './google'
+import { forbidden, Owner } from './owner'
+import { SignIns, type Body } from './sign-in'
+import { Failure, randomToken, Store } from './store'
+
+declare const SERVER_VERSION: string
+
+function setting(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error()
+  return value
+}
+
+function directory(name: string, mode: number): string {
+  const path = setting(name)
+  const stat = lstatSync(path)
+  if (
+    !isAbsolute(path) ||
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid!() ||
+    (stat.mode & 0o777) !== mode
+  )
+    throw new Error()
+  return path
+}
+
+function credential(name: string): Buffer {
+  const path = join(setting('CREDENTIALS_DIRECTORY'), name)
+  const stat = lstatSync(path)
+  // systemd grants the service read access with a user ACL. Its mask appears as group read.
+  const systemdAcl = stat.uid === 0 && stat.gid === 0 && (stat.mode & 0o777) === 0o440
+  if (!stat.isFile() || (!systemdAcl && stat.mode & 0o077) || stat.size > 4096) throw new Error()
+  return readFileSync(path)
+}
+
+function one(req: IncomingMessage, name: string): string | undefined {
+  const values = req.headersDistinct[name]
+  if (values && values.length !== 1) forbidden()
+  return values?.[0]
+}
+
+function serve(
+  path: string | null,
+  mode: number,
+  handle: (req: IncomingMessage) => Promise<object | Buffer>
+): Promise<Server> {
+  const http = createServer(
+    { headersTimeout: 10_000, requestTimeout: 15_000 },
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+      )
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Content-Type', 'application/json')
+      try {
+        const host = path ? 'localhost' : '127.0.0.1:' + req.socket.localPort
+        if (one(req, 'host') !== host || (req.method !== 'POST' && req.method !== 'GET'))
+          forbidden()
+        const result = await handle(req)
+        if (Buffer.isBuffer(result)) {
+          res.setHeader(
+            'Content-Type',
+            req.url === '/page.js'
+              ? 'text/javascript'
+              : req.url === '/page.css'
+                ? 'text/css'
+                : 'text/html; charset=utf-8'
+          )
+          res.end(result)
+        } else res.end(JSON.stringify(result))
+      } catch (error) {
+        const failure = error instanceof Failure ? error : new Failure(500, 'internal_error')
+        res.statusCode = failure.status
+        res.end(JSON.stringify({ code: failure.code, error: failure.message }))
+      }
+    }
+  )
+  http.setTimeout(150_000)
+  if (path && existsSync(path)) {
+    if (!lstatSync(path).isSocket()) throw new Error()
+    rmSync(path)
+  }
+  return new Promise((resolve, reject) => {
+    http.once('error', reject)
+    http.listen(path ?? { fd: 3 }, () => {
+      if (path) chmodSync(path, mode)
+      resolve(http)
+    })
+  })
+}
+
+async function body(req: IncomingMessage): Promise<Body> {
+  if (req.method !== 'POST') return {}
+  if (one(req, 'content-type')?.split(';')[0] !== 'application/json') forbidden()
+  try {
+    const data = JSON.parse(await readBody(req))
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data
+  } catch {
+    /* No request text in errors. */
+  }
+  throw new Failure(400, 'invalid_request')
+}
+
+async function start(): Promise<void> {
+  if (process.platform !== 'linux' || !process.getuid!()) throw new Error()
+  process.umask(0o077)
+  const state = directory('STATE_DIRECTORY', 0o700)
+  const runtime = directory('RUNTIME_DIRECTORY', 0o750)
+  new Intl.DateTimeFormat('en', { timeZone: setting('TZ') })
+  const config = {
+    origin: '',
+    clientId: setting('GOOGLE_CLIENT_ID'),
+    clientSecret: credential('google-client-secret').toString().trim()
+  }
+  const key = credential('data-key')
+  if (!config.clientSecret || key.length !== 32) throw new Error()
+
+  // Hold a separate lock across migrations, socket cleanup and the whole run.
+  const lock = new DatabaseSync(join(state, 'lock'))
+  lock.exec('BEGIN EXCLUSIVE')
+  const database = join(state, 'calendar.db')
+  const initialize = !existsSync(database)
+  const db = openDb(database)
+  const store = new Store(db, key, config.clientId, initialize)
+  const google = new Google(store, config)
+  const signs = new SignIns(store, google, config)
+  const owner = new Owner(store, google, signs, runtime, SERVER_VERSION)
+  const token = randomToken()
+  const files = new Map(
+    ['/index.html', '/page.js', '/page.css'].map((file) => [
+      file,
+      readFileSync(new URL('./owner-page' + file, import.meta.url))
+    ])
+  )
+  // systemd owns the protected loopback port even while the service restarts.
+  const page = await serve(null, 0, async (req) => {
+    if (
+      req.socket.remoteAddress !== '127.0.0.1' ||
+      Object.keys(req.headers).some((h) => h.startsWith('x-forwarded-') || h === 'forwarded') ||
+      (req.method === 'POST' && one(req, 'origin') !== config.origin)
+    )
+      forbidden()
+    const path = req.url!.split('?')[0]
+    if (req.method === 'GET') {
+      if (path === '/' || path === '/oauth/google/callback') return files.get('/index.html')!
+      if (files.has(path)) return files.get(path)!
+    }
+    return owner.handle(path, req.method!, one(req, 'x-busy-peasy-owner'), await body(req))
+  })
+  const address = page.address()
+  if (!address || typeof address === 'string' || address.address !== '127.0.0.1') throw new Error()
+  config.origin = 'http://127.0.0.1:' + address.port
+  const api = agentApi(store, google, signs, token, config.origin)
+  const agent = await serve(join(runtime, 'agent.sock'), 0o660, async (req) => {
+    if (one(req, 'origin') !== undefined) forbidden()
+    one(req, 'authorization')
+    return api(req, await body(req))
+  })
+  const info = join(runtime, 'agent-api.json')
+  writeFileSync(
+    info + '.new',
+    JSON.stringify({ token, pid: process.pid, version: SERVER_VERSION }),
+    { mode: 0o600 }
+  )
+  chmodSync(info + '.new', 0o640)
+  renameSync(info + '.new', info)
+  const sweep = setInterval(() => owner.sweep(), 10_000)
+  const sync = setInterval(() => google.sync(), 120_000)
+  process.on('SIGHUP', () => {
+    owner.generate()
+  })
+  function shutdown(): void {
+    clearInterval(sweep)
+    clearInterval(sync)
+    google.stop()
+    owner.clear()
+    rmSync(info, { force: true })
+    for (const server of [agent, page]) {
+      server.close()
+      server.closeAllConnections()
+    }
+    db.close()
+    lock.close()
+    console.info('Service stopped')
+    process.exit(0)
+  }
+  process.once('SIGINT', shutdown)
+  process.once('SIGTERM', shutdown)
+  google.sync()
+  console.info('Service ready', SERVER_VERSION)
+}
+
+function crash(): never {
+  console.error('Service stopped after a runtime failure')
+  process.exit(1)
+}
+process.on('uncaughtException', crash)
+process.on('unhandledRejection', crash)
+start().catch(() => {
+  console.error('Start failed. Check configuration, credentials, permissions, lock and database.')
+  process.exit(78)
+})

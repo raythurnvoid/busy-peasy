@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+  install -d -o root -g root -m 0700 /etc/busy-peasy
+  getent group busy-peasy-agents >/dev/null || addgroup --system busy-peasy-agents
+  if ! getent passwd busy-peasy >/dev/null; then
+    adduser --system --ingroup busy-peasy-agents --home /var/lib/busy-peasy --no-create-home --shell /usr/sbin/nologin busy-peasy
+  fi
+  test "$(getent passwd busy-peasy | cut -d: -f7)" = /usr/sbin/nologin
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ -f /etc/busy-peasy/env ]; then
+      systemctl try-restart busy-peasy.service
+    fi
+  fi
+fi

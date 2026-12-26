@@ -1,0 +1,76 @@
+body {
+  margin: 0;
+  background: #f7f8f2;
+  color: #173c36;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+}
+main {
+  margin: auto;
+  max-width: 42rem;
+  padding: 2rem 1rem 5rem;
+}
+header {
+  font:
+    bold 1.4rem Georgia,
+    serif;
+  color: #226e57;
+}
+h1 {
+  margin: 0.35rem 0;
+}
+h2 {
+  font-size: 1.2rem;
+  margin-top: 2rem;
+}
+article {
+  background: white;
+  border: 1px solid #d5dfd5;
+  border-radius: 0.75rem;
+  margin: 0.6rem 0;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+p {
+  margin: 0.4rem 0;
+}
+#notice,
+.warning {
+  color: #91380c;
+  font-weight: 600;
+}
+button,
+input {
+  font: inherit;
+  border-radius: 0.5rem;
+  border: 1px solid #47736a;
+  padding: 0.6rem 0.9rem;
+  margin: 0.5rem 0.5rem 0 0;
+}
+input[type='password'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+button {
+  cursor: pointer;
+  background: #15574b;
+  color: white;
+}
+button.secondary {
+  background: white;
+  color: #15574b;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 3px solid #bb590a;
+  outline-offset: 3px;
+}
+code {
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}

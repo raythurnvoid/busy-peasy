@@ -7,6 +7,12 @@ description: Read and change the user's calendars (Google and Microsoft 365, all
 
 # Busy Peasy: the user's calendar
 
+If MCP reports a read-only Linux server, use only its listed tools. It has no window or writes.
+Check listEvents for the exact range. With any warning, tell the user why free time is unknown.
+Use startSignIn with provider google to add, or accountId to reconnect. The owner uses the saved
+page on the Linux desktop. Never ask for a code or token. Check getSignIn and then listAccounts for a fresh sync.
+The rest of this guide applies to Windows.
+
 Busy Peasy is a Windows app on this PC. It syncs every calendar account the user has (Google and Microsoft 365) and
 gives agents a local API. Every calendar action goes through it.
 

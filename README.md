@@ -2,6 +2,10 @@
 
 An Electron application with Svelte and TypeScript
 
+For Google calendar reads on a Linux server, see [Run without a desktop](docs/linux-server.md).
+The server has a private owner page for sign-in and client approval. It supports local MCP and HTTP.
+The Windows app, its CLI and its Microsoft 365 support are separate.
+
 ## Recommended IDE Setup
 
 - [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode)

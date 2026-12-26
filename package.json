@@ -18,6 +18,9 @@
     "dev": "electron-vite dev",
     "storybook": "storybook dev --config-dir src/renderer/.storybook --port 6006 --exact-port --disable-telemetry --no-version-updates --logfile node_modules/.cache/storybook/debug.log",
     "build": "pnpm typecheck && electron-vite build",
+    "build:server": "node scripts/build-server.mjs",
+    "package:server": "node scripts/package-server.mjs",
+    "test:server": "node scripts/server/test.mjs",
     "postinstall": "install-electron",
     "build:unpack": "pnpm build && electron-builder --dir",
     "build:win": "pnpm build && electron-builder --win"
@@ -39,6 +42,7 @@
     "eslint": "^10.12.0",
     "eslint-plugin-svelte": "^3.23.1",
     "html-blazing-popovers": "github:raythurnvoid/html-blazing-popovers#523fcdb5cea9d81678d9571ecf387a645522da1b",
+    "jose": "6.3.1",
     "prettier": "^3.9.10",
     "prettier-plugin-svelte": "^4.1.1",
     "storybook": "11.1.0",

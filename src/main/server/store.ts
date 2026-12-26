@@ -1,0 +1,216 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { deleteAccount, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
+import { tx, type Db } from '../db/db'
+
+export function randomToken(bytes = 32): string {
+  return randomBytes(bytes).toString('hex')
+}
+
+export function hash(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+export class Failure extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message = code
+  ) {
+    super(message)
+  }
+}
+
+export function requireValid(valid: unknown): asserts valid {
+  if (!valid) throw new Failure(400, 'invalid_request')
+}
+
+export interface Client {
+  id: string
+  name: string
+  program: boolean
+  digest: string
+  level: 'pending' | 'off' | 'read' | 'calendar'
+}
+
+export interface Device {
+  id: string
+  digest: string
+  expiresAt: number
+}
+
+interface Policy {
+  access: 'read' | 'off'
+  clients: Client[]
+  devices: Device[]
+}
+
+export interface Grant {
+  sub: string
+  email: string
+  refresh: string
+}
+
+export class Store {
+  policy: Policy
+  constructor(
+    readonly db: Db,
+    private key: Buffer,
+    private clientId: string,
+    initialize: boolean
+  ) {
+    if (key.length !== 32) throw new Error('Invalid data key')
+    db.exec('PRAGMA synchronous = FULL; PRAGMA secure_delete = ON')
+    if (initialize) {
+      db.exec(
+        'CREATE TABLE server (id INTEGER PRIMARY KEY, policy BLOB NOT NULL, last_id INTEGER NOT NULL)'
+      )
+      db.prepare('INSERT INTO server VALUES (1, ?, 0)').run(
+        this.seal('policy', { access: 'read', clients: [], devices: [] })
+      )
+    }
+    const row = db.prepare('SELECT policy FROM server WHERE id=1').get()
+    this.policy = this.open('policy', row!.policy as Uint8Array)
+    for (const account of listAccounts(db)) this.grant(account.id)
+    // Drop inaccessible events immediately. Remember the gap until Google returns the calendar
+    // or the owner confirms it is gone. A later loss must get a new confirmation ID.
+    db.exec(`
+      -- SQLite can reuse the largest ID after a deletion. An old agent link must stay invalid.
+      CREATE TABLE IF NOT EXISTS event_sequence (id INTEGER PRIMARY KEY, last_id INTEGER NOT NULL);
+      INSERT OR IGNORE INTO event_sequence SELECT 1, coalesce(max(id), 0) FROM events;
+      CREATE TRIGGER IF NOT EXISTS assign_event_id AFTER INSERT ON events
+        BEGIN
+          UPDATE event_sequence SET last_id=max(last_id+1, new.id) WHERE id=1;
+          UPDATE events SET id=(SELECT last_id FROM event_sequence WHERE id=1)
+            WHERE id=new.id AND new.id < (SELECT last_id FROM event_sequence WHERE id=1);
+        END;
+      CREATE TABLE IF NOT EXISTS missing_calendars (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        remote_id TEXT NOT NULL, name TEXT NOT NULL, UNIQUE(account_id, remote_id)
+      );
+      CREATE TRIGGER IF NOT EXISTS remember_calendar AFTER DELETE ON calendars
+        WHEN EXISTS (SELECT 1 FROM accounts WHERE id=old.account_id)
+        BEGIN
+          INSERT INTO missing_calendars(account_id,remote_id,name)
+          VALUES(old.account_id,old.remote_id,old.name);
+        END;
+      CREATE TRIGGER IF NOT EXISTS restored_calendar AFTER INSERT ON calendars
+        BEGIN
+          DELETE FROM missing_calendars WHERE account_id=new.account_id AND remote_id=new.remote_id;
+        END;
+      -- Rebuild guest suggestions only from calendars the account still has.
+      CREATE TRIGGER IF NOT EXISTS forget_calendar_guests AFTER DELETE ON calendars
+        WHEN EXISTS (SELECT 1 FROM accounts WHERE id=old.account_id)
+        BEGIN
+          DELETE FROM people WHERE account_id=old.account_id;
+          INSERT INTO people
+            SELECT old.account_id, email, max(name), max(seen) FROM (
+              SELECT lower(g.value ->> 'email') AS email, g.value ->> 'name' AS name, e.start_utc AS seen
+                FROM events e JOIN calendars c ON c.id=e.calendar_id, json_each(e.attendees) g
+                WHERE c.account_id=old.account_id AND NOT coalesce(g.value ->> 'resource', 0)
+              UNION ALL
+              SELECT lower(e.organizer_email), e.organizer_name, e.start_utc
+                FROM events e JOIN calendars c ON c.id=e.calendar_id
+                WHERE c.account_id=old.account_id AND e.attendees != '[]'
+            ) WHERE email != '' AND is_person(email) GROUP BY email;
+        END;
+    `)
+    this.change((policy) => {
+      policy.clients = policy.clients.filter((c) => c.level !== 'pending')
+      policy.devices = policy.devices.filter((d) => d.expiresAt > Date.now())
+    })
+  }
+
+  private seal(type: string, value: unknown): Buffer {
+    const nonce = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', this.key, nonce)
+    cipher.setAAD(Buffer.from(JSON.stringify(['BPK1', this.clientId, type])))
+    const data = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()])
+    return Buffer.concat([Buffer.from('BPK1'), nonce, cipher.getAuthTag(), data])
+  }
+
+  private open<T>(type: string, input: Uint8Array): T {
+    const data = Buffer.from(input)
+    if (data.toString('hex', 0, 4) !== '42504b31') throw new Error('Unknown record')
+    const cipher = createDecipheriv('aes-256-gcm', this.key, data.subarray(4, 16))
+    cipher.setAAD(Buffer.from(JSON.stringify(['BPK1', this.clientId, type])))
+    cipher.setAuthTag(data.subarray(16, 32))
+    return JSON.parse(Buffer.concat([cipher.update(data.subarray(32)), cipher.final()]).toString())
+  }
+
+  change(mutate: (policy: Policy) => void): void {
+    const next = structuredClone(this.policy)
+    mutate(next)
+    try {
+      if (
+        !this.db.prepare('UPDATE server SET policy=? WHERE id=1').run(this.seal('policy', next))
+          .changes
+      )
+        throw new Error()
+      this.policy = next
+    } catch {
+      this.policy.access = 'off'
+      throw new Failure(503, 'storage_error')
+    }
+  }
+
+  grant(id: number): Grant {
+    const account = getAccount(this.db, id)
+    if (!account?.secret || account.provider !== 'google')
+      throw new Failure(404, 'account_not_found')
+    return this.open('google:' + id + ':' + account.email, account.secret)
+  }
+
+  check(grant: Grant, target?: number): void {
+    if (target !== undefined) {
+      const current = this.grant(target)
+      if (current.sub !== grant.sub || current.email !== grant.email)
+        throw new Failure(409, 'wrong_account')
+    } else {
+      for (const account of listAccounts(this.db)) {
+        if (account.email === grant.email || this.grant(account.id).sub === grant.sub)
+          throw new Failure(409, 'already_connected')
+      }
+    }
+  }
+
+  save(grant: Grant, target?: number): number {
+    return tx(this.db, () => {
+      this.check(grant, target)
+      let id = target
+      if (id === undefined) {
+        const row = this.db
+          .prepare('UPDATE server SET last_id=last_id+1 WHERE id=1 RETURNING last_id')
+          .get()
+        id = Number(row!.last_id)
+        this.db
+          .prepare("INSERT INTO accounts (id,provider,email,created_at) VALUES (?,'google',?,?)")
+          .run(id, grant.email, Date.now())
+      }
+      this.rotate(id, grant)
+      setAccountStatus(this.db, id, 'syncing', null)
+      return id
+    })
+  }
+
+  rotate(id: number, grant: Grant): void {
+    const secret = this.seal('google:' + id + ':' + grant.email, grant)
+    if (
+      !this.db
+        .prepare('UPDATE accounts SET secret=? WHERE id=? AND email=?')
+        .run(secret, id, grant.email).changes
+    )
+      throw new Failure(409, 'account_changed')
+  }
+
+  remove(id: number): void {
+    this.grant(id)
+    deleteAccount(this.db, id)
+  }
+
+  missing(): { id: number; accountId: number; name: string }[] {
+    return this.db
+      .prepare('SELECT id, account_id AS accountId, name FROM missing_calendars')
+      .all() as { id: number; accountId: number; name: string }[]
+  }
+}
