@@ -33,7 +33,7 @@
   const note = $derived(
     kind === 'delete'
       ? "This can't be undone."
-      : `Ends this series and starts a new one. This can't be undone.${guests ? ' Guests get an update and a new invitation.' : ''}`
+      : `Ends this series and starts a new one. This can't be undone.${guests ? ' Guests may get an update and a new invitation.' : ''}`
   )
 
   $effect(() => {
