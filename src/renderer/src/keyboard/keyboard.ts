@@ -1680,6 +1680,22 @@ describe('an answer that comes late', () => {
     }
   })
 
+  it.each(['card', 'menu'])('Delete on a new card survives the old %s reply', async (from) => {
+    await wait('getSeries')
+    if (from === 'menu') await deleteFromMenu()
+    else {
+      await openCard('Weekly plan')
+      await press('Delete', 'Escape')
+    }
+    await openCard('Weekly plan')
+    await press('Delete')
+    await answer(1)
+    expect(await windows()).toEqual(['Weekly plan'])
+    await answer()
+    expect(await windows()).toEqual(['Weekly plan', 'Delete recurring event'])
+    expect(await count('.toast')).toBe(0)
+  })
+
   it.each(['drag', 'menu Delete'])('a new event drawn during a pending %s gets the typed title', async (act) => {
     await wait('getSeries')
     if (act === 'drag') await dragDown('Weekly plan', 60)

@@ -813,7 +813,7 @@
 
   // Only the latest drop on each event can write, even if a failed read leaves no question to ask.
   // Retries share the first answer. A fresh drop after that gets its own answer, even at the same time.
-  const pending = new Map<number, { key: string; menuDelete: boolean }>()
+  const pending = new Map<number, { key: string; card: typeof selected; menuDelete: boolean }>()
   function cancelPending(event: CalendarEvent): void {
     if (pending.get(event.id)?.menuDelete) {
       failed = { text: `Delete cancelled for "${event.title || '(No title)'}".`, of: 'delete', seen: false }
@@ -824,8 +824,10 @@
   async function askScope(event: CalendarEvent, times: Times | null, chosen?: Scope): Promise<void> {
     const key = JSON.stringify([event.id, times])
     const previous = pending.get(event.id)
-    const action = previous?.key === key ? previous : { key, menuDelete: !times && !selected }
-    if (previous && previous !== action) cancelPending(event)
+    // Delete on a reopened card is a new request. An answer for the old card cannot end it.
+    const action =
+      previous?.key === key && previous.card === selected ? previous : { key, card: selected, menuDelete: !times && !selected }
+    if (previous && previous.key !== key) cancelPending(event)
     pending.set(event.id, action)
     const stillWaits = waiting(action)
     const series = !chosen && ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
