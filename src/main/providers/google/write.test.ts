@@ -533,8 +533,45 @@ describe('google series writes', () => {
     route = google((c) => (c.method === 'PATCH' ? new Response('{}', { status: 403 }) : undefined))
     await expect(split()).rejects.toThrow('Could not change this and following events.')
     expect(writes()).toEqual(['POST /', 'PATCH /s1', 'DELETE /n1'])
+    expect(calls.at(-1)!.headers['If-Match']).toBe('"m1"')
     route = google((c) => (c.method === 'PATCH' || c.method === 'DELETE' ? new Response('{}', { status: 403 }) : undefined))
     await expect(split()).rejects.toThrow('Some events may show twice: Standup v2 from')
+  })
+
+  it.each(['already cut', 'different edit'])('never cuts or rolls back another split (%s)', async (state) => {
+    let cut = false
+    route = google((c) => {
+      if (c.method === 'POST') return new Response('{}', { status: 409 })
+      if (c.path === `${EVENTS}/n1`) return { ...master, id: 'n1', summary: 'Earlier edit', etag: '"n1"' }
+      if (c.method === 'PATCH' && state === 'already cut') {
+        cut = true
+        return new Response('{}', { status: 412 })
+      }
+      if (cut && c.path === `${EVENTS}/s1`)
+        return { ...master, recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261214T235959Z'] }
+      return undefined
+    })
+    await expect(split()).rejects.toThrow()
+    expect(writes()).toEqual(['POST /'])
+  })
+
+  it('never retries a sent title when only the color patch gets a 412', async () => {
+    let patches = 0
+    const changed = { ...master, summary: 'Daily', colorId: '11', etag: '"m2"' }
+    route = google((c) => {
+      if (c.method === 'GET' && c.path === `${EVENTS}/s1`)
+        return patches ? { ...changed, etag: '"m3"' } : { ...master, eventLabelId: 'cobalt', colorId: '11' }
+      if (c.method !== 'PATCH') return undefined
+      if (++patches === 1) return changed
+      if (patches === 2) return new Response('{}', { status: 412 })
+      return { ...changed, colorId: undefined, etag: '"m4"' }
+    })
+    const change = { title: 'Daily', label: '', colorId: null }
+    await updateGoogleSeries(deps, 'me@gmail.com', toRecord(occurrence), change, 'series', 'x', END)
+    const sent = calls.filter((c) => c.method === 'PATCH')
+    expect(sent.map((c) => c.query.get('sendUpdates'))).toEqual(['all', 'none', 'none'])
+    expect(sent[2].body).toEqual({ colorId: null })
+    expect(sent[2].headers['If-Match']).toBe('"m3"')
   })
 
   it('after a token error at the cut, the re-run finds the new series by its id and ends the old one, with no rollback', async () => {
@@ -719,20 +756,23 @@ describe('google series writes', () => {
   const readSeries = (): Promise<Series> => getGoogleSeries(deps, 'me@gmail.com', 's1', true)
 
   it('changes and cancels just the selected occurrence with its own version and mail choice', async () => {
-    route = google()
-    await updateGoogleEvent(
+    route = google((c) =>
+      c.method === 'PATCH' ? { ...occurrence, ...c.body, etag: '"i2"' } : undefined
+    )
+    const updated = await updateGoogleEvent(
       deps,
       'me@gmail.com',
       toRecord(occurrence),
       { title: 'Daily', notify: false },
       true
     )
-    await deleteGoogleEvent(deps, 'me@gmail.com', toRecord(occurrence), true)
+    expect(updated).toMatchObject({ remoteId: occurrence.id, version: '"i2"', title: 'Daily' })
+    await deleteGoogleEvent(deps, 'me@gmail.com', updated, true)
     expect(writes()).toEqual([`PATCH /${occurrence.id}`, `DELETE /${occurrence.id}`])
     expect(calls[0].body).toEqual({ summary: 'Daily' })
     expect(calls.map((c) => [c.headers['If-Match'], c.query.get('sendUpdates')])).toEqual([
       ['"i1"', 'none'],
-      ['"i1"', 'all']
+      ['"i2"', 'all']
     ])
   })
 
