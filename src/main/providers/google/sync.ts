@@ -1,3 +1,4 @@
+import { ALL_DAY_SLACK } from '../../../shared/reminders'
 import { listCalendarSyncStates, saveCursor, saveLabels, syncCalendarList, type CalendarSyncState } from '../../db/accounts'
 import { tx, type Db } from '../../db/db'
 import { deleteEvents, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
@@ -8,6 +9,8 @@ import { popups, toRecord, type GoogleEvent } from './map'
 export interface GoogleSyncDeps extends GoogleDeps {
   db: Db
   now(): number
+  readOnly?: boolean
+  signal?: AbortSignal
 }
 
 interface GoogleCalendar {
@@ -39,17 +42,30 @@ const WINDOW_FUTURE = 365 * DAY
 // A weekly full sync moves the window forward.
 const REBASELINE = 7 * DAY
 
+// Do not accept a partial page as a complete server snapshot.
+function checkPage(page: ListPage<unknown>, seen: Set<string>): void {
+  const token = page.nextPageToken
+  if (!!token === !!page.nextSyncToken || (token && seen.has(token))) throw new Error('Invalid Google page')
+  if (token) seen.add(token)
+}
+
 export async function syncGoogleAccount(deps: GoogleSyncDeps, accountId: number): Promise<void> {
   const calendars: GoogleCalendar[] = []
+  const seen = new Set<string>()
   let pageToken: string | undefined
   do {
     const query = new URLSearchParams({ maxResults: '250', ...(pageToken && { pageToken }) })
+    if (deps.readOnly) query.set('showHidden', 'true')
     const page = await googleRequest<ListPage<GoogleCalendar>>(deps, `${GOOGLE_BASE}users/me/calendarList?${query}`)
+    if (deps.readOnly) checkPage(page, seen)
     calendars.push(...(page.items ?? []))
     pageToken = page.nextPageToken
   } while (pageToken)
 
   const live = calendars.filter((c) => !c.deleted)
+  deps.signal?.throwIfAborted()
+  if (deps.readOnly && (!live.some((c) => c.primary) || live.some((c) => !c.id)))
+    throw new Error('Incomplete calendar list')
   syncCalendarList(
     deps.db,
     accountId,
@@ -57,7 +73,7 @@ export async function syncGoogleAccount(deps: GoogleSyncDeps, accountId: number)
       remoteId: c.id,
       name: c.summaryOverride ?? c.summary ?? c.id,
       color: c.backgroundColor ?? '#039BE5',
-      canEdit: c.accessRole === 'owner' || c.accessRole === 'writer',
+      canEdit: !deps.readOnly && (c.accessRole === 'owner' || c.accessRole === 'writer'),
       isPrimary: c.primary === true,
       defaultReminders: popups(c.defaultReminders),
       conference: c.conferenceProperties?.allowedConferenceSolutionTypes?.includes('hangoutsMeet') ? 'meet' : null,
@@ -105,11 +121,17 @@ async function runSync(deps: GoogleSyncDeps, calendar: CalendarSyncState, full: 
   const windowEnd = full ? today + WINDOW_FUTURE : calendar.windowEnd!
   const generation = full ? calendar.generation + 1 : calendar.generation
   // A sync token cannot be combined with timeMin/timeMax, so incremental results can fall outside the window.
+  // Google uses the calendar zone for date-only events. The server displays them in its own zone.
+  const margin = deps.readOnly ? 2 * ALL_DAY_SLACK : 0
   const base: Record<string, string> = full
-    ? { timeMin: new Date(windowStart).toISOString(), timeMax: new Date(windowEnd).toISOString() }
+    ? {
+        timeMin: new Date(windowStart - margin).toISOString(),
+        timeMax: new Date(windowEnd + margin).toISOString()
+      }
     : { syncToken: calendar.cursor! }
 
   const latest = new Map<string, EventRecord | null>()
+  const seen = new Set<string>()
   let pageToken: string | undefined
   let syncToken: string | undefined
   do {
@@ -118,16 +140,26 @@ async function runSync(deps: GoogleSyncDeps, calendar: CalendarSyncState, full: 
       deps,
       `${GOOGLE_BASE}calendars/${encodeURIComponent(calendar.remoteId)}/events?${query}`
     )
+    if (deps.readOnly) checkPage(page, seen)
     for (const event of page.items ?? []) {
       // Cancelled entries only promise an id. Deleting a series id also deletes its instances.
       const record = event.status === 'cancelled' ? null : toRecord(event)
-      latest.set(event.id, record && record.end > windowStart && record.start < windowEnd ? record : null)
+      if (deps.readOnly && (!event.id || (record && !(record.end >= record.start))))
+        throw new Error('Invalid event')
+      const slack = deps.readOnly && record?.allDay ? ALL_DAY_SLACK : 0
+      latest.set(
+        event.id,
+        record && record.end > windowStart - slack && record.start < windowEnd + slack
+          ? record
+          : null
+      )
     }
     pageToken = page.nextPageToken
     syncToken = page.nextSyncToken
   } while (pageToken)
   if (!syncToken) throw new Error('Google events list has no sync token')
 
+  deps.signal?.throwIfAborted()
   if (skipCommit(calendar.id, writesAtStart)) return
   tx(deps.db, () => {
     upsertEvents(deps.db, calendar.id, [...latest.values()].filter((r) => r !== null), generation)

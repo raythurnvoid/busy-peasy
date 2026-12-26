@@ -1,5 +1,9 @@
 # Busy Peasy App API
 
+Linux server users should first read the [socket and approval instructions](../docs/linux-server.md).
+Use the program routes over the private socket with a program token. Treat `result.incomplete: true`
+as an incomplete calendar. The desktop file paths and prompts below apply to Windows.
+
 For apps and scripts that read the calendar. AI agents use the MCP server or the CLI (`busy-peasy.mjs`) instead. The App
 API needs Busy Peasy 0.5.0 or newer.
 

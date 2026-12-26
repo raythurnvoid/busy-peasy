@@ -19,7 +19,7 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -65,6 +65,18 @@ jobs:
             dist/latest.yml
           if-no-files-found: error
 
+  publish-windows:
+    if: inputs.publish
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows
+          path: dist
       # The draft comes first, so the release exists before any upload and stays hidden until every file is there.
       - name: Publish the release
         if: inputs.publish
@@ -78,3 +90,52 @@ jobs:
           gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --draft --title "$version" --target "$GITHUB_SHA"
           gh release upload "$tag" dist/*-setup.exe dist/*-setup.exe.blockmap dist/latest.yml --clobber
           gh release edit "$tag" --draft=false --latest
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm typecheck:node
+      - run: pnpm build:server
+      - run: pnpm package:server
+      - name: Install, check access, restart and upgrade on a disposable runner
+        run: bash scripts/server/check-install.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/busy-peasy-server_*_amd64.deb
+          if-no-files-found: error
+
+  publish-linux:
+    if: inputs.publish
+    needs: [linux, publish-windows]
+    runs-on: ubuntu-24.04
+    environment: linux-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux
+      - name: Sign and attach the server package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY"
+          file=$(echo busy-peasy-server_*_amd64.deb)
+          version=$(dpkg-deb -f "$file" Version)
+          sha256sum "$file" > "$file.sha256"
+          printf '%s\n' "$SIGNING_KEY" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$file.sha256" -out "$file.sig"
+          unset SIGNING_KEY
+          gh release upload "v$version" "$file" "$file.sha256" "$file.sig"

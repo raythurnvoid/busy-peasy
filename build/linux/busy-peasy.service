@@ -1,0 +1,40 @@
+[Unit]
+Description=Busy Peasy Google calendars
+Wants=network-online.target
+Requires=busy-peasy.socket
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+User=busy-peasy
+Group=busy-peasy-agents
+StateDirectory=busy-peasy
+StateDirectoryMode=0700
+RuntimeDirectory=busy-peasy
+RuntimeDirectoryMode=0750
+LoadCredentialEncrypted=data-key:/etc/busy-peasy/data-key.cred
+LoadCredentialEncrypted=google-client-secret:/etc/busy-peasy/google-client-secret.cred
+EnvironmentFile=/etc/busy-peasy/env
+ExecStart=/opt/busy-peasy/bin/node /opt/busy-peasy/server.mjs
+ExecReload=/bin/kill -HUP $MAINPID
+UMask=0077
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+TimeoutStopSec=30
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

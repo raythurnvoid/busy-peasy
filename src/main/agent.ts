@@ -64,7 +64,7 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 
 // Letters with their accents, digits, space and . _ ( ) + -. Characters that show nothing go, anything else becomes a
 // space: no quotes, no control characters. '' if nothing is left.
-function cleanName(name: unknown): string {
+export function cleanName(name: unknown): string {
   if (typeof name !== 'string') return ''
   return (
     name
@@ -181,7 +181,7 @@ function localIso(ms: number): string {
 
 // Adds startLocal and endLocal next to the epoch ms of timed events, so an agent can read them. The Api ignores the
 // extra keys if an agent sends the object back.
-function withLocalTimes(value: unknown): unknown {
+export function withLocalTimes(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withLocalTimes)
   if (typeof value !== 'object' || value === null) return value
   // The target belongs only to the internal event API.
@@ -460,7 +460,7 @@ export function readAgentAccess(dir: string): AgentAccess {
   }
 }
 
-function readBody(request: IncomingMessage): Promise<string> {
+export function readBody(request: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let body = ''
     request.setEncoding('utf8')
