@@ -1713,7 +1713,7 @@ describe('an answer that comes late', () => {
   it.each(['missing', 'failed'])('a %s guest read cannot authorize a move', async (how) => {
     await read((how) => {
       const details = window.api.getEventDetails
-      window.api.getEventDetails = async (id) => {
+      window.api.getEventDetails = async () => {
         window.api.getEventDetails = details
         if (how === 'failed') throw new Error('Offline')
         return null
