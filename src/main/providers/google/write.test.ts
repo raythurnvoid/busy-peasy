@@ -465,6 +465,8 @@ describe('google series writes', () => {
   })
 
   it('tries all events once more after a 412 only when the times and rule it planned with are the same', async () => {
+    const record = toRecord(instance('2026-12-15'))
+    const change = { title: 'Daily' }
     let tries = 0
     const fresh: GoogleEvent = {
       ...master,
@@ -476,14 +478,14 @@ describe('google series writes', () => {
       if (c.method === 'GET' && c.path === `${EVENTS}/s1` && tries > 0) return fresh
       return undefined
     })
-    await updateGoogleSeries(deps, 'me@gmail.com', toRecord(instance('2026-12-15')), { title: 'Daily' }, 'series', 'x', END)
+    await updateGoogleSeries(deps, 'me@gmail.com', record, change, 'series', 'x', END)
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.headers['If-Match'])).toEqual(['"m1"', '"m2"'])
     expect(calls.at(-1)!.body).toEqual({ summary: 'Daily' })
     calls = []
     tries = 0
     fresh.attendeesOmitted = true
     await expect(
-      updateGoogleSeries(deps, 'me@gmail.com', toRecord(instance('2026-12-15')), { title: 'Daily' }, 'series', 'x', END)
+      updateGoogleSeries(deps, 'me@gmail.com', record, change, 'series', 'x', END)
     ).rejects.toThrow(ConflictError)
     expect(writes()).toEqual(['PATCH /s1'])
     delete fresh.attendeesOmitted
@@ -491,7 +493,7 @@ describe('google series writes', () => {
     tries = 0
     fresh.start = { dateTime: '2026-12-01T09:00:00Z', timeZone: 'Europe/Lisbon' }
     await expect(
-      updateGoogleSeries(deps, 'me@gmail.com', toRecord(instance('2026-12-15')), { title: 'Daily' }, 'series', 'x', END)
+      updateGoogleSeries(deps, 'me@gmail.com', record, change, 'series', 'x', END)
     ).rejects.toThrow(ConflictError)
     expect(writes()).toEqual(['PATCH /s1'])
   })

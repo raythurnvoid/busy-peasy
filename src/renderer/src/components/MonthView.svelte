@@ -483,7 +483,10 @@
   .bar.past.needs-rsvp,
   .bar.past.declined {
     background: var(--surface);
-    color: light-dark(var(--past-event), color-mix(in srgb, var(--c) 30%, var(--on-surface-variant)));
+    color: light-dark(
+      var(--past-event),
+      color-mix(in srgb, var(--c) 30%, var(--on-surface-variant))
+    );
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 50%, var(--surface));
   }
 
