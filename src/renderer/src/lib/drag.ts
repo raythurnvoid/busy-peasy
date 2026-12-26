@@ -6,8 +6,11 @@
 
 // Like Google: 3 px is still a click, 4 px is a drag.
 const DRAG_PX = 4
+// The grid must stay in place from the press, even before the first move.
+export let gridPress: 'create' | 'event' | null = null
 
 interface DragHandlers {
+  creating: boolean
   onmove: (x: number, y: number) => void
   onend: () => void
   oncancel: () => void
@@ -24,6 +27,7 @@ export function drag(
   handlers?: DragHandlers
 ): void {
   if (down.button !== 0 || !down.isPrimary) return
+  if (handlers) gridPress = handlers.creating ? 'create' : 'event'
   let dragging = false
 
   function move(e: PointerEvent): void {
@@ -36,7 +40,6 @@ export function drag(
       // Capture only now, so a plain click still reaches the chip under the pointer.
       root.setPointerCapture(e.pointerId)
       root.addEventListener('lostpointercapture', cancel)
-      window.addEventListener('blur', cancel)
       if (cursor) document.body.dataset.drag = cursor
     }
     handlers?.onmove(e.clientX, e.clientY)
@@ -73,6 +76,7 @@ export function drag(
   }
 
   function stop(): void {
+    gridPress = null
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
     window.removeEventListener('pointercancel', lost)
@@ -83,6 +87,7 @@ export function drag(
     delete document.body.dataset.drag
   }
 
+  window.addEventListener('blur', cancel)
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
   window.addEventListener('pointercancel', lost)

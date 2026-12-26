@@ -1560,6 +1560,138 @@ describe('an answer that comes late', () => {
     expect(start).toBe('16:15')
   })
 
+  it('a location edit does not rename an event or retry a failed move', async () => {
+    await dragDown('Dentist', 60)
+    await openCard('Dentist')
+    await read(() => {
+      const list = window.api.listEvents
+      window.api.listEvents = async (range) =>
+        (await list(range)).map((e) => (e.id === 6 ? { ...e, title: 'Dentist new' } : e))
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
+      window.changed!({ events: true } as never)
+    })
+    await nextFrame()
+    await press('e')
+    await expect.poll(focus).toBe('Title')
+    const title = await read(() => (document.activeElement as HTMLInputElement).value)
+    await read(() => {
+      window.saves[0].fail()
+      window.changed!({ events: true } as never)
+    })
+    await nextFrame()
+    await click('dialog label.field', 'Location')
+    await press(...'Lab')
+    await click('dialog button', 'Save')
+    await nextFrame()
+    expect(await read(() => window.updates[1])).toEqual([6, { location: 'Lab' }, {}])
+    expect(title).toBe('Dentist new')
+  })
+
+  it('a title edit keeps the time that synced while the form was open', async () => {
+    await read(() => {
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
+    })
+    await openCard('Dentist')
+    await press('e')
+    await expect.poll(focus).toBe('Title')
+    await read(() => {
+      const list = window.api.listEvents
+      window.api.listEvents = async (range) =>
+        (await list(range)).map((e) =>
+          e.id === 6 ? { ...e, start: e.start + 3_600_000, end: e.end + 3_600_000 } : e
+        )
+      window.changed!({ events: true } as never)
+    })
+    await nextFrame()
+    await press('End', '!')
+    await click('dialog button', 'Save')
+    await nextFrame()
+    expect(await read(() => window.updates[0])).toEqual([6, { title: 'Dentist!' }, {}])
+  })
+
+  it.each([60, 120])('two slow reads for a move save only the last drop (%i px)', async (dy) => {
+    await read(() => {
+      window.api.getSeries = async () => null
+      window.api.getEventDetails = async () => null
+    })
+    await wait('getSeries')
+    await dragDown('Weekly plan', 60)
+    await dragDown('Weekly plan', dy)
+    await answer(1)
+    expect(await saves()).toBe(dy === 60 ? 1 : 0)
+    await answer()
+    expect(await saves()).toBe(1)
+    expect(await read(() => window.updates[0][0])).toBe(5)
+  })
+
+  it('an agent cannot scroll the grid during a move', async () => {
+    await dragDown('Dentist', 60, async () => {
+      await read((event) => Promise.resolve(window.agent('openEvent', { event })).catch(() => null), callHome)
+      await nextFrame()
+    })
+    await nextFrame()
+    expect(await read(() => window.updates[0])).toMatchObject([
+      6,
+      { start: Date.UTC(2026, 11, 22, 16, 15) },
+      { scope: 'event' }
+    ])
+  })
+
+  it('Undo moves the same event back and cancels its pending menu Delete', async () => {
+    await read(() => {
+      const series = window.api.getSeries
+      window.api.getSeries = async () => {
+        window.api.getSeries = series
+        return null
+      }
+      window.api.getEventDetails = async () => null
+    })
+    await dragDown('Weekly plan', 60)
+    await read(() => window.saves[0].done())
+    await wait('getSeries')
+    await deleteFromMenu()
+    await click('.toast button', 'Undo')
+    await answer()
+    expect(await windows()).toEqual([])
+    expect(await read(() => window.updates[1])).toMatchObject([
+      5,
+      { start: Date.UTC(2026, 11, 21, 9) },
+      { scope: 'event' }
+    ])
+  })
+
+  it.each(['move', 'delete'])('a menu Delete cancelled by another %s says which event stayed', async (act) => {
+    await wait('getSeries')
+    await deleteFromMenu()
+    if (act === 'move') await dragDown('Dentist', 60)
+    else {
+      await click('main button', 'Dentist', 'right')
+      await click('[role=menu] button', 'Delete')
+    }
+    await answer()
+    expect(await windows()).toEqual([])
+    expect(await read(() => document.querySelector('.toast')?.textContent)).toContain('Delete cancelled for "Weekly plan"')
+    if (act === 'delete') {
+      expect(await read(() => document.querySelector('.toast')?.textContent)).toContain('Dentist')
+      await click('.toast button', 'Undo')
+      await expect.poll(() => count('main [data-id="6"]')).toBe(1)
+    }
+  })
+
+  it.each(['drag', 'menu Delete'])('a new event drawn during a pending %s gets the typed title', async (act) => {
+    await wait('getSeries')
+    if (act === 'drag') await dragDown('Weekly plan', 60)
+    else await deleteFromMenu()
+    await dragDown(FREE_TIME, 48, () => answer())
+    await nextFrame()
+    await press(...'Lunch')
+    expect(await read(() => document.querySelector<HTMLInputElement>('[aria-label=Title]')?.value)).toBe('Lunch')
+    expect(await windows()).toEqual(['New event'])
+    expect(await saves()).toBe(0)
+  })
+
   it('the second of two clicks on reminders opens its event', async () => {
     await wait('listEvents')
     await showCallHome()

@@ -7,6 +7,7 @@ declare global {
   interface Window {
     // Each save waits here until the test ends it, so a test can look at the app while it saves.
     saves: { done: () => void; fail: () => void }[]
+    updates: Parameters<typeof window.api.updateEvent>[]
     // Runs a command of an agent.
     agent: Parameters<typeof window.api.onAgentCommand>[0]
     // Main says that its data changed, or that an update is ready.
@@ -28,18 +29,22 @@ declare global {
 }
 
 window.saves = []
-const save = (): Promise<never> =>
+window.updates = []
+const save = <T>(result: T): Promise<T> =>
   new Promise((resolve, reject) => {
     window.saves.push({
-      done: () => resolve(events[0] as never),
+      done: () => resolve(result),
       fail: () => reject(new Error('No connection'))
     })
   })
 
 window.api = fakeApi({
-  createEvent: save,
-  updateEvent: save,
-  saveSettings: save,
+  createEvent: () => save(events[0]),
+  updateEvent: (id, patch, options) => {
+    window.updates.push([id, patch, options])
+    return save({ ...events.find((event) => event.id === id)!, ...patch })
+  },
+  saveSettings: () => save(undefined),
   onAgentCommand: (run) => {
     window.agent = run
     return () => {}

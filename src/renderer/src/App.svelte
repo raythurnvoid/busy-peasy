@@ -7,6 +7,7 @@
     CalendarEvent,
     EventDetails,
     EventInput,
+    EventPatch,
     EventReminder,
     GuestEdit,
     Scope,
@@ -40,6 +41,7 @@
   import Sidebar from './components/Sidebar.svelte'
   import WeekView from './components/WeekView.svelte'
   import { click, fill, openDialog, snapshot } from './lib/agent'
+  import { gridPress } from './lib/drag'
   import { scheduleDays } from './lib/layout'
   import { asksScope, choicesFor } from './lib/repeat'
   import { onTop } from './lib/on-top'
@@ -156,13 +158,20 @@
   let toast = $state<Toast | null>(null)
   // An error shows in place of the toast, with the toast's Undo. A newer toast replaces it only after the user can have
   // seen it. of: the event it is about, or the Settings dialog. seen: a click or key came in the page, with no form or dialog open.
-  let failed = $state<{ text: string; of: number | 'settings' | null; seen: boolean } | null>(null)
-  const message = $derived(failed ?? toast)
+  let failed = $state<{ text: string; of: number | 'settings' | 'delete' | null; seen: boolean } | null>(null)
+  const message = $derived.by(() => {
+    if (failed?.of !== 'delete' || !toast) return failed ?? toast
+    const other = pendingDelete ? ` "${pendingDelete.event.title || '(No title)'}"` : ''
+    return { text: `${failed.text} ${toast.text}${other}` }
+  })
   // A downloaded update's version, for the update card. Close hides it until the next download.
   let appUpdate: string | null = $state(null)
-  // Dragged events, shown at their new times while the write runs. They replace the stored copy, so a failed write
-  // just drops them.
-  let moved: CalendarEvent[] = $state([])
+  // Only the times are pending. Keep the title and other fields from the latest sync.
+  let moved: (Times & { id: number })[] = $state([])
+  function withMove(event: CalendarEvent): CalendarEvent {
+    const move = moved.find((m) => m.id === event.id)
+    return move ? { ...event, ...move } : event
+  }
   // The "send updates" question for a meeting the user organizes, asked before the write. times null: a delete.
   let asking: { event: CalendarEvent; times: Times | null; scope: Scope } | null = $state(null)
   // The "which events" question for a drag or a delete of one event of the user's own series, asked first. guests: the
@@ -227,7 +236,7 @@
           !deleting.includes(e.id) &&
           !(hideDeclined && e.response === 'declined')
       )
-      .map((e) => moved.find((m) => m.id === e.id) ?? e)
+      .map(withMove)
   }
 
   // "28 August 2026 to 26 October 2027". The end is exclusive.
@@ -272,10 +281,9 @@
     // Ignore answers for a range the user already left.
     if (start.getTime() === range.start.getTime() && days === range.days) {
       events = result
-      // The open popover follows sync and edits, but a move that still saves counts more. If its event is gone, it keeps
-      // the last copy, like Google Calendar.
+      // The open popover follows sync and edits. If its event is gone, it keeps the last copy.
       const open = selected
-      if (open) open.event = [...moved, ...result].find((e) => e.id === open.event.id) ?? open.event
+      if (open) open.event = result.find((e) => e.id === open.event.id) ?? open.event
     }
   }
 
@@ -326,9 +334,10 @@
   $effect(() => {
     return window.api.onAgentCommand(refuseWhileAsking(() => approval !== null, async (name, args) => {
       if (name === 'snapshot') return snapshot()
+      if (name === 'getState') return agentState()
+      if (gridPress) throw new Error('Wait for the calendar drag to finish.')
       if (name === 'click') return click(args)
       if (name === 'fill') return fill(args)
-      if (name === 'getState') return agentState()
       if (draft || document.querySelector('dialog[open]')) {
         throw new Error('A dialog is open in Busy Peasy. Finish it, or press Escape to close it.')
       }
@@ -409,6 +418,7 @@
       const still =
         waits === action &&
         selected === open &&
+        gridPress !== 'create' &&
         !draft &&
         !document.querySelector('dialog[open]') &&
         (searching || document.activeElement !== searchBox)
@@ -420,6 +430,7 @@
   // The event's day, with its popover open next to its chip or row. Not drawn (hidden weekend or declined, under
   // "N more"): next to the middle of the view. false: the user went on meanwhile, so it did not open.
   async function showEvent(event: CalendarEvent): Promise<boolean> {
+    if (gridPress) return false
     colorMenu = null
     selected = null
     month?.closeMore()
@@ -427,7 +438,7 @@
     const stillWaits = waiting()
     await loadEvents(range.start, range.days)
     await tick()
-    if (!stillWaits()) return false
+    if (!stillWaits() || gridPress) return false
     const chip = document.querySelector<HTMLElement>(`main [data-id="${event.id}"]:not([aria-hidden])`)
     // In Week and Day the chip can be out of the scrolled grid. Focused, so closing the popover goes back to it.
     chip?.scrollIntoView({ block: 'center' })
@@ -617,17 +628,14 @@
   }
 
   // guests: the dialog's edit of the guest list. scope: which events of the user's own series change.
-  async function update(eventId: number, input: EventInput, options: { notify?: boolean; guests?: GuestEdit; scope?: Scope }): Promise<void> {
+  async function update(
+    eventId: number,
+    initial: EventInput,
+    input: EventInput,
+    options: { notify?: boolean; guests?: GuestEdit; scope?: Scope }
+  ): Promise<void> {
     const { notify, guests, scope } = options
     const {
-      title,
-      start,
-      end,
-      allDay,
-      startDate,
-      endDate,
-      location,
-      description,
       reminders,
       conference,
       guestsCanModify,
@@ -638,15 +646,7 @@
       repeat,
       colorKey
     } = input
-    const patch = {
-      title,
-      start,
-      end,
-      allDay,
-      startDate,
-      endDate,
-      location,
-      description,
+    const patch: EventPatch = {
       reminders,
       guests,
       conference,
@@ -658,6 +658,12 @@
       repeat,
       colorKey
     }
+    // A sync or a failed move can change the stored event while the form is open.
+    for (const key of ['title', 'location', 'description'] as const) {
+      if (input[key] !== initial[key]) patch[key] = input[key]
+    }
+    const times = ['start', 'end', 'allDay', 'startDate', 'endDate'] as const
+    if (times.some((key) => input[key] !== initial[key])) Object.assign(patch, timesOf(input))
     const saved = await window.api.updateEvent(eventId, patch, { notify, scope })
     noteSaved(input, saved)
   }
@@ -717,7 +723,7 @@
 
   function openEvent(event: CalendarEvent, element: HTMLElement): void {
     if (event.id < 0) return
-    selected = { event, anchor: element.getBoundingClientRect() }
+    selected = { event: loaded.find((e) => e.id === event.id) ?? event, anchor: element.getBoundingClientRect() }
   }
 
   // No menu for the new-event placeholder, view-only calendars, signed-out accounts, or an event being saved
@@ -784,7 +790,7 @@
     const series = ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
     if (!stillWaits()) return
     // The card shows what a sync changed meanwhile, so the dialog starts from that.
-    event = selected?.event ?? event
+    event = withMove(selected?.event ?? event)
     selected = null
     dialog = {
       initial: inputOf(event),
@@ -805,25 +811,36 @@
     return isOwnSeries(event) && calendar?.canEdit === true
   }
 
-  // Which events a drag (times) or a delete (null) can change. One choice needs no question, unless it is a split. An
-  // Outlook drag moves this event only (choicesFor); an Outlook delete can still end the series.
-  async function askScope(event: CalendarEvent, times: Times | null): Promise<void> {
-    const stillWaits = waiting(JSON.stringify([event.id, times]))
-    const series = ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
-    const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
-    const choices = choicesFor(series, event, times ?? event, { outlook })
-    if (!asksScope(choices)) return afterScope(event, times, choices[0], stillWaits)
-    const guests = !event.cancelled && (await hasGuestsToTell(event))
-    if (stillWaits()) scoping = { event, times, choices, guests }
+  // Only the latest drop on each event can write, even if a failed read leaves no question to ask.
+  // Retries share the first answer. A fresh drop after that gets its own answer, even at the same time.
+  const pending = new Map<number, { key: string; menuDelete: boolean }>()
+  function cancelPending(event: CalendarEvent): void {
+    if (pending.get(event.id)?.menuDelete) {
+      failed = { text: `Delete cancelled for "${event.title || '(No title)'}".`, of: 'delete', seen: false }
+    }
+    pending.delete(event.id)
   }
 
-  // Asks about update or cancellation emails next, like Google, while the popover stays open. A drag that asks nothing
-  // is always saved: no window opens.
-  async function afterScope(event: CalendarEvent, times: Times | null, scope: Scope, stillWaits = waiting()): Promise<void> {
-    const asks = !event.cancelled && (await hasGuestsToTell(event))
-    if (times && !asks) return send(event, times, undefined, timesOf(event), scope)
-    if (!stillWaits()) return
-    if (asks) asking = { event, times, scope }
+  async function askScope(event: CalendarEvent, times: Times | null, chosen?: Scope): Promise<void> {
+    const key = JSON.stringify([event.id, times])
+    const previous = pending.get(event.id)
+    const action = previous?.key === key ? previous : { key, menuDelete: !times && !selected }
+    if (previous && previous !== action) cancelPending(event)
+    pending.set(event.id, action)
+    const stillWaits = waiting(action)
+    const series = !chosen && ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
+    const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
+    const choices = chosen ? [chosen] : choicesFor(series, event, times ?? event, { outlook })
+    const guests = !event.cancelled && (await hasGuestsToTell(event))
+    if (pending.get(event.id) !== action) return
+    const scope = choices[0]
+    const askWhich = !chosen && asksScope(choices)
+    // An independent move with no question can still save after the user goes on.
+    if ((!times || askWhich || guests) && !stillWaits()) return cancelPending(event)
+    pending.delete(event.id)
+    if (askWhich) scoping = { event, times, choices, guests }
+    else if (guests) asking = { event, times, scope }
+    else if (times) send(event, times, undefined, timesOf(event), scope)
     else startDelete(event, undefined, scope)
   }
 
@@ -965,9 +982,10 @@
   // Shows the new times at once and saves them. before: the times Undo goes back to; null: this is the Undo.
   // Undo sends the same notify choice and does not ask again. Other scopes have no Undo, like Google.
   function send(event: CalendarEvent, times: Times, notify: boolean | undefined, before: Times | null, scope: Scope = 'event'): void {
+    if (!before) cancelPending(event)
     // A resize keeps the start; a move changes it. Only the toast words differ.
     const resize = times.start === event.start
-    moved = [...moved.filter((m) => m.id !== event.id), { ...event, ...times }]
+    moved = [...moved.filter((m) => m.id !== event.id), { id: event.id, ...timesOf(times) }]
     // An Outlook sign-in renew can take a while. A waiting delete keeps its Undo toast.
     if (!pendingDelete) toast = { text: before ? 'Saving…' : 'Undoing…', undo: null }
     window.api.updateEvent(event.id, timesOf(times), { notify, scope }).then(
@@ -980,6 +998,7 @@
         }
         // Stored now, so the event does not jump back before the reload.
         events = events.map((e) => (e.id === saved.id ? saved : e))
+        if (selected?.event.id === saved.id) selected.event = saved
         if (search?.events) search.events = search.events.map((e) => (e.id === saved.id ? saved : e))
         moved = moved.filter((m) => m.id !== event.id)
         if (pendingDelete) return
@@ -1277,7 +1296,7 @@
   {@const open = selected}
   <EventPopover
     bind:this={popover}
-    event={open.event}
+    event={withMove(open.event)}
     calendar={calendars.find((c) => c.id === open.event.calendarId)}
     account={accountOf(open.event.calendarId)}
     anchor={open.anchor}
@@ -1350,7 +1369,7 @@
     {defaultReminders}
     series={open.series}
     onsave={(input, options) =>
-      saveFrom(open, input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, input, options))}
+      saveFrom(open, input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, open.initial, input, options))}
     onclose={() => (dialog = null)}
   />
 {/if}
@@ -1386,7 +1405,7 @@
       // Cancel: a dragged event stays where it was; a delete goes back to Delete, like Google.
       if (scope === null) return void (!times && !color && popover?.focusDelete())
       if (color) return saveColor(event, color.key, scope)
-      void afterScope(event, times, scope)
+      void askScope(event, times, scope)
     }}
   />
 {/if}

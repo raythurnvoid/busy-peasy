@@ -149,6 +149,7 @@
       preview = { event, times }
     }
     drag(e, root!, kind === 'resize' ? 'ns-resize' : 'move', {
+      creating: !event,
       onmove: (x, y) => {
         pointer = { x, y }
         follow = update

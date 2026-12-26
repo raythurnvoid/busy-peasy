@@ -130,6 +130,7 @@
     if (!press) return
     let at = press
     drag(e, root!, 'move', {
+      creating: !event,
       onmove: (x, y) => {
         pointer = { x, y }
         at = dayAt(x, y) ?? at
