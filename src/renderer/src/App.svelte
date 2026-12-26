@@ -178,7 +178,12 @@
     return move ? { ...event, ...move } : event
   }
   // The "send updates" question for a meeting the user organizes, asked before the write. times null: a delete.
-  let asking: { event: CalendarEvent; times: Times | null; scope: Scope; retry?: () => void } | null = $state(null)
+  let asking: {
+    event: CalendarEvent
+    times: Times | null
+    scope: Scope
+    retry?: () => void
+  } | null = $state(null)
   // The "which events" question for a drag or a delete of one event of the user's own series, asked first. guests: the
   // note says they get mail. color: a color pick waits for the answer (key null: Default).
   let scoping: { event: CalendarEvent; times: Times | null; choices: Scope[]; guests: boolean; color?: { key: string | null } } | null = $state(null)

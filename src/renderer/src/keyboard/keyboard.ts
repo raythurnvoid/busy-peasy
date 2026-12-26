@@ -1066,13 +1066,18 @@ describe('an answer that comes late', () => {
   type Call = 'getSeries' | 'getEventDetails' | 'listEvents' | 'removeAccount'
   // From now on main answers this call only at answer().
   const wait = (call: Call, newestFirst = false): Promise<void> =>
-    read((call, newestFirst) => {
-      const api = window.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
-      const now = api[call]
-      const waiting: (() => void)[] = []
-      api[call] = (...args) => new Promise((done) => waiting.push(() => done(now(...args))))
-      window.answer = (count = waiting.length) => waiting.splice(newestFirst ? -count : 0, count).forEach((end) => end())
-    }, call, newestFirst)
+    read(
+      (call, newestFirst) => {
+        const api = window.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+        const now = api[call]
+        const waiting: (() => void)[] = []
+        api[call] = (...args) => new Promise((done) => waiting.push(() => done(now(...args))))
+        window.answer = (count = waiting.length) =>
+          waiting.splice(newestFirst ? -count : 0, count).forEach((end) => end())
+      },
+      call,
+      newestFirst
+    )
   // count: only the first ones.
   const answer = async (count = 9): Promise<void> => {
     await read((count) => window.answer!(count), count)
@@ -1405,24 +1410,31 @@ describe('an answer that comes late', () => {
     await click('dialog button', 'OK')
     expect(await saves()).toBe(1)
     expect(await read(() => window.updates[0])).toMatchObject([
-      5, { start: Date.UTC(2026, 11, 21, dy === 60 ? 10 : 11, dy === 60 ? 15 : 30) }, { scope: 'event' }
+      5,
+      { start: Date.UTC(2026, 11, 21, dy === 60 ? 10 : 11, dy === 60 ? 15 : 30) },
+      { scope: 'event' }
     ])
   })
 
-  it.each([false, true])('both orders of guest replies save only the last drop (newest first %s)', async (newest) => {
-    await noGuests()
-    await wait('getEventDetails', newest)
-    await dragDown('Design review', 60)
-    await dragDown('Design review', 120)
-    await answer(1)
-    expect(await saves()).toBe(newest ? 1 : 0)
-    await answer()
-    expect(await saves()).toBe(1)
-    expect(await read(() => window.updates[0])).toMatchObject([
-      1, { start: Date.UTC(2026, 11, 24, 13, 30) }, { scope: 'event' }
-    ])
-    expect(await windows()).toEqual([])
-  })
+  it.each([false, true])(
+    'both orders of guest replies save only the last drop (newest first %s)',
+    async (newest) => {
+      await noGuests()
+      await wait('getEventDetails', newest)
+      await dragDown('Design review', 60)
+      await dragDown('Design review', 120)
+      await answer(1)
+      expect(await saves()).toBe(newest ? 1 : 0)
+      await answer()
+      expect(await saves()).toBe(1)
+      expect(await read(() => window.updates[0])).toMatchObject([
+        1,
+        { start: Date.UTC(2026, 11, 24, 13, 30) },
+        { scope: 'event' }
+      ])
+      expect(await windows()).toEqual([])
+    }
+  )
 
   it('an agent cannot scroll the grid during a move', async () => {
     await dragDown('Dentist', 60, async () => {
@@ -1670,7 +1682,9 @@ describe('an answer that comes late', () => {
       await press('Tab', 'Tab', 'Tab', 'Enter')
       await expect.poll(saves).toBe(1)
       expect(await read(() => window.updates[0])).toMatchObject([
-        5, { start: Date.UTC(2026, 11, 21, 10, 15) }, { notify: true, scope: 'event' }
+        5,
+        { start: Date.UTC(2026, 11, 21, 10, 15) },
+        { notify: true, scope: 'event' }
       ])
     }
   })
@@ -1694,7 +1708,9 @@ describe('an answer that comes late', () => {
 
   it('a missing rule needs explicit confirmation before guest mail', async () => {
     await read(() => {
-      window.api.getSeries = async () => { throw new Error('Offline') }
+      window.api.getSeries = async () => {
+        throw new Error('Offline')
+      }
     })
     await dragDown('Weekly plan', 60)
     await expect.poll(focus).toBe('Edit recurring event')
@@ -1707,7 +1723,11 @@ describe('an answer that comes late', () => {
     await click('dialog button', 'OK')
     await click('dialog button', 'Do not send')
     await expect.poll(saves).toBe(1)
-    expect(await read(() => window.updates[0])).toMatchObject([5, {}, { scope: 'event', notify: false }])
+    expect(await read(() => window.updates[0])).toMatchObject([
+      5,
+      {},
+      { scope: 'event', notify: false }
+    ])
   })
 
   it.each(['missing', 'failed'])('a %s guest read cannot authorize a move', async (how) => {
@@ -1739,7 +1759,9 @@ describe('an answer that comes late', () => {
         window.api.getEventDetails = details
         return null
       }
-      window.api.deleteEvent = async (...args) => { document.title = JSON.stringify(args) }
+      window.api.deleteEvent = async (...args) => {
+        document.title = JSON.stringify(args)
+      }
       document.title = 'nothing sent'
     })
     await click('dialog label', 'All events')
@@ -1752,7 +1774,10 @@ describe('an answer that comes late', () => {
     await expect.poll(focus).toContain('cancellation emails')
     await click('dialog button', 'Send')
     await read(() => window.dispatchEvent(new Event('pagehide')))
-    expect(await read(() => JSON.parse(document.title))).toEqual([5, { notify: true, scope: 'series' }])
+    expect(await read(() => JSON.parse(document.title))).toEqual([
+      5,
+      { notify: true, scope: 'series' }
+    ])
   })
 
   it.each(['openEvent', 'editEvent'])('an agent hears that %s did not open', async (command) => {

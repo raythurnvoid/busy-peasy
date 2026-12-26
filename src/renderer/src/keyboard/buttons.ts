@@ -292,11 +292,14 @@ describe('buttons', () => {
     const locked = await agent('snapshot', {})
     expect(locked.controls.some((c) => c.name === name)).toBe(false)
     await expect(agent('fill', { name, value: 'gone' })).rejects.toThrow('saving')
-    await expect(agent('click', { name: kind === 'Settings' ? 'Event settings' : 'Calendar' })).rejects.toThrow('saving')
+    await expect(
+      agent('click', { name: kind === 'Settings' ? 'Event settings' : 'Calendar' })
+    ).rejects.toThrow('saving')
     await read(() => window.saves[0].fail())
     await expect.poll(focus).toBe(name)
     expect(await count('[role=alert]')).toBe(1)
-    const value = (): Promise<string> => read((q) => document.querySelector<HTMLInputElement>(q)!.value, field)
+    const value = (): Promise<string> =>
+      read((q) => document.querySelector<HTMLInputElement>(q)!.value, field)
     expect(await value()).toBe('work')
     await press(submit)
     await expect.poll(saves).toBe(2)

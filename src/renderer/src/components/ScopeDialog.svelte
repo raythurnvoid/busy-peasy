@@ -70,7 +70,9 @@
       answer(picked)
     }}
   >
-    <h2 id="scope-title" tabindex="-1">{kind === 'edit' ? 'Edit recurring event' : 'Delete recurring event'}</h2>
+    <h2 id="scope-title" tabindex="-1">
+      {kind === 'edit' ? 'Edit recurring event' : 'Delete recurring event'}
+    </h2>
     {#if eventTitle !== undefined}
       <p id="scope-event">{eventTitle || '(No title)'}</p>
       {#if choices.length === 1 && choices[0] === 'event'}

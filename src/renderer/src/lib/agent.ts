@@ -136,7 +136,9 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
 // By ref from the last snapshot, or by name (any case) and maybe role among the controls on screen now.
 function find(target: { ref?: unknown; name?: unknown; role?: unknown }): HTMLElement {
   const missing = (message: string): Error =>
-    new Error(document.querySelector('form > [inert]') ? 'The form is saving. Please wait.' : message)
+    new Error(
+      document.querySelector('form > [inert]') ? 'The form is saving. Please wait.' : message
+    )
   if (target.ref !== undefined) {
     const el = last[target.ref as number]
     if (!controls().includes(el)) throw missing('This ref is gone. Take a new snapshot.')
