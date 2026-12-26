@@ -108,18 +108,33 @@ function review(identity) {
   }
 }
 
+async function privateLogin(params) {
+  const { requestId } = await api('/sign-in/private', params)
+  sessionStorage.privateLogin = requestId
+  await load()
+}
+
 async function load() {
   const state = await api('/state')
   content.replaceChildren()
   show(content, 'p', 'Google · Read only · Server ' + state.version)
   button(content, 'Refresh status', load, true)
+  const requestId = sessionStorage.privateLogin
+  if (requestId) {
+    const result = await api('/sign-in/status', { requestId }).catch(() => null)
+    if (!result) delete sessionStorage.privateLogin
+    else if (result.status === 'done')
+      show(content, 'p', 'Saved account ' + result.accountId + '. Sync · ' + result.sync)
+    else if (!result.link)
+      show(content, 'p', 'Private sign-in · ' + (result.error || result.status))
+  }
   show(content, 'h2', 'Sign-in requests')
   show(
     content,
     'p',
     'Approved clients can read all current and future calendars. Only continue a request you expect.'
   )
-  const open = state.requests.some((r) => r.status === 'open')
+  const open = state.requests.some((r) => !r.via && r.status === 'open')
   for (const r of state.requests) {
     const card = show(content, 'article')
     const client = state.clients.find((c) => c.id === r.caller)
@@ -143,17 +158,45 @@ async function load() {
         date(r.expiresAt)
     )
     const target = { requestId: r.requestId }
-    if (!open) button(card, 'Continue with Google', () => begin(target))
+    if (r.via) {
+      show(card, 'p', 'Sign-in link · ' + r.via)
+      if (r.caller === 'owner:' + state.device && r.status === 'waiting') {
+        show(card, 'p', 'Open this link on your trusted Tailscale device. Keep it out of chat.')
+        const link = show(card, 'input')
+        link.readOnly = true
+        link.value = r.link
+        link.onclick = () => link.select()
+      }
+    }
+    else if (!open) button(card, 'Continue with Google', () => begin(target))
     if (r.status === 'open' && attempt()?.requestId === r.requestId)
       button(card, 'Review identity', async () => review(await api('/sign-in/resume', attempt())))
     button(card, 'Cancel request', () => change('/sign-in/cancel', target), true)
   }
   show(content, 'h2', 'Accounts')
-  if (!open) button(content, 'Add Google account', () => begin({ provider: 'google' }))
+  if (!open && state.routes.native) button(content, 'Add Google account', () => begin({ provider: 'google' }))
+  if (state.routes.private) {
+    if (state.ownerSet)
+      button(content, 'Add from another device', () => privateLogin({ provider: 'google' }))
+    else if (state.accounts.length)
+      show(content, 'p', 'Select your own Google account below to enable private sign-in.')
+    else {
+      show(content, 'p', 'Enter your Google email. Choose that account for both prompts on the other device.')
+      const email = show(content, 'input')
+      email.type = 'email'
+      email.autocomplete = 'off'
+      button(content, 'Add owner from another device', () =>
+        privateLogin({ provider: 'google', email: email.value.trim() }))
+    }
+  }
   for (const account of state.accounts) {
     const card = show(content, 'article')
     show(card, 'strong', account.email + ' · #' + account.id)
     show(card, 'p', account.status + ' · Last sync ' + date(account.lastSyncAt))
+    if (!state.ownerSet)
+      button(card, 'Use as sign-in owner', () => change('/accounts/owner', { id: account.id }))
+    if (state.ownerSet && state.routes.private)
+      button(card, 'Reconnect from another device', () => privateLogin({ accountId: account.id }))
     for (const w of state.warnings.filter((w) => w.accountId === account.id))
       show(card, 'p', w.code + ' · Calendar may be incomplete').className = 'warning'
     for (const lost of state.missing.filter((c) => c.accountId === account.id)) {
@@ -168,7 +211,7 @@ async function load() {
         true
       )
     }
-    if (!open) button(card, 'Reconnect', () => begin({ accountId: account.id }))
+    if (!open && state.routes.native) button(card, 'Reconnect', () => begin({ accountId: account.id }))
     button(
       card,
       'Remove',

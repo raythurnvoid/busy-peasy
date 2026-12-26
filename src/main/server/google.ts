@@ -3,9 +3,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { finishSync, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
 import { GoogleAuthError, type GoogleDeps } from '../providers/google/client'
+import { GOOGLE_SCOPES, LABELS_SCOPE } from '../providers/google/oauth'
 import { syncGoogleAccount } from '../providers/google/sync'
 import { getGoogleSeries } from '../providers/google/write'
 import { Failure, randomToken, type Grant, type Store } from './store'
+import { renewHosted } from './hosted'
 
 const scopes = [
   'openid',
@@ -17,14 +19,25 @@ const keys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/ce
 const challenge = (verifier: string): string =>
   createHash('sha256').update(verifier).digest('base64url')
 
-export interface Config {
-  origin: string
+export interface OAuthClient {
   clientId: string
   clientSecret: string
+  windows?: boolean
+  ownerOnly?: boolean
+}
+
+export interface Config extends OAuthClient {
+  origin: string
+}
+
+function permissions(config: OAuthClient): string[] {
+  if (config.ownerOnly) return ['openid', 'email']
+  if (!config.windows) return scopes
+  return ['openid', 'email', ...GOOGLE_SCOPES, LABELS_SCOPE]
 }
 
 export function begin(
-  config: Config,
+  config: OAuthClient,
   redirect: string
 ): {
   url: string
@@ -39,10 +52,10 @@ export function begin(
   const args = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: redirect,
-    scope: scopes.join(' '),
+    scope: permissions(config).join(' '),
     response_type: 'code',
-    access_type: 'offline',
-    prompt: 'select_account consent',
+    access_type: config.ownerOnly ? 'online' : 'offline',
+    prompt: config.ownerOnly ? 'select_account' : 'select_account consent',
     code_challenge_method: 'S256',
     code_challenge: challenge(verifier),
     nonce,
@@ -67,7 +80,7 @@ interface Tokens {
 }
 
 async function tokens(
-  config: Config,
+  config: OAuthClient,
   args: Record<string, string>,
   signal: AbortSignal
 ): Promise<Tokens> {
@@ -96,17 +109,20 @@ async function tokens(
         .split(' ')
         .map((s) => (s === 'https://www.googleapis.com/auth/userinfo.email' ? 'email' : s))
     )
-    if (actual.size !== scopes.length || scopes.some((s) => !actual.has(s)))
+    const expected = permissions(config)
+    // Windows can use the classic colors if the user declines labels.
+    if (config.windows && !config.ownerOnly) actual.add(LABELS_SCOPE)
+    if (actual.size !== expected.length || expected.some((s) => !actual.has(s)))
       throw new Failure(409, 'wrong_permissions')
   }
   return value
 }
 
-export async function exchange(
-  config: Config,
+async function redeem(
+  config: OAuthClient,
   code: string,
   attempt: ReturnType<typeof begin>
-): Promise<Grant> {
+): Promise<Tokens> {
   const value = await tokens(
     config,
     {
@@ -117,13 +133,35 @@ export async function exchange(
     },
     AbortSignal.timeout(20_000)
   )
+  return value
+}
+
+export async function verifyOwner(
+  config: OAuthClient,
+  code: string,
+  attempt: ReturnType<typeof begin>,
+  owner: string
+): Promise<void> {
+  const client = { ...config, ownerOnly: true }
+  const value = await redeem(client, code, attempt)
+  if (!value.id_token) throw new Failure(403, 'wrong_owner')
+  const user = await verify(client, value.id_token, attempt.nonce)
+  if (user.sub !== owner) throw new Failure(403, 'wrong_owner')
+}
+
+export async function exchange(
+  config: OAuthClient,
+  code: string,
+  attempt: ReturnType<typeof begin>
+): Promise<Grant> {
+  const value = await redeem(config, code, attempt)
   if (!value.refresh_token || !value.id_token) throw new Failure(409, 'missing_grant')
   const identity = await verify(config, value.id_token, attempt.nonce)
   return { ...identity, refresh: value.refresh_token }
 }
 
 async function verify(
-  config: Config,
+  config: OAuthClient,
   token: string,
   nonce?: string
 ): Promise<Pick<Grant, 'sub' | 'email'>> {
@@ -146,15 +184,29 @@ async function verify(
     (payload.azp && payload.azp !== config.clientId)
   )
     throw new Failure(409, 'identity_failed')
-  return { sub: payload.sub, email: payload.email.toLowerCase() }
+  const email = payload.email.toLowerCase()
+  return { sub: payload.sub, email }
 }
 
-interface Renewal {
+export interface Renewal {
   grant: Grant
   access: { token: string; until: number }
 }
 
-export async function renew(config: Config, grant: Grant, signal: AbortSignal): Promise<Renewal> {
+export function needsSignIn(error: unknown): boolean {
+  return (
+    error instanceof GoogleAuthError ||
+    (error instanceof Failure &&
+      ['wrong_permissions', 'wrong_account', 'identity_failed', 'needs_sign_in'].includes(error.code))
+  )
+}
+
+export async function renew(
+  config: OAuthClient,
+  grant: Grant,
+  signal: AbortSignal
+): Promise<Renewal> {
+  if (grant.webClient) return renewHosted(grant, !!config.windows, signal)
   const result = await tokens(
     config,
     { grant_type: 'refresh_token', refresh_token: grant.refresh },
@@ -274,11 +326,7 @@ export class Google {
           session.access = undefined
           continue
         }
-        const auth =
-          error instanceof GoogleAuthError ||
-          (error instanceof Failure &&
-            ['wrong_permissions', 'wrong_account', 'identity_failed'].includes(error.code))
-        if (auth) {
+        if (needsSignIn(error)) {
           this.invalidate(id)
           setAccountStatus(this.store.db, id, 'needs-sign-in', 'Sign in again.')
           throw new Failure(409, 'needs-sign-in')

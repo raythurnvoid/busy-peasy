@@ -1,6 +1,8 @@
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { begin, exchange, renew, type Config, type Google } from './google'
+import { target } from './browser-login'
+import type { Links } from './links'
 import { Failure, randomToken, requireValid, type Grant, type Store } from './store'
 
 export type Body = Record<string, unknown>
@@ -36,7 +38,8 @@ export class SignIns {
   constructor(
     private store: Store,
     private google: Google,
-    private config: Config
+    private config: Config,
+    private links?: Links
   ) {}
 
   private end(r: Request, status: Request['status'], error?: string): void {
@@ -49,6 +52,7 @@ export class SignIns {
   }
 
   sweep(): void {
+    this.links?.sweep()
     for (const r of this.requests.values()) {
       if (Date.now() >= r.expiresAt) {
         if (active(r)) this.end(r, 'expired')
@@ -80,9 +84,12 @@ export class SignIns {
 
   list(): object[] {
     this.sweep()
-    return [...this.requests.values()]
-      .filter(active)
-      .map((r) => ({ ...this.view(r), caller: r.caller }))
+    return [
+      ...(this.links?.list() ?? []),
+      ...[...this.requests.values()]
+        .filter(active)
+        .map((r) => ({ ...this.view(r), caller: r.caller }))
+    ]
   }
 
   private create(caller: string, body: Body): Request {
@@ -114,12 +121,20 @@ export class SignIns {
     return r
   }
 
-  agent(caller: string, method: string, body: Body): object {
+  async agent(caller: string, method: string, body: Body): Promise<object> {
     this.sweep()
     if (method === 'addAccount') requireValid(body.provider === 'google')
-    if (method === 'startSignIn' || method === 'addAccount')
+    if (method === 'startSignIn' || method === 'addAccount') {
+      if ('via' in body) {
+        if (!this.links) throw new Failure(409, 'route_unavailable')
+        return (await this.links.start(caller, target(body))).view()
+      }
+      if (!this.config.clientId) throw new Failure(409, 'google_not_configured')
       return this.view(this.create(caller, body))
+    }
     requireValid(typeof body.requestId === 'string')
+    if (this.links?.has(body.requestId))
+      return this.links.status(caller, body.requestId, method === 'cancelSignIn')
     const r = this.requests.get(body.requestId)
     if (!r || r.caller !== caller) throw new Failure(404, 'request_not_found')
     if (method === 'cancelSignIn') {
@@ -189,9 +204,30 @@ export class SignIns {
     }
   }
 
+  get routes(): object {
+    return { native: !!this.config.clientId, private: !!this.links?.privateAvailable }
+  }
+
   async owner(device: string, path: string, body: Body): Promise<object> {
     this.sweep()
+    if (path === '/sign-in/private') {
+      if (!this.links) throw new Failure(409, 'route_unavailable')
+      const { email, ...request } = body
+      if (email !== undefined)
+        requireValid(!this.store.policy.owner && typeof email === 'string' &&
+          email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email))
+      const caller = 'owner:' + device
+      return (await this.links.start(caller, target({ ...request, via: 'private' }),
+        typeof email === 'string' ? email.toLowerCase() : undefined)).view()
+    }
+    if (path === '/sign-in/status' && this.links)
+      return this.links.status('owner:' + device, String(body.requestId), false)
+    if (path === '/sign-in/cancel' && this.links?.has(body.requestId)) {
+      this.links.cancel(String(body.requestId))
+      return { status: 'cancelled' }
+    }
     if (path === '/sign-in') {
+      if (!this.config.clientId) throw new Failure(409, 'google_not_configured')
       if ([...this.requests.values()].some((r) => r.status === 'open'))
         throw new Failure(409, 'sign_in_busy')
       const r =
@@ -254,6 +290,7 @@ export class SignIns {
   }
 
   removed(id: number): void {
+    this.links?.sweep(id)
     for (const r of this.requests.values())
       if (r.accountId === id && active(r)) this.end(r, 'cancelled')
   }

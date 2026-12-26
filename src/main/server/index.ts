@@ -14,6 +14,7 @@ import { readBody } from '../agent'
 import { openDb } from '../db/db'
 import { agentApi } from './api'
 import { Google } from './google'
+import { Links } from './links'
 import { forbidden, Owner } from './owner'
 import { SignIns, type Body } from './sign-in'
 import { Failure, randomToken, Store } from './store'
@@ -125,13 +126,16 @@ async function start(): Promise<void> {
   const state = directory('STATE_DIRECTORY', 0o700)
   const runtime = directory('RUNTIME_DIRECTORY', 0o750)
   new Intl.DateTimeFormat('en', { timeZone: setting('TZ') })
+  const credentials = setting('CREDENTIALS_DIRECTORY')
+  const hasLogin = existsSync(join(credentials, 'login'))
+  const hostedOnly = hasLogin && !process.env.GOOGLE_CLIENT_ID && !existsSync(join(credentials, 'google-client-secret'))
   const config = {
     origin: '',
-    clientId: setting('GOOGLE_CLIENT_ID'),
-    clientSecret: credential('google-client-secret').toString().trim()
+    clientId: hostedOnly ? '' : setting('GOOGLE_CLIENT_ID'),
+    clientSecret: hostedOnly ? '' : credential('google-client-secret').toString().trim()
   }
   const key = credential('data-key')
-  if (!config.clientSecret || key.length !== 32) throw new Error()
+  if ((!hostedOnly && !config.clientSecret) || key.length !== 32) throw new Error()
 
   // Hold a separate lock across migrations, socket cleanup and the whole run.
   const lock = new DatabaseSync(join(state, 'lock'))
@@ -141,7 +145,13 @@ async function start(): Promise<void> {
   const db = openDb(database)
   const store = new Store(db, key, config.clientId, initialize)
   const google = new Google(store, config)
-  const signs = new SignIns(store, google, config)
+  const links = hasLogin
+    ? new Links(JSON.parse(credential('login').toString()), config, store, google)
+    : undefined
+  const signs = new SignIns(store, google, config, links)
+  const privateLogin = links?.serve(runtime, 'private')
+  if (hostedOnly && !privateLogin) throw new Error()
+  const publicLogin = links?.serve(runtime, 'public')
   const owner = new Owner(store, google, signs, runtime, SERVER_VERSION)
   const token = randomToken()
   const files = new Map(
@@ -193,7 +203,8 @@ async function start(): Promise<void> {
     google.stop()
     owner.clear()
     rmSync(info, { force: true })
-    for (const server of [agent, page]) {
+    for (const server of [agent, page, privateLogin, publicLogin]) {
+      if (!server) continue
       server.close()
       server.closeAllConnections()
     }

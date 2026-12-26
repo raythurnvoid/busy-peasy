@@ -10,7 +10,7 @@ import {
 } from './oauth'
 
 const client = { id: 'cid', secret: 'secret' }
-const idToken = `x.${Buffer.from(JSON.stringify({ email: 'Me@Gmail.com' })).toString('base64url')}.sig`
+const idToken = `x.${Buffer.from(JSON.stringify({ email: 'Me@Gmail.com', sub: 'one' })).toString('base64url')}.sig`
 
 // Plays the browser: opens the auth URL by calling our loopback redirect, like Google would.
 function browser(respond: (auth: URL) => string): {
@@ -79,7 +79,7 @@ describe('signInGoogle', () => {
       new AbortController().signal
     )
     expect(b.save).toHaveBeenCalledWith(
-      { refreshToken: 'rt', accessToken: 'at', expiresAt: 3600_000, email: 'me@gmail.com' },
+      { refreshToken: 'rt', accessToken: 'at', expiresAt: 3600_000, email: 'me@gmail.com', sub: 'one' },
       expect.any(AbortSignal)
     )
     const auth = await b.auth

@@ -14,11 +14,11 @@ sudo bash -eu <<'ADMIN'
 umask 077
 cd /etc/busy-peasy
 head -c 32 /dev/urandom | systemd-creds encrypt --with-key=host --name=data-key - data-key.cred
-head -c 24 /dev/urandom | base64 | systemd-creds encrypt --with-key=host --name=google-client-secret - google-client-secret.cred
-cat > env <<'SETTINGS'
-GOOGLE_CLIENT_ID=fake.apps.googleusercontent.com
-TZ=UTC
-SETTINGS
+echo '{"name":"Test","private":"https://private.example.com","user":"owner@example.com","devices":["192.0.2.1"]}' |
+  systemd-creds encrypt --with-key=host --name=login - login.cred
+echo TZ=UTC > env
+install -Dm644 /opt/busy-peasy/private.conf /etc/systemd/system/busy-peasy.service.d/private.conf
+systemctl daemon-reload
 systemctl enable --now busy-peasy.service
 ADMIN
 socket=/run/busy-peasy/agent.sock
@@ -29,6 +29,18 @@ wait_ready() {
   done
   return 1
 }
+wait_ready
+sudo test -S /run/busy-peasy/private.sock
+sudo test ! -f /etc/busy-peasy/google-client-secret.cred
+sudo bash -eu <<'ADMIN'
+umask 077
+cd /etc/busy-peasy
+head -c 24 /dev/urandom | base64 | systemd-creds encrypt --with-key=host --name=google-client-secret - google-client-secret.cred
+echo GOOGLE_CLIENT_ID=fake.apps.googleusercontent.com >> env
+rm /etc/systemd/system/busy-peasy.service.d/private.conf
+systemctl daemon-reload
+systemctl restart busy-peasy.service
+ADMIN
 wait_ready
 sudo useradd -M -G busy-peasy-agents bp-test
 if sudo -u nobody test -w "$socket"; then exit 1; fi

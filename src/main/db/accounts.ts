@@ -74,9 +74,6 @@ export function listSessions(db: Db): string[] {
   return rows.map((r) => r.session)
 }
 
-// SQLite can reuse the last deleted id. Old requests may still refer to it until this run ends.
-const lastRemoved = new WeakMap<Db, number>()
-
 // Adding an account that already exists keeps its id and calendars.
 export function upsertAccount(
   db: Db,
@@ -88,10 +85,10 @@ export function upsertAccount(
 ): number {
   db.prepare(
     `INSERT INTO accounts (id, provider, email, secret, session, created_at)
-     VALUES (max(?, (SELECT coalesce(max(id), 0) FROM accounts)) + 1, ?, ?, ?, ?, ?)
+     VALUES (max((SELECT last_removed FROM account_sequence), (SELECT coalesce(max(id), 0) FROM accounts)) + 1, ?, ?, ?, ?, ?)
      ON CONFLICT (provider, email) DO UPDATE SET
        secret = COALESCE(excluded.secret, secret), session = COALESCE(excluded.session, session), status = 'ok'`
-  ).run(lastRemoved.get(db) ?? 0, provider, email, secret, session, now)
+  ).run(provider, email, secret, session, now)
   return findAccount(db, provider, email)!.id
 }
 
@@ -156,8 +153,8 @@ export function listStaleAccounts(db: Db, syncedBefore: number): { id: number; e
 }
 
 export function deleteAccount(db: Db, id: number): void {
+  db.prepare('UPDATE account_sequence SET last_removed = max(last_removed, ?)').run(id)
   db.prepare('DELETE FROM accounts WHERE id = ?').run(id)
-  lastRemoved.set(db, Math.max(lastRemoved.get(db) ?? 0, id))
 }
 
 export function listCalendars(db: Db): Calendar[] {

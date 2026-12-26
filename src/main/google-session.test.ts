@@ -39,7 +39,7 @@ describe('Google sign-in', () => {
         : Response.json({
             access_token: 'private-access',
             refresh_token: 'private-refresh',
-            id_token: `x.${Buffer.from(JSON.stringify({ email: address })).toString('base64url')}.sig`,
+            id_token: `x.${Buffer.from(JSON.stringify({ email: address, sub: 'one' })).toString('base64url')}.sig`,
             scope: GOOGLE_SCOPES.join(' ')
           })
     )

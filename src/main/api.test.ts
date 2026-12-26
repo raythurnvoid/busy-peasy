@@ -309,6 +309,11 @@ describe('sign-in', () => {
 })
 
 describe('removeAccount', () => {
+  it('passes the removed Google ID to pending logins', async () => {
+    const id = upsertAccount(db, 'google', 'one@example.com', null, 0)
+    await api.removeAccount(id)
+    expect(onAccountRemoved).toHaveBeenCalledWith(id)
+  })
   it('tells the tray, which no sync tells when every account left is signed out', async () => {
     const id = upsertAccount(db, 'outlook', 'me@work.com', null, 0)
     await api.removeAccount(id)

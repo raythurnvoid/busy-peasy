@@ -52,6 +52,7 @@ try {
   put('usr/lib/systemd/system/busy-peasy.service', readFileSync(join(assets, 'busy-peasy.service')))
   put('usr/lib/systemd/system/busy-peasy.socket', readFileSync(join(assets, 'busy-peasy.socket')))
   const root = 'opt/busy-peasy/'
+  put(root + 'private.conf', readFileSync(join(assets, 'private.conf')))
   for (const file of [
     'server.mjs',
     'version',

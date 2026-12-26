@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  deleteAccount,
   findAccount,
   getAccount,
   listCalendars,
@@ -21,6 +22,22 @@ describe('accounts', () => {
   let dir = ''
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('never gives a removed owner number to another login after restart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'busy-peasy-'))
+    const file = join(dir, 'owner.db')
+    const before = openDb(file)
+    const owner = upsertAccount(before, 'google', 'one@example.com', null, 1)
+    deleteAccount(before, owner)
+    before.close()
+    const after = openDb(file)
+    try {
+      upsertAccount(after, 'google', 'two@example.com', null, 2)
+      expect(getAccount(after, owner)).toBeNull()
+    } finally {
+      after.close()
+    }
   })
 
   // Only the parts of the v1 schema that later migrations touch.

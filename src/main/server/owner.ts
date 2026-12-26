@@ -75,6 +75,8 @@ export class Owner {
       return {
         access: policy.access,
         version: this.version,
+        routes: this.signs.routes,
+        ownerSet: !!policy.owner,
         device: device.id,
         accounts: listAccounts(this.store.db),
         missing: this.store.missing(),
@@ -90,6 +92,13 @@ export class Owner {
       }
     if (method !== 'POST') forbidden()
     if (path === '/devices/code') return { code: this.generate() }
+    if (path === '/accounts/owner') {
+      requireValid(!policy.owner)
+      const { sub } = this.store.grant(id(body.id))
+      this.store.change((next) => { next.owner = sub })
+      this.sweep()
+      return { saved: true }
+    }
     if (path === '/sign-in' || path.startsWith('/sign-in/'))
       return this.signs.owner(device.id, path, body)
     if (path === '/calendars/forget') {

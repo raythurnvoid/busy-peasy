@@ -36,9 +36,10 @@ let ask: ReturnType<typeof vi.fn<AgentOptions['ask']>>
 let agentsChanged: ReturnType<typeof vi.fn<() => void>>
 let programEvents: ReturnType<typeof vi.fn<AgentOptions['programEvents']>>
 
-function start(access: AgentAccess): void {
+function start(access: AgentAccess, login?: AgentOptions['login']): void {
   writeFileSync(join(dir, 'agent-access.json'), JSON.stringify({ access }))
   agent = startAgent({
+    login,
     api: api as unknown as Api,
     dir,
     cli: 'busy-peasy.mjs',
@@ -159,6 +160,27 @@ afterEach(() => {
 })
 
 describe('startAgent', () => {
+  it('only lets Full agents start or poll their logins and cancels on downgrade', async () => {
+    const login = { call: vi.fn(async () => ({})), cancel: vi.fn() }
+    start('full', login)
+    const read = await allowedAgent('read', 'Reader')
+    const full = await allowedAgent('full', 'Owner')
+    for (const method of ['startSignIn', 'getSignIn', 'cancelSignIn']) {
+      const body = method === 'startSignIn' ? { via: 'private', provider: 'google' } : { requestId: 'private-id' }
+      const route = '/v1/' + method
+      expect((await call(route, { token: read.token, body })).status).toBe(403)
+      expect((await call(route, { token: full.token, body })).status).toBe(200)
+      expect(login.call).toHaveBeenLastCalledWith(method, full.id, body)
+    }
+    expect(login.call).toHaveBeenCalledTimes(3)
+    expect(logText()).not.toContain('private-id')
+    login.cancel.mockClear()
+    agent.setAgentLevel(full.id, 'read')
+    expect(login.cancel).toHaveBeenCalledWith(full.id)
+    agent.setAccess('read')
+    expect(login.cancel).toHaveBeenCalledWith()
+  })
+
   it('enables agent requests on first use and keeps unreadable settings off', () => {
     expect(readAgentAccess(dir)).toBe('full')
     writeFileSync(join(dir, 'agent-access.json'), '{')
@@ -1249,6 +1271,25 @@ describe('busy-peasy.mjs', () => {
   // Real CLI and MCP processes, as agents start them. No BUSY_PEASY_AGENT: the name must come from them.
   const cliPath = join(process.cwd(), 'resources/busy-peasy.mjs')
   const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, BUSY_PEASY_AGENT: '' })
+
+  it('the desktop login CLI waits for Full approval and reports a saved account before a sync failure', async () => {
+    const answers = heldAsk()
+    const login = { call: vi.fn().mockResolvedValueOnce({ requestId: 'id', link: 'http://127.0.0.1:1234/test' })
+      .mockResolvedValueOnce({ status: 'done', accountId: 7, sync: 'error' }), cancel: vi.fn() }
+    start('full', login)
+    await apiFile()
+    const run = promisify(execFile)(process.execPath, [cliPath, '--dev', 'login'], {
+      env: { ...childEnv(), BUSY_PEASY_WAIT_MS: '10000' }
+    })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    expect(login.call).not.toHaveBeenCalled()
+    answers[0]('full')
+    await expect(run).rejects.toMatchObject({
+      stdout: expect.stringContaining('Saved account 7. Checking first sync.'),
+      stderr: expect.stringContaining('Sync failed.')
+    })
+    expect(login.call.mock.calls[0][2]).toEqual({ provider: 'google', via: 'local' })
+  }, 10000)
 
   it('drops a cancelled MCP edit while the popup waits for an answer', async () => {
     const answers = heldAsk()

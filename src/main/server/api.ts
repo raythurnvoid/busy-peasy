@@ -23,6 +23,11 @@ const eventId = { type: 'integer', about: 'Event ID.' }
 const accountId = { type: 'integer', about: 'Account ID.' }
 const requestId = { type: 'string', about: 'ID from startSignIn.' }
 const provider = { type: 'string', about: 'google' }
+const via = {
+  type: 'string',
+  optional: true,
+  about: 'private, public, ssh or local. Omit for the paired Linux owner page.'
+}
 const method = (about: string, params = {}): object => ({ about, params, write: false })
 const methods = {
   listAccounts: method('Check account IDs, status and last successful sync.'),
@@ -43,14 +48,14 @@ const methods = {
   getSettings: method('Read calendar settings.'),
   syncNow: method('Request a sync. Check listAccounts for completion.'),
   startSignIn: method(
-    'Ask the owner to add Google (provider only) or reconnect (accountId only).',
-    { provider: { ...provider, optional: true }, accountId: { ...accountId, optional: true } }
+    'Add Google (provider) or reconnect (accountId). Use via private for a Tailscale link. Share only link. Poll getSignIn.',
+    { provider: { ...provider, optional: true }, accountId: { ...accountId, optional: true }, via }
   ),
-  addAccount: method('Ask the owner to add Google.', { provider }),
+  addAccount: method('Ask the owner to add Google.', { provider, via }),
   getSignIn: method('Check every five seconds. Done means saved. Check sync separately.', {
     requestId
   }),
-  cancelSignIn: method('Cancel your waiting request.', { requestId })
+  cancelSignIn: method('Cancel your waiting request or an unfinished remote login.', { requestId })
 }
 const writes = ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'setCalendarVisible']
 const desktop = [
@@ -201,7 +206,7 @@ export function agentApi(
       case 'addAccount':
       case 'getSignIn':
       case 'cancelSignIn':
-        return { result: signs.agent(client.id, name, body) }
+        return { result: await signs.agent(client.id, name, body) }
       case 'listAccounts':
         result = listAccounts(db)
         break

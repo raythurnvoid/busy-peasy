@@ -201,7 +201,7 @@ export function createApi(
   db: Db,
   scheduler: SyncScheduler,
   reminders: ReminderScheduler,
-  onAccountRemoved: () => void,
+  onAccountRemoved: (googleId?: number) => void,
   showEvent: (event: CalendarEvent | null) => void,
   update: { version(): string | null; check: Api['checkForUpdates']; install(): void },
   main: () => BrowserWindow
@@ -364,7 +364,7 @@ export function createApi(
         removingGoogle.delete(accountId)
       }
       deleteAccount(db, accountId)
-      onAccountRemoved()
+      onAccountRemoved(provider === 'google' ? accountId : undefined)
       notifyDataChanged(ALL)
       if (account.session) trackWrite(forgetOutlookSession(account.session))
       return true

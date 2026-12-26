@@ -2,35 +2,34 @@
 
 The server runs without a desktop. It syncs Google calendars at startup and every two minutes.
 Agents use local MCP. Scripts can use HTTP over a Unix socket, a file only approved Linux users can open.
-To approve a client or sign in, open a browser on the Linux PC itself. You can use its remote desktop.
+To approve a client or use the original sign-in, open a browser on the Linux PC itself. You can use its remote desktop.
 Close the browser or log out after setup. The service keeps running.
-This release has no event changes, Microsoft 365, scheduling tools, reminders, screen controls or Linux CLI setup.
+For optional Google sign-in from another PC, see [Google login](google-login.md). Client approval stays here.
+The server has no event changes, Microsoft 365, scheduling tools, reminders or screen controls.
 
 **Before deployment** check the host, separate Linux logins and Google client. Local tests use fake
 Google data. Only a real sign-in can confirm company policy, consent and renewal.
 
-## Prepare a host and a Google client
+## Prepare the host
 
 1. Use an amd64 Debian-family host with systemd 250 or later and a normal desktop browser.
    Check `uname -m`, `systemctl --version`, `systemd-creds has-tpm2` and `ss -ltn 'sport = :718'`.
    Port 718 must be free. `cat /proc/sys/net/ipv4/ip_unprivileged_port_start` must give a number
    above 718. The system socket reserves `127.0.0.1:718` for the owner page. Never forward it.
-   The browser must run on this PC and reach its loopback address. No domain, proxy or web registration is needed.
+   The owner page uses this PC's loopback address. It needs no domain, proxy or web registration.
    Use an admin login with sudo. Install curl, jq and openssl if missing. The package includes Node.
 2. Check each agent login with `id` and `sudo -n -l`. Use separate, unprivileged logins. Any process
    under an approved login can copy its token and read calendars. An agent that controls your desktop,
    browser, admin terminal or service can approve itself. Stop if it shares your login, can control containers,
    bind privileged ports or run admin commands. Keep browser debugging off. Use a separate admin desktop
    with no shared session, profile or clipboard with the agents. Read only still permits disclosure of meetings.
-3. Enable Google Calendar API. This service needs the ID and matching secret of a **Desktop app** client.
-   Google lists Windows and Linux under [Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app).
-   We recommend a dedicated client for Linux so its settings stay independent of Windows.
-   You can reuse the project's API and consent setup for the same deployment tier when allowed.
-   [Keep test and production projects separate](https://developers.google.com/identity/protocols/oauth2/policies).
-   Use a separate project if you need to [withdraw access independently of Windows](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
-   Leave Windows credentials, scopes and accounts alone. Never export a signed-in account.
-   Google supports [local browser returns on Linux](https://developers.google.com/identity/protocols/oauth2/native-app).
-   The service opens `http://127.0.0.1:<random-port>/callback` only during the owner's sign-in.
+3. Pick one setup with the operator. Neither requires a personal Google project.
+   - **Private links** use Tailscale and the [Busy Peasy site](google-site.md). The server needs no
+     Desktop credentials. The owner's browser on the server starts the link. The laptop signs in.
+   - **Native login** on the server or over SSH uses a [Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app)
+     client supplied by the operator. The package does not include that client. Keep existing settings
+     on upgrades. The client uses a temporary `http://127.0.0.1:<port>/callback`. It renews directly
+     with Google. The operator can enable private links too.
 4. Ask for `openid email` and only the two Google [Calendar read scopes](https://developers.google.com/workspace/calendar/api/auth)
    `https://www.googleapis.com/auth/calendar.events.readonly` and
    `https://www.googleapis.com/auth/calendar.calendarlist.readonly`. Check publishing and verification.
@@ -44,7 +43,7 @@ Get the three matching files from the same release. In their directory, replace 
 
 ```bash
 set -euo pipefail
-version=0.5.16
+version=REPLACE_WITH_SIGNED_VERSION
 file="busy-peasy-server_${version}_amd64.deb"
 openssl pkeyutl -verify -pubin -inkey /etc/busy-peasy-release.pub -rawin -in "$file.sha256" -sigfile "$file.sig"
 sha256sum "$file" | cmp - "$file.sha256"
@@ -65,11 +64,10 @@ and leaves credentials and state for the owner. Never restore an older approval 
 
 ## First setup only
 
-Use a private admin terminal. Do not copy any secret into chat, arguments or environment settings.
-Provide the **Linux Desktop client secret value alone** from the secret manager in a temporary root-only file on
-`/run`. Remove that input after successful encryption. Never replace a key on a server with data.
+Use a private admin terminal. Never replace keys on a configured server.
 [systemd credentials](https://www.freedesktop.org/software/systemd/man/latest/systemd-creds.html)
-protect files at rest. With host-only encryption a backup with the host secret may also unlock them.
+protect files at rest. A backup with the host secret may also unlock them. Keep credentials, private
+settings and calendar data out of ordinary backups.
 
 ```bash
 sudo bash -euo pipefail <<'ADMIN'
@@ -77,30 +75,34 @@ umask 077
 cd /etc/busy-peasy
 test ! -e /var/lib/busy-peasy/calendar.db
 test ! -e data-key.cred
-test ! -e google-client-secret.cred
+test ! -e env
 head -c 32 /dev/urandom | systemd-creds encrypt --name=data-key - data-key.cred
-systemd-creds encrypt --name=google-client-secret /run/google-client-secret google-client-secret.cred
+echo TZ=Europe/London > env
 ADMIN
 ```
 
-Create root-only `/etc/busy-peasy/env` with mode 0600. Set the Linux Desktop client ID and your time zone.
-The database binds saved access to this client ID and the encryption key. Keep both stable across upgrades.
+Set your own time zone in root-only `/etc/busy-peasy/env`. Choose the settings before starting.
 
-```ini
-GOOGLE_CLIENT_ID=example.apps.googleusercontent.com
-TZ=Europe/London
-```
+- **Private only**. Keep just `TZ`. Create the [login credential and install the private service settings](google-login.md#linux-credential).
+- **Native**. Have the operator add `GOOGLE_CLIENT_ID` to the same file. Supply the matching Desktop
+  secret value alone in a temporary root-only file on `/run`. Run
+  `sudo systemd-creds encrypt --name=google-client-secret /run/google-client-secret /etc/busy-peasy/google-client-secret.cred`.
+  Remove that input after successful encryption. Never put secrets in command arguments, chat or
+  history. Native logins on the paired page work with these settings. CLI links, including local and
+  SSH, also need the [login credential](google-login.md#linux-credential) and a selected owner.
+  When adding native support later, replace the private-only override with the one-line login entry
+  under `[Service]`. Keep the data key and database. After enabling a Desktop client keep that ID stable.
 
 ```bash
-sudo usermod -aG busy-peasy-agents approved-linux-login
+sudo systemctl daemon-reload
 sudo systemctl enable --now busy-peasy.service
-sudo systemctl status busy-peasy.service
-sudo systemctl status busy-peasy.socket
+systemctl is-active busy-peasy.service busy-peasy.socket
 ```
 
-Start fresh agent login sessions. The group gets only `/run/busy-peasy/agent.sock` and `agent-api.json`.
-Check that an unpaired browser requires a code and that each new agent waits for approval.
-If the service or socket failed to start, stop here. Never enter a code into another page.
+For private links finish the [Tailscale checks](google-login.md#private-https-on-the-server).
+Ensure an unpaired browser requires a code. If startup failed, stop here.
+Only if you want an agent, use `sudo usermod -aG busy-peasy-agents approved-linux-login` and start
+a fresh login session. Each new client still needs separate approval.
 
 ## Pair and sign in
 
@@ -110,14 +112,15 @@ If the service or socket failed to start, stop here. Never enter a code into ano
    Enter it only on the saved page. It works once for ten minutes. Requesting another code cancels the first.
    A tab key lasts 12 hours. Remember a private browser for up to 30 days only on a trusted desktop.
    Use **Pair another browser** or **Unpair** on the page.
-2. You can set up either one first.
+2. With private access, follow [sign in from a laptop](google-login.md#from-a-paired-linux-owner-page).
+   No agent approval is needed. The remaining steps here describe the native setup.
    - To add Google first, choose **Add Google account**. You can approve your first MCP client after saving.
    - To set up MCP first, follow [MCP on the server](#mcp-on-the-server). After approval, `listEvents` warns
      `no-accounts`. The client can call `startSignIn` with `{"provider":"google"}`.
 
    For an existing account, choose **Reconnect** on the page or have an approved client start the request.
    Refresh status, check the client ID, action and target, then continue. Waiting requests expire in 30 minutes.
-   Only one browser can sign in at a time. Finish within 15 minutes in the same tab.
+   Only one native sign-in can run at a time. Finish within 15 minutes in the same tab.
 3. Choose the account on Google's page. Complete any Google security check and approve the read permissions
    yourself. No one needs your codes. Google returns to this tab. The service checks a one-time request
    value, a proof that it started the login (PKCE) and a signed reply tied to the request (nonce). It
@@ -205,7 +208,7 @@ Poll `getSignIn` every five seconds until `done`, `failed`, `cancelled` or `expi
 agent sees it. `cancelSignIn` takes the same ID while waiting. After Continue the owner can cancel.
 Completed results expire after 30 minutes or earlier if the 256 request slots fill up.
 After `request_not_found` check the account and sync status before asking again.
-`addAccount` accepts the same provider as `startSignIn`. The returned link opens on the Linux desktop only.
+`addAccount` accepts the same provider as `startSignIn`. Without `via`, the link opens on the Linux desktop only.
 Use your own bookmark there. Opening that address on a laptop would contact the laptop.
 Never send codes, provider URLs or keys through chat.
 

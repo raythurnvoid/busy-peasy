@@ -40,6 +40,7 @@ export interface GoogleClient {
 }
 
 export interface GoogleTokens {
+  sub: string
   refreshToken: string
   accessToken: string
   expiresAt: number
@@ -79,15 +80,15 @@ async function exchangeCode(
   const granted = (tokens.scope ?? '').split(' ')
   if (!GOOGLE_SCOPES.every((s) => granted.includes(s)))
     throw new SignInError('Please allow access to your calendars.')
-  const email = idTokenEmail(tokens.id_token)
-  if (!tokens.refresh_token || !tokens.access_token || !email) {
+  const identity = idTokenIdentity(tokens.id_token)
+  if (!tokens.refresh_token || !tokens.access_token || !identity) {
     throw new SignInError(undefined, 'Incomplete Google response')
   }
   return {
     refreshToken: tokens.refresh_token,
     accessToken: tokens.access_token,
     expiresAt: deps.now() + (tokens.expires_in ?? 0) * 1000,
-    email
+    ...identity
   }
 }
 
@@ -137,10 +138,11 @@ async function tokenRequest(
 }
 
 // The id token comes straight from Google's token endpoint over TLS, so it is read without a signature check.
-function idTokenEmail(idToken: string | undefined): string | null {
+function idTokenIdentity(idToken: string | undefined): { email: string; sub: string } | null {
   try {
-    const claims = JSON.parse(Buffer.from(idToken!.split('.')[1], 'base64url').toString('utf8')) as { email?: string }
-    return claims.email?.toLowerCase() ?? null
+    const { email, sub } = JSON.parse(Buffer.from(idToken!.split('.')[1], 'base64url').toString('utf8'))
+    if (typeof sub !== 'string' || !sub || typeof email !== 'string' || !email) return null
+    return { email: email.toLowerCase(), sub }
   } catch {
     return null
   }

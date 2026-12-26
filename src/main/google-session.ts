@@ -1,15 +1,19 @@
-import { net, safeStorage, shell } from 'electron'
+import { app, net, safeStorage, shell } from 'electron'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Account } from '../shared/api'
-import { getAccount, upsertAccount } from './db/accounts'
+import { findAccount, getAccount, upsertAccount } from './db/accounts'
 import type { Db } from './db/db'
 import { GoogleAuthError, type GoogleDeps } from './providers/google/client'
 import { refreshGoogleToken, revokeGoogleToken, signInGoogle, type GoogleClient } from './providers/google/oauth'
 import { syncGoogleAccount } from './providers/google/sync'
 import { checkSignInEmail, SignInError } from './sign-in'
 import { NeedsSignInError } from './sync/scheduler'
+import { Failure, type Grant } from './server/store'
+import type { Renewal } from './server/google'
 
 // An installed app cannot keep its client secret secret; Google knows this and relies on PKCE instead.
-const client: GoogleClient = {
+export const client: GoogleClient = {
   id: import.meta.env.MAIN_VITE_GOOGLE_CLIENT_ID,
   secret: import.meta.env.MAIN_VITE_GOOGLE_CLIENT_SECRET
 }
@@ -19,6 +23,98 @@ const accessTokens = new Map<number, { token: string; expiresAt: number }>()
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const fetchFn = net.fetch as typeof fetch
+
+export interface LoginSettings {
+  name: string
+  owner: string
+  ownerAccountId?: number
+  server?: string
+  public?: string
+  key?: string
+}
+
+export function loginSettings(): LoginSettings {
+  try {
+    const config = JSON.parse(readFileSync(join(app.getPath('userData'), 'login.json'), 'utf8'))
+    if (
+      ((Number.isSafeInteger(config.ownerAccountId) && config.ownerAccountId > 0) ||
+        (typeof config.owner === 'string' && config.owner && !config.owner.includes('@'))) &&
+      typeof config.name === 'string' && /^[A-Za-z0-9 ._-]{1,48}$/.test(config.name)
+    ) return config
+  } catch { /* Do not include file contents in errors. */ }
+  throw new Failure(409, 'login_not_configured')
+}
+
+// Only the enrolled PC calls these paths. Never follow a redirect with credentials.
+export async function serverLogin<T>(
+  settings: LoginSettings,
+  action: 'start' | 'poll' | 'ack' | 'cancel' | 'renew',
+  body: object
+): Promise<T> {
+  const { server, key } = settings
+  if (!server || !key || !/^[a-f0-9]{64}$/.test(key) || !server.startsWith('https://') || new URL(server).origin !== server)
+    throw new Failure(409, 'login_not_configured')
+  const res = await fetch(server + '/windows/' + action, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25_000),
+    headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  })
+  const data = await res.json().catch(() => {
+    throw new Failure(res.status, 'login_server_unavailable')
+  })
+  if (!res.ok) {
+    if (data.error === 'needs_sign_in') throw new NeedsSignInError('Google sign-in needed')
+    throw new Failure(res.status, 'login_server_unavailable')
+  }
+  return data as T
+}
+
+interface LoginGrant extends Grant { server?: string }
+const prefix = 'busy-peasy-login:'
+
+export async function savedGoogleId(db: Db, id: number): Promise<string> {
+  const account = getAccount(db, id)
+  if (account?.secret && account.provider === 'google') {
+    const { result } = await safeStorage.decryptStringAsync(Buffer.from(account.secret))
+    if (result.startsWith(prefix)) {
+      const { sub } = JSON.parse(result.slice(prefix.length))
+      if (typeof sub === 'string' && sub) return sub
+    }
+  }
+  throw new Failure(409, 'owner_not_configured')
+}
+
+async function sameGoogleId(previous: Uint8Array, sub: string): Promise<boolean> {
+  const { result } = await safeStorage.decryptStringAsync(Buffer.from(previous))
+  // Old installations stored only the refresh token. The first reconnect checks the email.
+  return !result.startsWith(prefix) || JSON.parse(result.slice(prefix.length)).sub === sub
+}
+
+export async function saveLogin(
+  db: Db,
+  target: number | undefined,
+  previous: Uint8Array | undefined,
+  result: Renewal,
+  settings: LoginSettings,
+  check: () => void
+): Promise<number> {
+  const { grant, access } = result
+  if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Failure(409, 'storage_unavailable')
+  if (previous && !(await sameGoogleId(previous, grant.sub))) throw new Failure(409, 'wrong_account')
+  const record: LoginGrant = { ...grant, server: grant.webClient ? settings.server : undefined }
+  const secret = await safeStorage.encryptStringAsync(prefix + JSON.stringify(record))
+  check()
+  const existing = findAccount(db, 'google', grant.email)
+  if (target === undefined && existing) throw new Failure(409, 'already_connected')
+  if (target !== undefined) {
+    const current = getAccount(db, target)
+    if (existing?.id !== target || !previous || !current?.secret || !Buffer.from(previous).equals(current.secret))
+      throw new Failure(409, 'wrong_account')
+  }
+  const id = upsertAccount(db, 'google', grant.email, secret, Date.now())
+  accessTokens.set(id, { token: access.token, expiresAt: access.until })
+  return id
+}
 
 export async function addGoogle(db: Db, signal: AbortSignal, email?: string): Promise<void> {
   if (!client.id) throw new SignInError('Google sign-in is not set up in this build.')
@@ -32,8 +128,15 @@ export async function addGoogle(db: Db, signal: AbortSignal, email?: string): Pr
       now: Date.now,
       async save(tokens, attempt) {
         checkSignInEmail(email, tokens.email)
-        const secret = await safeStorage.encryptStringAsync(tokens.refreshToken)
+        const existing = findAccount(db, 'google', tokens.email)
+        const old = existing && getAccount(db, existing.id)?.secret
+        if (old && !(await sameGoogleId(old, tokens.sub)))
+          throw new SignInError('Sign in with the original Google account.', 'Different account')
+        const record: Grant = { email: tokens.email, sub: tokens.sub, refresh: tokens.refreshToken }
+        const secret = await safeStorage.encryptStringAsync(prefix + JSON.stringify(record))
         attempt.throwIfAborted()
+        if (findAccount(db, 'google', tokens.email)?.id !== existing?.id)
+          throw new SignInError('The account changed. Please start again.')
         const id = upsertAccount(db, 'google', tokens.email, secret, Date.now())
         accessTokens.set(id, { token: tokens.accessToken, expiresAt: tokens.expiresAt })
       }
@@ -65,7 +168,9 @@ export async function forgetGoogle(accountId: number, secret: Uint8Array | null)
   // Best effort: the account is removed locally even if Google cannot be reached.
   try {
     const { result } = await safeStorage.decryptStringAsync(Buffer.from(secret))
-    await revokeGoogleToken(result, { fetch: fetchFn })
+    const record = result.startsWith(prefix) ? JSON.parse(result.slice(prefix.length)) as LoginGrant : null
+    // The Web grant is sealed on the server. Never send that envelope to Google.
+    if (!record?.webClient) await revokeGoogleToken(record?.refresh ?? result, { fetch: fetchFn })
   } catch {
     // Ignore.
   }
@@ -85,7 +190,23 @@ async function accessToken(db: Db, accountId: number): Promise<string> {
       secret
     )
   }
-  const fresh = await refreshGoogleToken(client, result, { fetch: fetchFn, now: Date.now })
+  const record = result.startsWith(prefix) ? JSON.parse(result.slice(prefix.length)) as LoginGrant : null
+  if (record?.webClient) {
+    const settings = loginSettings()
+    if (record.server !== settings.server) throw new Error('Google sign-in server changed')
+    const fresh = await serverLogin<Renewal>(settings, 'renew', record)
+    if (fresh.grant.sub !== record.sub || fresh.grant.email !== record.email || fresh.grant.webClient !== record.webClient)
+      throw new NeedsSignInError('Google sign-in needed')
+    if (fresh.grant.refresh !== record.refresh) {
+      const encrypted = await safeStorage.encryptStringAsync(prefix + JSON.stringify({ ...record, refresh: fresh.grant.refresh }))
+      if (accessTokens.get(accountId) === cached)
+        db.prepare('UPDATE accounts SET secret = ? WHERE id = ?').run(encrypted, accountId)
+    }
+    if (accessTokens.get(accountId) === cached)
+      accessTokens.set(accountId, { token: fresh.access.token, expiresAt: fresh.access.until })
+    return fresh.access.token
+  }
+  const fresh = await refreshGoogleToken(client, record?.refresh ?? result, { fetch: fetchFn, now: Date.now })
   // A new sign-in may have installed a different token during the refresh.
   if (accessTokens.get(accountId) === cached)
     accessTokens.set(accountId, { token: fresh.accessToken, expiresAt: fresh.expiresAt })

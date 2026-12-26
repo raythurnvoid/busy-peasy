@@ -1,2 +1,14 @@
-wrangler.jsonc
-.wrangler
+*
+!/index.html
+!/egg.svg
+!/icon.png
+!/logo-preview.png
+!/app.webp
+!/marble-dark.webp
+!/marble-light.webp
+!/promo-poster.jpg
+!/busy-peasy-promo.mp4
+!/fonts/
+!/fonts/cinzel-latin-wght-normal.woff2
+!/fonts/eb-garamond-latin-wght-italic.woff2
+!/fonts/eb-garamond-latin-wght-normal.woff2

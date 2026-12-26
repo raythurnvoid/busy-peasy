@@ -39,6 +39,8 @@ export interface Device {
 }
 
 interface Policy {
+  owner?: string
+  desktopClient?: string
   access: 'read' | 'off'
   clients: Client[]
   devices: Device[]
@@ -48,6 +50,7 @@ export interface Grant {
   sub: string
   email: string
   refresh: string
+  webClient?: string
 }
 
 export class Store {
@@ -62,14 +65,18 @@ export class Store {
     db.exec('PRAGMA synchronous = FULL; PRAGMA secure_delete = ON')
     if (initialize) {
       db.exec(
-        'CREATE TABLE server (id INTEGER PRIMARY KEY, policy BLOB NOT NULL, last_id INTEGER NOT NULL)'
+        'CREATE TABLE server (id INTEGER PRIMARY KEY, policy BLOB NOT NULL, last_id INTEGER NOT NULL, hosted INTEGER NOT NULL)'
       )
-      db.prepare('INSERT INTO server VALUES (1, ?, 0)').run(
-        this.seal('policy', { access: 'read', clients: [], devices: [] })
+      db.prepare('INSERT INTO server VALUES (1, ?, 0, ?)').run(
+        this.seal('policy', { access: 'read', clients: [], devices: [] }), clientId ? 0 : 1
       )
     }
-    const row = db.prepare('SELECT policy FROM server WHERE id=1').get()
+    // Older databases bind every record to the original Desktop client. Fresh private
+    // installs keep their original binding even if Desktop support is enabled later.
+    const row = db.prepare('SELECT * FROM server WHERE id=1').get()
+    if (row?.hosted) this.clientId = ''
     this.policy = this.open('policy', row!.policy as Uint8Array)
+    if (this.policy.desktopClient && this.policy.desktopClient !== clientId) throw new Error('Wrong Desktop client')
     for (const account of listAccounts(db)) this.grant(account.id)
     // Drop inaccessible events immediately. Remember the gap until Google returns the calendar
     // or the owner confirms it is gone. A later loss must get a new confirmation ID.
@@ -116,9 +123,19 @@ export class Store {
         END;
     `)
     this.change((policy) => {
+      if (row?.hosted && clientId) policy.desktopClient = clientId
       policy.clients = policy.clients.filter((c) => c.level !== 'pending')
       policy.devices = policy.devices.filter((d) => d.expiresAt > Date.now())
     })
+  }
+
+  // Windows holds this sealed grant. Only the server can renew it with the Web client.
+  windowsGrant(keyHash: string, grant: Grant, open: boolean): Grant {
+    const type = JSON.stringify(['windows', keyHash, grant.webClient, grant.sub, grant.email])
+    const refresh = open
+      ? this.open<string>(type, Buffer.from(grant.refresh, 'base64url'))
+      : this.seal(type, grant.refresh).toString('base64url')
+    return { ...grant, refresh }
   }
 
   private seal(type: string, value: unknown): Buffer {
@@ -174,7 +191,7 @@ export class Store {
     }
   }
 
-  save(grant: Grant, target?: number): number {
+  save(grant: Grant, target?: number, firstOwner = false): number {
     return tx(this.db, () => {
       this.check(grant, target)
       let id = target
@@ -189,6 +206,7 @@ export class Store {
       }
       this.rotate(id, grant)
       setAccountStatus(this.db, id, 'syncing', null)
+      if (firstOwner) this.change((policy) => { policy.owner = grant.sub })
       return id
     })
   }
@@ -204,7 +222,8 @@ export class Store {
   }
 
   remove(id: number): void {
-    this.grant(id)
+    if (this.grant(id).sub === this.policy.owner)
+      this.change((policy) => { delete policy.owner })
     deleteAccount(this.db, id)
   }
 

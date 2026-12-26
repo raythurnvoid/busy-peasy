@@ -5,9 +5,16 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+export const product = 'https://busy-peasy.bonobo-senate.com'
+export const bindings = {
+  GOOGLE_WEB_ID: 'mock-web',
+  GOOGLE_WEB_SECRET: 'mock-web-secret',
+  GRANT_KEY: Buffer.alloc(32, 7).toString('base64url')
+}
+
 let keys
 const dir = process.env.STATE_DIRECTORY
-const settings = () => JSON.parse(readFileSync(join(dir, 'fake'), 'utf8'))
+const settings = () => dir ? JSON.parse(readFileSync(join(dir, 'fake'), 'utf8')) : {}
 const now = Date.now
 Date.now = () => now() + (settings().offset || 0)
 const timeout = AbortSignal.timeout.bind(AbortSignal)
@@ -18,12 +25,12 @@ const scope =
 const reply = (data, status = 200) => Response.json(data, { status })
 const log = (label) => appendFileSync(join(dir, 'actions'), label + '\n')
 function grant(code, verifier) {
-  const { nonce, challenge, sub, email, bad } = JSON.parse(code)
+  const { nonce, challenge, sub, email, bad, client, scopes } = JSON.parse(code)
   if (createHash('sha256').update(verifier).digest('base64url') !== challenge) return reply({}, 400)
   const time = Math.floor(Date.now() / 1000)
   const payload = {
     iss: 'https://accounts.google.com',
-    aud: process.env.GOOGLE_CLIENT_ID,
+    aud: client ?? process.env.GOOGLE_CLIENT_ID,
     sub,
     email,
     nonce,
@@ -37,7 +44,7 @@ function grant(code, verifier) {
     expires_in: 3600,
     refresh_token: 'marker-refresh-' + sub,
     id_token: signed(payload),
-    scope: settings().scope ?? scope
+    scope: settings().scope ?? scopes ?? scope
   })
 }
 
@@ -48,18 +55,26 @@ function signed(payload) {
   return data + '.' + signature
 }
 
+const originalFetch = globalThis.fetch
 globalThis.fetch = async (input, init) => {
   const url = new URL(input)
   const mode = settings()
+  if (url.origin === product) {
+    if (mode.siteDown) return reply({}, 503)
+    const { default: site } = await import('../website/google.mjs')
+    return site.fetch(new Request(url, init), bindings)
+  }
+  if (!dir && url.hostname === '127.0.0.1') return originalFetch(input, init)
   if (url.href === 'https://www.googleapis.com/oauth2/v3/certs')
     return reply({
       keys: [{ ...keys.publicKey.export({ format: 'jwk' }), kid: 'mock', alg: 'RS256', use: 'sig' }]
     })
   if (url.href === 'https://oauth2.googleapis.com/token') {
     const params = init.body
+    const web = params.get('client_id') === 'mock-web'
     if (
-      params.get('client_secret') !== 'mock-client-secret' ||
-      params.get('client_id') !== process.env.GOOGLE_CLIENT_ID
+      params.get('client_secret') !== (web ? 'mock-web-secret' : 'mock-client-secret') ||
+      (!web && params.get('client_id') !== process.env.GOOGLE_CLIENT_ID)
     )
       return reply({}, 400)
     if (params.has('code')) {
@@ -69,6 +84,8 @@ globalThis.fetch = async (input, init) => {
       return grant(params.get('code'), params.get('code_verifier'))
     }
     const refresh = params.get('refresh_token')
+    if (refresh.endsWith('-web') && !web) return reply({}, 400)
+    if (web) log('web-renewal')
     if (mode.delayRefresh) {
       log('delayed-renewal')
       await sleep(350)
@@ -93,7 +110,9 @@ globalThis.fetch = async (input, init) => {
       access_token: 'marker-access-' + sub,
       refresh_token: 'marker-rotated-' + sub,
       expires_in: 3600,
-      scope: mode.widerGrant ? scope + ' https://www.googleapis.com/auth/calendar.events' : scope
+      scope:
+        mode.refreshScope ??
+        (mode.widerGrant ? scope + ' https://www.googleapis.com/auth/calendar.events' : scope)
     })
   }
   if (

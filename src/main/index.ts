@@ -12,6 +12,7 @@ import { openDb } from './db/db'
 import { getEvent, listProgramEvents } from './db/events'
 import { getSettings } from './db/settings'
 import { syncGoogle } from './google-session'
+import { DesktopLogins } from './desktop-logins'
 import {
   askApproval,
   askingUser,
@@ -264,11 +265,15 @@ if (!app.requestSingleInstanceLock()) {
         showSignInNotice(account)
       }
     })
+    const login = new DesktopLogins(db, scheduler)
     api = createApi(
       db,
       scheduler,
       reminders,
-      showSignedOut,
+      (googleId) => {
+        if (googleId !== undefined) login.removed(googleId)
+        showSignedOut()
+      },
       showEvent,
       {
         version: downloadedUpdate,
@@ -280,6 +285,7 @@ if (!app.requestSingleInstanceLock()) {
     registerApi(api, devUrl)
     agent = startAgent({
       api,
+      login,
       dir: app.getPath('userData'),
       cli,
       version: app.getVersion(),

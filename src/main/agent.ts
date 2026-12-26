@@ -92,11 +92,15 @@ interface Method {
   // Changes calendars, or presses things on screen: Full access only.
   write: boolean
   // access: the agent's effective access.
-  run(body: Record<string, unknown>, access: AgentAccess): Promise<unknown>
+  run(body: Record<string, unknown>, access: AgentAccess, caller: string): Promise<unknown>
 }
 
 export interface AgentOptions {
   api: Api
+  login?: {
+    call(method: string, caller: string, body: Record<string, unknown>): Promise<object>
+    cancel(caller?: string): void
+  }
   // userData: the access, address and log files.
   dir: string
   // Path of resources/busy-peasy.mjs, written into agent-api.json.
@@ -196,6 +200,11 @@ export function withLocalTimes(value: unknown): unknown {
 
 function methods(o: AgentOptions): Record<string, Method> {
   const { api } = o
+  const login = (name: string): Method['run'] => async (body, _, caller) => {
+    if (!o.login) throw new Error('Sign-in is not configured.')
+    return o.login.call(name, caller, body)
+  }
+  const requestId: Param = { type: 'string', about: 'ID from startSignIn.' }
   const id = (about: string): Param => ({ type: 'integer', about })
   const notify: Param = { type: 'boolean', about: 'false: guests get no email (Google only; Outlook always emails them).', optional: true }
   const scope: Param = {
@@ -360,6 +369,17 @@ function methods(o: AgentOptions): Record<string, Method> {
       run: (b) => o.command('search', { text: b.text })
     },
     openSettings: { about: 'Opens the Settings dialog.', params: {}, write: false, run: (_, access) => o.command('openSettings', {}, access === 'full') },
+    startSignIn: {
+      about: 'Start a Google login on this PC. Share only the returned link. Poll getSignIn.',
+      params: {
+        via: { type: 'string', about: 'local, private (Tailscale), public or ssh.' },
+        provider: { type: 'string', about: 'google for Add.', optional: true },
+        accountId: { ...id('Google account to reconnect.'), optional: true }
+      },
+      write: true, run: login('startSignIn')
+    },
+    getSignIn: { about: 'Done means saved. Check sync separately.', params: { requestId }, write: true, run: login('getSignIn') },
+    cancelSignIn: { about: 'Cancel your pending login.', params: { requestId }, write: true, run: login('cancelSignIn') },
     addAccount: {
       about:
         'Starts sign-in without the Add account dialog. The user signs in with Google in the browser or Microsoft 365 ' +
@@ -635,6 +655,7 @@ export function startAgent(o: AgentOptions): {
   // The list in memory has changed already, and that protects at once; the file follows. A prompt still open for this
   // agent closes.
   const changed = (id: string): void => {
+    o.login?.cancel(id)
     const queued = toAsk.findIndex((a) => a.id === id)
     if (queued >= 0) toAsk.splice(queued, 1)
     void save()
@@ -818,10 +839,11 @@ export function startAgent(o: AgentOptions): {
     const running = Promise.resolve().then(() => {
       // Once more, first thing before the run: another request may have opened a prompt since the check above.
       if ((asking || o.askingUser()) && PAGE_INPUT.has(name)) throw new Error(ASKING)
-      return method.run(body, effective)
+      if (refused()) throw new Error('Access changed.')
+      return method.run(body, effective, agent.id)
     })
     if (method.write) o.track(running)
-    const logLine = { agent: agent.name, agentId: agent.id, method: name, body }
+    const logLine = { agent: agent.name, agentId: agent.id, method: name, body: name.endsWith('SignIn') ? {} : body }
     try {
       const result = await running
       if (method.write) log(logLine)
@@ -846,6 +868,7 @@ export function startAgent(o: AgentOptions): {
 
   // Also ends open connections, so a request whose body is still coming cannot run after Off. An open prompt closes.
   const stop = (): void => {
+    o.login?.cancel()
     server?.closeAllConnections()
     server?.close()
     server = null
@@ -861,6 +884,7 @@ export function startAgent(o: AgentOptions): {
   return {
     access: () => access,
     setAccess(next) {
+      if (next !== 'full') o.login?.cancel()
       access = next
       writeFileSync(join(o.dir, ACCESS_FILE), JSON.stringify({ access }))
       if (access === 'off') stop()
