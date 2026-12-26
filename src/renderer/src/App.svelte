@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
   import type {
     Account,
     Answer,
@@ -158,7 +159,11 @@
   let toast = $state<Toast | null>(null)
   // An error shows in place of the toast, with the toast's Undo. A newer toast replaces it only after the user can have
   // seen it. of: the event it is about, or the Settings dialog. seen: a click or key came in the page, with no form or dialog open.
-  let failed = $state<{ text: string; of: number | 'settings' | 'delete' | null; seen: boolean } | null>(null)
+  let failed = $state<{
+    text: string
+    of: number | 'settings' | 'delete' | null
+    seen: boolean
+  } | null>(null)
   const message = $derived.by(() => {
     if (failed?.of !== 'delete' || !toast) return failed ?? toast
     const other = pendingDelete ? ` "${pendingDelete.event.title || '(No title)'}"` : ''
@@ -723,7 +728,10 @@
 
   function openEvent(event: CalendarEvent, element: HTMLElement): void {
     if (event.id < 0) return
-    selected = { event: loaded.find((e) => e.id === event.id) ?? event, anchor: element.getBoundingClientRect() }
+    selected = {
+      event: loaded.find((e) => e.id === event.id) ?? event,
+      anchor: element.getBoundingClientRect()
+    }
   }
 
   // No menu for the new-event placeholder, view-only calendars, signed-out accounts, or an event being saved
@@ -813,24 +821,37 @@
 
   // Only the latest drop on each event can write, even if a failed read leaves no question to ask.
   // Retries share the first answer. A fresh drop after that gets its own answer, even at the same time.
-  const pending = new Map<number, { key: string; card: typeof selected; menuDelete: boolean }>()
+  const pending = new SvelteMap<number, { key: string; card: object | null; menuDelete: boolean }>()
   function cancelPending(event: CalendarEvent): void {
     if (pending.get(event.id)?.menuDelete) {
-      failed = { text: `Delete cancelled for "${event.title || '(No title)'}".`, of: 'delete', seen: false }
+      failed = {
+        text: `Delete cancelled for "${event.title || '(No title)'}".`,
+        of: 'delete',
+        seen: false
+      }
     }
     pending.delete(event.id)
   }
 
-  async function askScope(event: CalendarEvent, times: Times | null, chosen?: Scope): Promise<void> {
+  async function askScope(
+    event: CalendarEvent,
+    times: Times | null,
+    chosen?: Scope
+  ): Promise<void> {
     const key = JSON.stringify([event.id, times])
     const previous = pending.get(event.id)
     // Delete on a reopened card is a new request. An answer for the old card cannot end it.
     const action =
-      previous?.key === key && previous.card === selected ? previous : { key, card: selected, menuDelete: !times && !selected }
+      previous?.key === key && previous.card === selected
+        ? previous
+        : { key, card: selected, menuDelete: !times && !selected }
     if (previous && previous.key !== key) cancelPending(event)
     pending.set(event.id, action)
     const stillWaits = waiting(action)
-    const series = !chosen && ownSeries(event) && !event.cancelled ? await window.api.getSeries(event.id).catch(() => null) : null
+    const series =
+      !chosen && ownSeries(event) && !event.cancelled
+        ? await window.api.getSeries(event.id).catch(() => null)
+        : null
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = chosen ? [chosen] : choicesFor(series, event, times ?? event, { outlook })
     const guests = !event.cancelled && (await hasGuestsToTell(event))
@@ -1371,7 +1392,13 @@
     {defaultReminders}
     series={open.series}
     onsave={(input, options) =>
-      saveFrom(open, input.title, open.eventId === null ? create(input, options.notify) : update(open.eventId, open.initial, input, options))}
+      saveFrom(
+        open,
+        input.title,
+        open.eventId === null
+          ? create(input, options.notify)
+          : update(open.eventId, open.initial, input, options)
+      )}
     onclose={() => (dialog = null)}
   />
 {/if}

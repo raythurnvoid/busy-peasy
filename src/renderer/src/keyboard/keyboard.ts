@@ -1628,7 +1628,10 @@ describe('an answer that comes late', () => {
 
   it('an agent cannot scroll the grid during a move', async () => {
     await dragDown('Dentist', 60, async () => {
-      await read((event) => Promise.resolve(window.agent('openEvent', { event })).catch(() => null), callHome)
+      await read(
+        (event) => Promise.resolve(window.agent('openEvent', { event })).catch(() => null),
+        callHome
+      )
       await nextFrame()
     })
     await nextFrame()
@@ -1662,7 +1665,7 @@ describe('an answer that comes late', () => {
     ])
   })
 
-  it.each(['move', 'delete'])('a menu Delete cancelled by another %s says which event stayed', async (act) => {
+  it.each(['move', 'delete'])('a menu Delete cancelled by %s names the event', async (act) => {
     await wait('getSeries')
     await deleteFromMenu()
     if (act === 'move') await dragDown('Dentist', 60)
@@ -1672,9 +1675,10 @@ describe('an answer that comes late', () => {
     }
     await answer()
     expect(await windows()).toEqual([])
-    expect(await read(() => document.querySelector('.toast')?.textContent)).toContain('Delete cancelled for "Weekly plan"')
+    const message = await read(() => document.querySelector('.toast')?.textContent)
+    expect(message).toContain('Delete cancelled for "Weekly plan"')
     if (act === 'delete') {
-      expect(await read(() => document.querySelector('.toast')?.textContent)).toContain('Dentist')
+      expect(message).toContain('Dentist')
       await click('.toast button', 'Undo')
       await expect.poll(() => count('main [data-id="6"]')).toBe(1)
     }
@@ -1696,14 +1700,15 @@ describe('an answer that comes late', () => {
     expect(await count('.toast')).toBe(0)
   })
 
-  it.each(['drag', 'menu Delete'])('a new event drawn during a pending %s gets the typed title', async (act) => {
+  it.each(['drag', 'menu Delete'])('a new event drawn during %s keeps its title', async (act) => {
     await wait('getSeries')
     if (act === 'drag') await dragDown('Weekly plan', 60)
     else await deleteFromMenu()
     await dragDown(FREE_TIME, 48, () => answer())
     await nextFrame()
     await press(...'Lunch')
-    expect(await read(() => document.querySelector<HTMLInputElement>('[aria-label=Title]')?.value)).toBe('Lunch')
+    const title = await read(() => document.querySelector<HTMLInputElement>('[aria-label=Title]')?.value)
+    expect(title).toBe('Lunch')
     expect(await windows()).toEqual(['New event'])
     expect(await saves()).toBe(0)
   })
