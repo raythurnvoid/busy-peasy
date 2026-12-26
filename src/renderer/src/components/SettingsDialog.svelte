@@ -58,7 +58,7 @@
   let saveButton: HTMLButtonElement
   let error = $state('')
   let update = $state<UpdateCheck>()
-  let checkButton: HTMLButtonElement
+  let checkButton: HTMLButtonElement | undefined = $state()
   let updateMessage: HTMLParagraphElement
   let checking = $state(false)
   let restarting = $state(false)
