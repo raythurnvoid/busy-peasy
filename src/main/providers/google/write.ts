@@ -271,9 +271,20 @@ async function recurrenceOf(
 
 // A reply or a different order is safe to retry. An incomplete list is not.
 function sameGuests(master: GoogleEvent, latest: GoogleEvent): boolean {
-  if (latest.attendeesOmitted || !latest.organizer?.self || latest.status === 'cancelled') return false
+  if (latest.attendeesOmitted || !latest.organizer?.self || latest.status === 'cancelled')
+    return false
   const guests = (e: GoogleEvent): string =>
-    JSON.stringify((e.attendees ?? []).map((a) => [a.email?.toLowerCase() || a.displayName, !!a.optional, !!a.resource, !!a.organizer, !!a.self]).sort())
+    JSON.stringify(
+      (e.attendees ?? [])
+        .map((a) => [
+          a.email?.toLowerCase() || a.displayName,
+          !!a.optional,
+          !!a.resource,
+          !!a.organizer,
+          !!a.self
+        ])
+        .sort()
+    )
   return guests(latest) === guests(master)
 }
 
@@ -469,13 +480,15 @@ export async function deleteGoogleSeries(
 
 // notify false: guests get no cancellation.
 export async function deleteGoogleEvent(deps: GoogleDeps, calendarRemoteId: string, record: EventRecord, notify?: boolean): Promise<void> {
+  const url = eventUrl(calendarRemoteId, record.remoteId, sendUpdates(record, { notify }))
   try {
-    await googleRequest(deps, eventUrl(calendarRemoteId, record.remoteId, sendUpdates(record, { notify })), {
+    await googleRequest(deps, url, {
       method: 'DELETE',
       headers: record.version ? { 'If-Match': record.version } : {}
     })
   } catch (error) {
-    if (error instanceof GoogleHttpError && error.status === 412) throw new Error(EVENT_CHANGED, { cause: error })
+    if (error instanceof GoogleHttpError && error.status === 412)
+      throw new Error(EVENT_CHANGED, { cause: error })
     // Already gone counts as done.
     if (!(error instanceof GoogleHttpError) || (error.status !== 404 && error.status !== 410)) throw error
   }

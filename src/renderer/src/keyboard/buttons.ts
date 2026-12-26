@@ -885,40 +885,43 @@ describe('buttons', () => {
     expect(await count('.toast')).toBe(0)
   })
 
-  it.each(['Check for updates', 'Restart to update'])('%s keeps keyboard focus and runs once', async (name) => {
-    await open()
-    if (name === 'Restart to update') await read(() => window.updateReady!('1.0.1'))
-    await click('button', 'Settings')
-    const button = '.update-row button'
-    await expect.poll(() => count(button)).toBe(1)
-    await read(() => {
-      // Make each manual attempt wait like a save.
-      window.api.checkForUpdates = window.api.saveSettings as never
-      window.api.installUpdate = window.api.saveSettings as never
-      document.querySelector<HTMLElement>('.update-row button')!.focus()
-    })
-    await press('Shift+Tab', 'Tab')
-    expect(await focus()).toBe(name)
-    await press('Enter')
-    await expect.poll(saves).toBe(1)
-    await nextFrame()
-    expect(await count(button + ':focus-visible')).toBe(1)
-    expect(await count(button + '[aria-disabled=true]')).toBe(1)
-    await press('Enter', ' ')
-    await read(() => window.saves[0].fail())
-    await nextFrame()
-    expect(await count(button + ':focus-visible')).toBe(1)
-    expect(await saves()).toBe(1)
-    await press('Enter')
-    await expect.poll(saves).toBe(2)
-    await click(button)
-    await press('Tab')
-    const next = await focus()
-    await read(() => window.saves[1].fail())
-    await nextFrame()
-    expect(await focus()).toBe(next)
-    expect(await saves()).toBe(2)
-  })
+  it.each(['Check for updates', 'Restart to update'])(
+    '%s keeps keyboard focus and runs once',
+    async (name) => {
+      await open()
+      if (name === 'Restart to update') await read(() => window.updateReady!('1.0.1'))
+      await click('button', 'Settings')
+      const button = '.update-row button'
+      await expect.poll(() => count(button)).toBe(1)
+      await read(() => {
+        // Make each manual attempt wait like a save.
+        window.api.checkForUpdates = window.api.saveSettings as never
+        window.api.installUpdate = window.api.saveSettings as never
+        document.querySelector<HTMLElement>('.update-row button')!.focus()
+      })
+      await press('Shift+Tab', 'Tab')
+      expect(await focus()).toBe(name)
+      await press('Enter')
+      await expect.poll(saves).toBe(1)
+      await nextFrame()
+      expect(await count(button + ':focus-visible')).toBe(1)
+      expect(await count(button + '[aria-disabled=true]')).toBe(1)
+      await press('Enter', ' ')
+      await read(() => window.saves[0].fail())
+      await nextFrame()
+      expect(await count(button + ':focus-visible')).toBe(1)
+      expect(await saves()).toBe(1)
+      await press('Enter')
+      await expect.poll(saves).toBe(2)
+      await click(button)
+      await press('Tab')
+      const next = await focus()
+      await read(() => window.saves[1].fail())
+      await nextFrame()
+      expect(await focus()).toBe(next)
+      expect(await saves()).toBe(2)
+    }
+  )
 
   it('a restart that fails after Settings were closed shows a message', async () => {
     await open()

@@ -564,7 +564,9 @@ describe('selects of the event dialog', () => {
     await expect.poll(() => count('dialog[open]')).toBe(2)
     const [number, unit] = await read(() =>
       ['Weeks to repeat', 'Frequency'].map((label) => {
-        const { y, height } = document.querySelector(`[aria-label="${label}"]`)!.getBoundingClientRect()
+        const { y, height } = document
+          .querySelector(`[aria-label="${label}"]`)!
+          .getBoundingClientRect()
         return y + height / 2
       })
     )

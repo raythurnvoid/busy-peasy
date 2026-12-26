@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { EventInput } from '../../../shared/api'
+import type { EventInput, Series } from '../../../shared/api'
 import type { EventRecord } from '../../db/events'
 import { ConflictError, type EventChange } from '../write'
 import { GOOGLE_BASE, GoogleAuthError, type GoogleDeps } from './client'
@@ -399,19 +399,24 @@ describe('google series writes', () => {
   const times = (date: string, time = '10:00', end = '10:30'): EventInput => ({ ...input, start: at(date, time), end: at(date, end) })
   const cancelled = { items: [{ status: 'cancelled', originalStartTime: { dateTime: '2027-01-05T10:00:00Z' } }] }
   // Google as it is now: the event, the series, its deleted events, and the answers to writes.
-  const google = (extra: (c: Call) => unknown = () => undefined) => (c: Call): unknown => {
-    const answer = extra(c)
-    if (c.method === 'GET' && c.path === `${EVENTS}/s1`) {
-      const fields = c.query.get('fields')?.split(',')
-      const series = answer ?? master
-      return fields ? Object.fromEntries(Object.entries(series).filter(([key]) => fields.includes(key))) : series
+  const google =
+    (extra: (c: Call) => unknown = () => undefined) =>
+    (c: Call): unknown => {
+      const answer = extra(c)
+      if (c.method === 'GET' && c.path === `${EVENTS}/s1`) {
+        const fields = c.query.get('fields')?.split(',')
+        const series = answer ?? master
+        return fields
+          ? Object.fromEntries(Object.entries(series).filter(([key]) => fields.includes(key)))
+          : series
+      }
+      if (answer !== undefined) return answer
+      if (c.path.endsWith('/instances')) return cancelled
+      if (c.method === 'GET')
+        return instance(c.path.slice(-16, -8).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))
+      if (c.method === 'DELETE') return new Response(null, { status: 204 })
+      return { ...master, ...c.body, id: (c.body?.id as string) ?? 's1' }
     }
-    if (answer !== undefined) return answer
-    if (c.path.endsWith('/instances')) return cancelled
-    if (c.method === 'GET') return instance(c.path.slice(-16, -8).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))
-    if (c.method === 'DELETE') return new Response(null, { status: 204 })
-    return { ...master, ...c.body, id: (c.body?.id as string) ?? 's1' }
-  }
   const writes = (): string[] => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path.slice(EVENTS.length) || '/'}`)
   const END = at('2027-12-01')
 
@@ -460,7 +465,11 @@ describe('google series writes', () => {
 
   it('tries all events once more after a 412 only when the times and rule it planned with are the same', async () => {
     let tries = 0
-    const fresh: GoogleEvent = { ...master, etag: '"m2"', attendees: [{ ...attendees[1], responseStatus: 'accepted' }, attendees[0]] }
+    const fresh: GoogleEvent = {
+      ...master,
+      etag: '"m2"',
+      attendees: [{ ...attendees[1], responseStatus: 'accepted' }, attendees[0]]
+    }
     route = google((c) => {
       if (c.method === 'PATCH' && tries++ === 0) return new Response('{}', { status: 412 })
       if (c.method === 'GET' && c.path === `${EVENTS}/s1` && tries > 0) return fresh
@@ -707,49 +716,78 @@ describe('google series writes', () => {
   })
 
   const occurrence = instance('2026-12-15')
-  const readSeries = () => getGoogleSeries(deps, 'me@gmail.com', 's1', true)
+  const readSeries = (): Promise<Series> => getGoogleSeries(deps, 'me@gmail.com', 's1', true)
 
   it('changes and cancels just the selected occurrence with its own version and mail choice', async () => {
     route = google()
-    await updateGoogleEvent(deps, 'me@gmail.com', toRecord(occurrence), { title: 'Daily', notify: false }, true)
+    await updateGoogleEvent(
+      deps,
+      'me@gmail.com',
+      toRecord(occurrence),
+      { title: 'Daily', notify: false },
+      true
+    )
     await deleteGoogleEvent(deps, 'me@gmail.com', toRecord(occurrence), true)
     expect(writes()).toEqual([`PATCH /${occurrence.id}`, `DELETE /${occurrence.id}`])
     expect(calls[0].body).toEqual({ summary: 'Daily' })
-    expect(calls.map((c) => [c.headers['If-Match'], c.query.get('sendUpdates')])).toEqual([['"i1"', 'none'], ['"i1"', 'all']])
+    expect(calls.map((c) => [c.headers['If-Match'], c.query.get('sendUpdates')])).toEqual([
+      ['"i1"', 'none'],
+      ['"i1"', 'all']
+    ])
   })
 
-  it.each([true, false])('uses the series guests after replies and reordering from a guest-free occurrence, send %s (R2-S9)', async (notify) => {
-    const alone = { ...occurrence, attendees: undefined }
-    const bob = { email: 'bob@x.com', responseStatus: 'accepted' }
-    const series = { ...master, attendees: [...attendees, bob] }
-    route = google((c) => c.path === `${EVENTS}/s1` ? series : undefined)
-    const { guestKey, first, repeat } = await readSeries()
-    expect(calls[0].query.get('fields')).toBe('start,end,recurrence,attendees,attendeesOmitted')
-    expect(guestKey).toBeTruthy()
-    expect(first).toBe(at('2026-12-01'))
-    expect(repeat).toMatchObject({ freq: 'weekly', count: 6 })
-    const latest = [bob, attendees[0], { ...attendees[1], responseStatus: 'declined' }]
-    route = google((c) => {
-      if (c.method !== 'GET') return
-      if (c.path === `${EVENTS}/${alone.id}`) return alone
-      if (c.path === `${EVENTS}/s1`) return { ...master, attendees: latest, etag: '"m2"' }
-    })
-    const change = { title: 'Daily', notify }
-    await updateGoogleSeries(deps, 'me@gmail.com', toRecord(alone), change, 'series', 'x', END, guestKey)
-    expect(writes()).toEqual(['PATCH /s1'])
-    expect(calls.at(-1)!.body).toEqual({ summary: 'Daily' })
-    await updateGoogleSeries(deps, 'me@gmail.com', toRecord(alone), change, 'following', 'n1', END, guestKey)
-    await deleteGoogleSeries(deps, 'me@gmail.com', toRecord(alone), 'following', notify, guestKey)
-    await deleteGoogleSeries(deps, 'me@gmail.com', toRecord(alone), 'series', notify, guestKey)
-    expect(writes()).toEqual(['PATCH /s1', 'POST /', 'PATCH /s1', 'PATCH /s1', 'DELETE /s1'])
-    const written = calls.filter((c) => c.method !== 'GET')
-    expect(written[1].body).toMatchObject({ id: 'n1', summary: 'Daily', attendees: latest })
-    expect(written[2].body).toEqual(written[3].body)
-    for (const c of written) {
-      expect(c.query.get('sendUpdates')).toBe(notify ? 'all' : 'none')
-      if (c.method !== 'POST') expect(c.headers['If-Match']).toBe('"m2"')
+  it.each([true, false])(
+    'uses the series guests after replies and reordering from a guest-free occurrence, send %s (R2-S9)',
+    async (notify) => {
+      const alone = { ...occurrence, attendees: undefined }
+      const bob = { email: 'bob@x.com', responseStatus: 'accepted' }
+      const series = { ...master, attendees: [...attendees, bob] }
+      route = google((c) => (c.path === `${EVENTS}/s1` ? series : undefined))
+      const { guestKey, first, repeat } = await readSeries()
+      expect(guestKey).toBeTruthy()
+      expect(calls[0].query.get('fields')?.split(',').sort()).toEqual([
+        'attendees',
+        'attendeesOmitted',
+        'end',
+        'recurrence',
+        'start'
+      ])
+      expect(first).toBe(at('2026-12-01'))
+      expect(repeat).toMatchObject({ freq: 'weekly', count: 6 })
+      const latest = [bob, attendees[0], { ...attendees[1], responseStatus: 'declined' }]
+      route = google((c) => {
+        if (c.method !== 'GET') return undefined
+        if (c.path === `${EVENTS}/${alone.id}`) return alone
+        if (c.path === `${EVENTS}/s1`) return { ...master, attendees: latest, etag: '"m2"' }
+        return undefined
+      })
+      const change = { title: 'Daily', notify }
+      const record = toRecord(alone)
+      await updateGoogleSeries(deps, 'me@gmail.com', record, change, 'series', 'x', END, guestKey)
+      expect(writes()).toEqual(['PATCH /s1'])
+      expect(calls.at(-1)!.body).toEqual({ summary: 'Daily' })
+      await updateGoogleSeries(
+        deps,
+        'me@gmail.com',
+        record,
+        change,
+        'following',
+        'n1',
+        END,
+        guestKey
+      )
+      await deleteGoogleSeries(deps, 'me@gmail.com', record, 'following', notify, guestKey)
+      await deleteGoogleSeries(deps, 'me@gmail.com', record, 'series', notify, guestKey)
+      expect(writes()).toEqual(['PATCH /s1', 'POST /', 'PATCH /s1', 'PATCH /s1', 'DELETE /s1'])
+      const written = calls.filter((c) => c.method !== 'GET')
+      expect(written[1].body).toMatchObject({ id: 'n1', summary: 'Daily', attendees: latest })
+      expect(written[2].body).toEqual(written[3].body)
+      for (const c of written) {
+        expect(c.query.get('sendUpdates')).toBe(notify ? 'all' : 'none')
+        if (c.method !== 'POST') expect(c.headers['If-Match']).toBe('"m2"')
+      }
     }
-  })
+  )
 
   it('distinguishes no attendees from an incomplete list on the partial series read', async () => {
     route = google(() => ({ ...master, attendees: undefined }))
@@ -759,27 +797,47 @@ describe('google series writes', () => {
     expect(writes()).toEqual([])
   })
 
-  it.each(['series', 'following'] as const)('stops %s edits and cancellations when one guest is replaced or the list is incomplete', async (scope) => {
-    route = google()
-    const { guestKey } = await readSeries()
-    const record = toRecord(occurrence)
-    for (const [series, message] of [
-      [{ ...master, attendees: [attendees[0], { email: 'new@example.com' }] }, 'changed'],
-      [{ ...master, attendeesOmitted: true }, 'Could not check the guests']
-    ] as const) {
-      route = google((c) => c.path === `${EVENTS}/s1` ? series : undefined)
-      await expect(
-        updateGoogleSeries(deps, 'me@gmail.com', record, { title: 'Edited' }, scope, 'n1', END, guestKey)
-      ).rejects.toThrow(message)
-      await expect(deleteGoogleSeries(deps, 'me@gmail.com', record, scope, true, guestKey)).rejects.toThrow(message)
-      expect(writes()).toEqual([])
+  it.each(['series', 'following'] as const)(
+    'stops %s edits and cancellations when one guest is replaced or the list is incomplete',
+    async (scope) => {
+      route = google()
+      const { guestKey } = await readSeries()
+      const record = toRecord(occurrence)
+      for (const [series, message] of [
+        [{ ...master, attendees: [attendees[0], { email: 'new@example.com' }] }, 'changed'],
+        [{ ...master, attendeesOmitted: true }, 'Could not check the guests']
+      ] as const) {
+        route = google((c) => (c.path === `${EVENTS}/s1` ? series : undefined))
+        await expect(
+          updateGoogleSeries(
+            deps,
+            'me@gmail.com',
+            record,
+            { title: 'Edited' },
+            scope,
+            'n1',
+            END,
+            guestKey
+          )
+        ).rejects.toThrow(message)
+        await expect(
+          deleteGoogleSeries(deps, 'me@gmail.com', record, scope, true, guestKey)
+        ).rejects.toThrow(message)
+        expect(writes()).toEqual([])
+      }
     }
-  })
+  )
 
   it('stops a cancellation if the series changes between checking guests and deleting', async () => {
-    route = google((c) => c.method === 'DELETE' && c.headers['If-Match'] === '"m1"' ? new Response('{}', { status: 412 }) : undefined)
+    route = google((c) =>
+      c.method === 'DELETE' && c.headers['If-Match'] === '"m1"'
+        ? new Response('{}', { status: 412 })
+        : undefined
+    )
     const { guestKey } = await readSeries()
-    await expect(deleteGoogleSeries(deps, 'me@gmail.com', toRecord(occurrence), 'series', true, guestKey)).rejects.toThrow('changed')
+    await expect(
+      deleteGoogleSeries(deps, 'me@gmail.com', toRecord(occurrence), 'series', true, guestKey)
+    ).rejects.toThrow('changed')
     expect(writes()).toEqual(['DELETE /s1'])
   })
 
