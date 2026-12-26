@@ -643,6 +643,8 @@ describe('google series writes', () => {
     expect(writes()).toEqual(['POST /', 'POST /'])
   })
 
+  const occurrence = instance('2026-12-15')
+
   it.each(['series', 'following'])('protects a concurrent edit on a %s retry', async (scope) => {
     const changed = scope === 'series' ? { summary: 'Other title' } : { location: 'New room' }
     let patches = 0
@@ -650,20 +652,42 @@ describe('google series writes', () => {
       if (c.method === 'PATCH' && patches++ === 0) return new Response('{}', { status: 412 })
       if (c.method === 'GET' && c.path === `${EVENTS}/s1` && patches)
         return { ...master, ...changed, etag: '"m2"' }
+      if (c.method === 'GET' && c.path === `${EVENTS}/${occurrence.id}` && patches)
+        return { ...occurrence, summary: 'Updated Tuesday', etag: '"i2"' }
       return undefined
     })
     if (scope === 'series') {
-      const record = toRecord(instance('2026-12-15'))
+      const record = toRecord(occurrence)
       const change = { title: 'Daily' }
-      await expect(
-        updateGoogleSeries(deps, 'me@gmail.com', record, change, scope, 'x', END)
-      ).rejects.toThrow(ConflictError)
+      const write = updateGoogleSeries(deps, 'me@gmail.com', record, change, scope, 'x', END)
+      await expect(write).rejects.toThrow(ConflictError)
+      await expect(write).rejects.toMatchObject({
+        latest: { remoteId: occurrence.id, title: 'Updated Tuesday', version: '"i2"' }
+      })
       expect(writes()).toEqual(['PATCH /s1'])
     } else {
       await expect(split()).rejects.toThrow('Could not change this and following events.')
       expect(writes()).toEqual(['POST /', 'PATCH /s1', 'DELETE /n1'])
       expect(calls.at(-1)!.headers['If-Match']).toBe('"n1"')
     }
+  })
+
+  it.each([401, 404])('stops if the conflict read returns %i', async (status) => {
+    let patches = 0
+    route = google((c) => {
+      if (c.method === 'PATCH' && patches++ === 0) return new Response('{}', { status: 412 })
+      if (!patches) return undefined
+      if (c.path === `${EVENTS}/s1`) return { ...master, summary: 'Other title', etag: '"m2"' }
+      if (c.path === `${EVENTS}/${occurrence.id}`) return new Response('{}', { status })
+      return undefined
+    })
+    const record = toRecord(occurrence)
+    const change = { title: 'Daily' }
+    await expect(
+      updateGoogleSeries(deps, 'me@gmail.com', record, change, 'series', 'x', END)
+    ).rejects.toThrow('This event changed. Please check it and try again.')
+    expect(calls.at(-1)).toMatchObject({ method: 'GET', path: `${EVENTS}/${occurrence.id}` })
+    expect(writes()).toEqual(['PATCH /s1'])
   })
 
   it('ends the old series once more after a 412 only when the guests and times it copied are the same', async () => {
@@ -816,7 +840,6 @@ describe('google series writes', () => {
     expect(calls.find((c) => c.method === 'POST')!.body!.recurrence).toEqual(['RRULE:FREQ=MONTHLY;BYDAY=2WE'])
   })
 
-  const occurrence = instance('2026-12-15')
   const readSeries = (): Promise<Series> => getGoogleSeries(deps, 'me@gmail.com', 's1', true)
 
   it('changes and cancels just the selected occurrence with its own version and mail choice', async () => {

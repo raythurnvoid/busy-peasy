@@ -370,7 +370,7 @@ export async function updateGoogleSeries(
         if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
         const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
         const out = body(edits, latest)
-        if (!canRetry(master, latest, Object.keys(out))) throw new ConflictError(instance)
+        if (!canRetry(master, latest, Object.keys(out))) throw error
         return await patch(latest, out)
       }
     }
@@ -385,7 +385,14 @@ export async function updateGoogleSeries(
     if (!(error instanceof GoogleHttpError)) throw error
     if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
     if (error.status !== 412) throw error
-    throw new ConflictError(toRecord(await googleRequest<GoogleEvent>(deps, url(record.remoteId))))
+    let latest: EventRecord
+    try {
+      latest = toRecord(await googleRequest<GoogleEvent>(deps, url(record.remoteId)))
+    } catch (cause) {
+      // A token retry here would run the whole edit again.
+      throw new Error(EVENT_CHANGED, { cause })
+    }
+    throw new ConflictError(latest)
   }
 }
 
