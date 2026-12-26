@@ -1,4 +1,3 @@
-import { svelte } from '@sveltejs/vite-plugin-svelte'
 import electron from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
@@ -6,8 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { build } from 'vite'
-import { expect } from 'vitest'
+import { expect, inject } from 'vitest'
 
 // Real keys and a real mouse for the tests, in a hidden Electron window (electron.mjs).
 
@@ -16,14 +14,6 @@ let child: ChildProcess
 
 export async function start(): Promise<void> {
   folder = await mkdtemp(join(tmpdir(), 'busy-peasy-keyboard-'))
-  await build({
-    configFile: false,
-    root: import.meta.dirname,
-    base: './',
-    logLevel: 'error',
-    plugins: [svelte({ configFile: join(process.cwd(), 'svelte.config.mjs') })],
-    build: { outDir: join(folder, 'page'), minify: false, chunkSizeWarningLimit: Infinity }
-  })
   // In Node, the electron package gives the path of electron.exe.
   child = spawn(
     electron as unknown as string,
@@ -84,6 +74,40 @@ export async function read<T, A extends unknown[]>(
   return result.value
 }
 
+// The name of the control with the focus.
+export const focus = (): Promise<string> =>
+  read(() => {
+    const el = document.activeElement as HTMLElement
+    if (el === document.body) return 'lost'
+    return el.ariaLabel ?? (el.closest('label') ?? el).textContent!.trim()
+  })
+export const count = (selector: string): Promise<number> =>
+  read((selector) => document.querySelectorAll(selector).length, selector)
+export const saves = (): Promise<number> => read(() => window.saves.length)
+// Two pictures of the screen later: a browser takes the focus away from a disabled button only then.
+export const nextFrame = (): Promise<unknown> =>
+  read(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(0))))
+  )
+
+export const OUTSIDE = { x: 1150, y: 780 }
+export const FREE_TIME = { x: 1000, y: 640 }
+export const SMALL_FORM = '[role=dialog][aria-label="New event"]'
+
+export type Screen = {
+  messages: string[]
+  controls: {
+    ref: number
+    role: string
+    name: string
+    value?: string
+    active?: true
+    expanded?: boolean
+  }[]
+}
+export const agent = (name: string, args: Record<string, unknown>): Promise<Screen> =>
+  read((name, args) => window.agent(name, args) as Promise<Screen>, name, args)
+
 // Opens the app new, in week view. hash: another window of the app, like in main.ts.
 export async function open({
   width = 1200,
@@ -104,7 +128,7 @@ export async function open({
     ]
   })
   // The time makes each address new: a new hash alone does not load the page again.
-  const page = pathToFileURL(join(folder, 'page/index.html')).href
+  const page = pathToFileURL(inject('keyboardPage')).href
   await command('Page.navigate', { url: `${page}?${Date.now()}${hash}` })
   await find('button', 'Design review')
 }
