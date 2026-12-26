@@ -855,7 +855,9 @@
     const guests = !event.cancelled && (await hasGuestsToTell(event).catch(() => null))
     if (pending.get(event.id) !== action) return
     const scope = choices[0]
-    const askWhich = !chosen && (asksScope(choices) || (needsRule && !series))
+    // A series can load with an unreadable rule. Outlook always limits moves to one event.
+    const missingRule = needsRule && (!series || (!series.repeat && !outlook))
+    const askWhich = !chosen && (asksScope(choices) || missingRule)
     // An independent move with no question can still save after the user goes on.
     if ((!times || askWhich || guests !== false) && !stillWaits()) return cancelPending(event)
     pending.delete(event.id)

@@ -1675,6 +1675,23 @@ describe('an answer that comes late', () => {
     }
   })
 
+  it('a missing rule on a loaded series needs confirmation when crossing midnight', async () => {
+    await noGuests()
+    await read(() => {
+      // 09:00 to 10:15 UTC crosses midnight in Honolulu.
+      window.api.getSeries = async () => ({
+        repeat: null,
+        first: Date.UTC(2026, 11, 7, 9),
+        zone: 'Pacific/Honolulu'
+      })
+    })
+    await dragDown('Weekly plan', 60)
+    await expect.poll(focus).toBe('Edit recurring event')
+    expect(await count('dialog input')).toBe(1)
+    await press('Enter', 'Escape')
+    expect(await saves()).toBe(0)
+  })
+
   it('a missing rule needs explicit confirmation before guest mail', async () => {
     await read(() => {
       window.api.getSeries = async () => { throw new Error('Offline') }

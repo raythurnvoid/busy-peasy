@@ -74,7 +74,7 @@
     {#if eventTitle !== undefined}
       <p id="scope-event">{eventTitle || '(No title)'}</p>
       {#if choices.length === 1 && choices[0] === 'event'}
-        <p>Could not load the repeat rule. This change applies to this event only.</p>
+        <p>Could not read the repeat rule. This change applies to this event only.</p>
       {/if}
     {/if}
     <!-- Named by the title, so a screen reader says "Edit recurring event, grouping". -->
