@@ -928,6 +928,28 @@ describe('buttons', () => {
     expect(await count(SMALL_FORM)).toBe(1)
   })
 
+  it('a late successful save leaves the reopened event editor and its focus alone', async () => {
+    await open()
+    await press('c')
+    await expect.poll(focus).toBe('Title')
+    await press(...'lunch', 'Ctrl+s')
+    await expect.poll(saves).toBe(1)
+    await press('Escape')
+    await click('button', 'Discard')
+    await expect.poll(() => count('dialog')).toBe(0)
+    await press('c')
+    await expect.poll(focus).toBe('Title')
+    await press(...'dinner')
+    await read(() => window.saves[0].done())
+    await nextFrame()
+    expect(await focus()).toBe('Title')
+    expect(
+      await read(
+        () => document.querySelector<HTMLInputElement>('dialog[open] [aria-label=Title]')!.value
+      )
+    ).toBe('dinner')
+  })
+
   it('Save of a closed small form does not close a new one', async () => {
     await open()
     const save = async (): Promise<void> => {

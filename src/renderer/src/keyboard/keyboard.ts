@@ -1119,7 +1119,7 @@ describe('an answer that comes late', () => {
       const details = window.api.getEventDetails
       window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
     })
-  const callHome = { id: 12, start: Date.UTC(2026, 11, 24, 9), allDay: false }
+  const callHome = { id: 12, target: { key: 'story', consent: '', version: null }, start: Date.UTC(2026, 11, 24, 9), allDay: false }
   const showCallHome = (): Promise<void> => read((event) => window.show(event as never), callHome)
 
   beforeEach(async () => {
@@ -1532,6 +1532,7 @@ describe('an answer that comes late', () => {
     await showCallHome()
     await read((event) => window.show(event as never), {
       id: 13,
+      target: { key: 'story', consent: '', version: null },
       start: Date.UTC(2026, 11, 26, 19),
       allDay: false
     })
@@ -1753,6 +1754,32 @@ describe('an answer that comes late', () => {
     expect(await saves()).toBe(0)
   })
 
+  it('a guest-free occurrence still asks about the guests of the whole series', async () => {
+    await read(() => {
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
+      const rule = window.api.getSeries
+      window.api.getSeries = async (id) => ({ ...(await rule(id))!, guestKey: 'series guests' })
+      window.api.deleteEvent = async (...args) => {
+        document.title = JSON.stringify(args)
+      }
+      document.title = 'nothing sent'
+    })
+    await deleteFromMenu()
+    await expect.poll(focus).toBe('Delete recurring event')
+    await click('dialog label', 'All events')
+    await click('dialog button', 'OK')
+    await expect.poll(focus).toContain('cancellation emails')
+    await press('Enter')
+    expect(await read(() => document.title)).toBe('nothing sent')
+    await click('dialog button', 'Send')
+    await read(() => window.dispatchEvent(new Event('pagehide')))
+    expect(await read(() => JSON.parse(document.title))).toMatchObject([
+      { id: 5, seriesGuests: 'series guests' },
+      { notify: true, scope: 'series' }
+    ])
+  })
+
   it('guests added during the scope question need an answer', async () => {
     await read(() => {
       const list = window.api.listEvents
@@ -1788,7 +1815,15 @@ describe('an answer that comes late', () => {
       const list = window.api.listEvents
       window.api.listEvents = async (range) =>
         (await list(range)).map((e) =>
-          e.id === 1 ? { ...e, calendarId: 2, title: 'Other', attendeeCount: 0 } : e
+          e.id === 1
+            ? {
+                ...e,
+                target: { ...e.target, key: 'other' },
+                calendarId: 2,
+                title: 'Other',
+                attendeeCount: 0
+              }
+            : e
         )
       window.api.getEventDetails = async () => ({ guests: [] }) as never
       window.changed!({ events: true } as never)
@@ -1826,7 +1861,7 @@ describe('an answer that comes late', () => {
     await click('dialog button', 'Send')
     await read(() => window.dispatchEvent(new Event('pagehide')))
     expect(await read(() => JSON.parse(document.title))).toEqual([
-      5,
+      { id: 5, key: 'story', consent: '', version: null },
       { notify: true, scope: 'series' }
     ])
   })

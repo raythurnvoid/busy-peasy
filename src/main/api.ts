@@ -3,6 +3,7 @@ import type {
   Api,
   CalendarEvent,
   EventInput,
+  EventRef,
   EventReminder,
   GuestEdit,
   GuestInput,
@@ -78,6 +79,10 @@ const MAX_SCHEDULES = 20
 const MAX_SCHEDULE_RANGE = 62 * 24 * 3600_000
 
 // The renderer is trusted less than main: check every argument before it reaches the DB or a provider.
+function validEvent(ref: number | EventRef): boolean {
+  return Number.isSafeInteger(typeof ref === 'number' ? ref : ref?.id)
+}
+
 function check(ok: boolean): void {
   if (!ok) throw new Error('Invalid arguments')
 }
@@ -200,7 +205,7 @@ export function createApi(
   showEvent: (event: CalendarEvent | null) => void,
   update: { version(): string | null; check: Api['checkForUpdates']; install(): void },
   main: () => BrowserWindow
-): Api {
+): Api<number | EventRef> {
   let active: { target: NonNullable<SignIn>; controller: AbortController } | null = null
   const removingGoogle = new Map<number, Promise<void>>()
 
@@ -283,11 +288,11 @@ export function createApi(
       return searchEvents(db, text, Date.now(), MAX_RESULTS)
     },
     getEventDetails: async (eventId) => {
-      check(Number.isSafeInteger(eventId))
+      check(validEvent(eventId))
       return getEventDetails(db, eventId)
     },
     getSeries: async (eventId) => {
-      check(Number.isSafeInteger(eventId))
+      check(validEvent(eventId))
       return getSeries(db, eventId)
     },
     listPeople: async (accountId) => {
@@ -405,10 +410,23 @@ export function createApi(
       return event
     },
     updateEvent: async (eventId, patch, options = {}) => {
-      check(Number.isSafeInteger(eventId) && typeof patch === 'object' && patch !== null && typeof options === 'object' && options !== null)
+      check(
+        validEvent(eventId) &&
+          typeof patch === 'object' &&
+          patch !== null &&
+          typeof options === 'object' &&
+          options !== null
+      )
       const { notify } = options
       check(notify === undefined || typeof notify === 'boolean')
-      const current = getEvent(db, eventId)
+      // A partial text edit merges into the current row. A move or series decision needs its original version.
+      const current = getEvent(
+        db,
+        eventId,
+        patch.start !== undefined ||
+          patch.end !== undefined ||
+          (options.scope ?? 'event') !== 'event'
+      )
       // A sync can remove it while a drag's Undo or the send-updates question waits.
       if (current === null) throw new Error('This event no longer exists.')
       // A canceled meeting can only be removed. A sync can cancel it while the edit dialog is open, so say why.
@@ -485,10 +503,11 @@ export function createApi(
       // Google gives every event new ids after a series time change, and a split ends this one, so the rows come from the
       // sync of this account. null: the event has another id now.
       await Promise.race([synced, new Promise((resolve) => setTimeout(resolve, SERIES_WAIT_MS))])
-      return getEvent(db, eventId)
+      const saved = getEvent(db, current.id)
+      return saved?.target.key === current.target.key ? saved : null
     },
     deleteEvent: async (eventId, options = {}) => {
-      check(Number.isSafeInteger(eventId) && typeof options === 'object' && options !== null)
+      check(validEvent(eventId) && typeof options === 'object' && options !== null)
       const { notify } = options
       check(notify === undefined || typeof notify === 'boolean')
       const current = getEvent(db, eventId)
@@ -500,7 +519,10 @@ export function createApi(
       })
     },
     respondEvent: async (eventId, answer, scope) => {
-      check(Number.isSafeInteger(eventId) && (answer === 'accepted' || answer === 'declined' || answer === 'tentative'))
+      check(
+        validEvent(eventId) &&
+          (answer === 'accepted' || answer === 'declined' || answer === 'tentative')
+      )
       check(scope === 'event' || scope === 'series')
       const current = getEvent(db, eventId)
       // A sync can remove or cancel the meeting while the popover or the Undo toast is open, so say why.

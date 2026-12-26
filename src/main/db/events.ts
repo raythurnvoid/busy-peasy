@@ -1,6 +1,18 @@
-import type { CalendarEvent, EventDetails, Guest, Provider, Range, Response, SearchResult, Settings, ShowAs } from '../../shared/api'
+import { createHash } from 'node:crypto'
+import type {
+  CalendarEvent,
+  EventDetails,
+  EventRef,
+  Guest,
+  Provider,
+  Range,
+  Response,
+  SearchResult,
+  Settings,
+  ShowAs
+} from '../../shared/api'
 import { GOOGLE_COLORS, OUTLOOK_COLORS } from '../../shared/colors'
-import { isPerson } from '../../shared/events'
+import { EVENT_CHANGED, isPerson } from '../../shared/events'
 import { ALL_DAY_SLACK, allDayFireAt } from '../../shared/reminders'
 import { canonicalZone, ianaZone, isZone } from '../../shared/zones'
 import type { Db } from './db'
@@ -104,35 +116,96 @@ interface EventRow {
   web_link: string | null
 }
 
-// With the calendar's defaults and the user's own reminders, to work out the reminders that fire, and the
-// account's category colors.
-interface ShownRow extends Pick<
+// Read the identity and the state that controls invitations in the same query as the event.
+const TARGET = `e.id, e.version, e.start_utc, e.end_utc, e.all_day, e.remote_id, e.series_remote_id,
+    e.original_start, c.account_id, a.provider,
+    c.remote_id AS calendar_remote_id, e.is_organizer, e.organizer_email, e.attendees, e.attendee_count,
+    e.guests_can_modify, e.guests_can_invite_others, e.guests_can_see_other_guests, e.attendees_omitted,
+    e.response_requested, e.cancelled`
+
+type TargetRow = Pick<
   EventRow,
   | 'id'
-  | 'calendar_id'
-  | 'remote_id'
   | 'version'
-  | 'series_remote_id'
-  | 'title'
   | 'start_utc'
   | 'end_utc'
   | 'all_day'
-  | 'start_date'
-  | 'end_date'
-  | 'location'
-  | 'join_url'
-  | 'description'
-  | 'show_as'
-  | 'response'
+  | 'remote_id'
+  | 'series_remote_id'
+  | 'original_start'
   | 'is_organizer'
-  | 'guests_can_modify'
+  | 'organizer_email'
+  | 'attendees'
   | 'attendee_count'
+  | 'guests_can_modify'
+  | 'guests_can_invite_others'
+  | 'guests_can_see_other_guests'
+  | 'attendees_omitted'
+  | 'response_requested'
   | 'cancelled'
-  | 'reminders'
-  | 'color_id'
-  | 'event_label_id'
-  | 'categories'
-> {
+> & { account_id: number; calendar_remote_id: string; provider: Provider }
+
+function target(row: TargetRow): CalendarEvent['target'] {
+  const key = JSON.stringify([
+    row.provider,
+    row.account_id,
+    row.calendar_remote_id,
+    row.remote_id,
+    row.series_remote_id,
+    row.original_start
+  ])
+  // Versions can be absent or unchanged. Keep guest addresses out of the list sent to the page.
+  const consent = createHash('sha256')
+    .update(row.attendees)
+    .update(
+      JSON.stringify([
+        row.attendee_count,
+        row.is_organizer,
+        row.organizer_email,
+        row.guests_can_modify,
+        row.guests_can_invite_others,
+        row.guests_can_see_other_guests,
+        row.attendees_omitted,
+        row.response_requested,
+        row.cancelled
+      ])
+    )
+    .digest('base64')
+  // A move and its Undo also need the times, even when the provider did not change the version.
+  const version = JSON.stringify([row.version, row.start_utc, row.end_utc, row.all_day])
+  return { key, consent, version }
+}
+
+function checkTarget(ref: EventRef, current: CalendarEvent['target'], checkVersion: boolean): void {
+  if (
+    ref.key !== current.key ||
+    ref.consent !== current.consent ||
+    (checkVersion && ref.version !== current.version)
+  )
+    throw new Error(EVENT_CHANGED)
+}
+
+// With the calendar's defaults and the user's own reminders, to work out the reminders that fire, and the
+// account's category colors.
+interface ShownRow
+  extends
+    TargetRow,
+    Pick<
+      EventRow,
+      | 'calendar_id'
+      | 'title'
+      | 'start_date'
+      | 'end_date'
+      | 'location'
+      | 'join_url'
+      | 'description'
+      | 'show_as'
+      | 'response'
+      | 'reminders'
+      | 'color_id'
+      | 'event_label_id'
+      | 'categories'
+    > {
   // The color of the event's label. null: no label, or one this calendar's labels do not have.
   label_color: string | null
   default_reminders: string
@@ -142,11 +215,9 @@ interface ShownRow extends Pick<
   synced: string | null
 }
 
-// The event with what toEvent needs. Named columns: the guest list and the body can be large, and views never
-// show them (getEventDetails reads them).
-const SHOWN = `SELECT e.id, e.calendar_id, e.remote_id, e.version, e.series_remote_id, e.title, e.start_utc, e.end_utc,
-    e.all_day, e.start_date, e.end_date, e.location, e.join_url, e.description, e.show_as, e.response, e.is_organizer,
-    e.guests_can_modify, e.attendee_count, e.cancelled, e.reminders, e.color_id, e.event_label_id, e.categories,
+const SHOWN = `SELECT ${TARGET}, e.calendar_id, e.title, e.start_date, e.end_date,
+    e.location, e.join_url, e.description, e.show_as, e.response,
+    e.reminders, e.color_id, e.event_label_id, e.categories,
     l.color AS label_color, c.default_reminders, a.categories AS master_categories,
     iif(r.remote_id IS NULL, s.reminders, r.reminders) AS custom,
     iif(r.remote_id IS NULL, s.synced, r.synced) AS synced, iif(r.remote_id IS NULL, s.all_day, r.all_day) AS custom_all_day
@@ -279,9 +350,18 @@ export function listSeriesExceptions(db: Db, calendarId: number, seriesRemoteId:
   return rows.map(toRecord)
 }
 
-export function getEvent(db: Db, id: number): (CalendarEvent & { remoteId: string; version: string | null }) | null {
+export function getEvent(
+  db: Db,
+  ref: number | EventRef,
+  checkVersion = false
+): (CalendarEvent & { remoteId: string; version: string | null }) | null {
+  const id = typeof ref === 'number' ? ref : ref.id
   const row = db.prepare(`${SHOWN} WHERE e.id = ?`).get(id) as ShownRow | undefined
-  return row ? { ...toEvent(row, getSettings(db)), remoteId: row.remote_id, version: row.version } : null
+  if (!row && typeof ref !== 'number') throw new Error(EVENT_CHANGED)
+  if (!row) return null
+  const event = toEvent(row, getSettings(db))
+  if (typeof ref !== 'number') checkTarget(ref, event.target, checkVersion)
+  return { ...event, remoteId: row.remote_id, version: row.version }
 }
 
 export function getEventByRemoteId(db: Db, calendarId: number, remoteId: string): CalendarEvent | null {
@@ -293,34 +373,22 @@ export function getEventByRemoteId(db: Db, calendarId: number, remoteId: string)
 
 // For the popover. Only the provider's list is stored, so this adds what it leaves out: the organizer (missing on
 // the organizer's own copy) and the user's own answer (an Outlook guest copy keeps "None" in the list).
-export function getEventDetails(db: Db, id: number): EventDetails | null {
+export function getEventDetails(db: Db, ref: number | EventRef): EventDetails | null {
+  const id = typeof ref === 'number' ? ref : ref.id
   const row = db
     .prepare(
-      `SELECT e.attendees, e.organizer_email, e.organizer_name, e.attendees_omitted, e.guests_can_modify,
-         e.guests_can_invite_others, e.guests_can_see_other_guests, e.is_organizer, e.response, e.body, e.web_link,
-         e.start_tz, e.end_tz, e.all_day, a.email, a.provider
+      `SELECT ${TARGET}, e.organizer_name, e.response, e.body, e.web_link, e.start_tz, e.end_tz, a.email
        FROM events e JOIN calendars c ON c.id = e.calendar_id JOIN accounts a ON a.id = c.account_id WHERE e.id = ?`
     )
     .get(id) as
-    | (Pick<
-        EventRow,
-        | 'attendees'
-        | 'organizer_email'
-        | 'organizer_name'
-        | 'attendees_omitted'
-        | 'guests_can_modify'
-        | 'guests_can_invite_others'
-        | 'guests_can_see_other_guests'
-        | 'is_organizer'
-        | 'response'
-        | 'body'
-        | 'web_link'
-        | 'start_tz'
-        | 'end_tz'
-        | 'all_day'
-      > & { email: string; provider: Provider })
+    | (TargetRow &
+        Pick<
+          EventRow,
+          'organizer_name' | 'response' | 'body' | 'web_link' | 'start_tz' | 'end_tz'
+        > & { email: string })
     | undefined
   if (!row) return null
+  if (typeof ref !== 'number') checkTarget(ref, target(row), false)
   // Outlook gives Windows names; a timed Outlook event in UTC was the app's own old write, not the user's choice (see
   // outlook/write.ts). Zones the picker does not list count as none.
   const zone = (tz: string | null): string | null => {
@@ -548,6 +616,7 @@ function toEvent(row: ShownRow, settings: Settings): CalendarEvent {
   }
   return {
     id: row.id,
+    target: target(row),
     calendarId: row.calendar_id,
     title: row.title,
     start: row.start_utc,

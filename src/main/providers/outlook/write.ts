@@ -4,7 +4,7 @@ import { SHOWN } from '../../../shared/events'
 import { cutPattern, dayOf, firstDay, fromPattern, scopeChoices, toPattern, type OutlookRecurrence } from '../../../shared/repeat'
 import { canonicalZone, ianaZone, isZone, windowsZone } from '../../../shared/zones'
 import type { EventRecord } from '../../db/events'
-import { ConflictError, seriesPlan, twice, type EventChange } from '../write'
+import { checkSeriesGuests, ConflictError, OWN_KEYS, seriesPlan, twice, type EventChange } from '../write'
 import { OUTLOOK_BASE, OutlookAuthError, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
 import { toRecord, type OutlookEvent } from './map'
 
@@ -193,7 +193,8 @@ export async function updateOutlookSeries(
   record: EventRecord,
   change: EventChange,
   scope: 'following' | 'series',
-  transactionId: string
+  transactionId: string,
+  expectedGuests?: string | null
 ): Promise<EventRecord> {
   const path = (id: string): string => `${OUTLOOK_BASE}events/${encodeURIComponent(id)}`
   if (change.conference && change.description !== undefined) throw new Error('Save the description first, then add the Teams meeting.')
@@ -213,6 +214,8 @@ export async function updateOutlookSeries(
     const recurrence = master.Recurrence as OutlookRecurrence
     const zone = seriesZone(master)
     const m = toRecord(master)
+    if (Object.keys(change).some((key) => !OWN_KEYS.includes(key)))
+      checkSeriesGuests(m, expectedGuests)
     const repeat = fromPattern(recurrence, { start: m.start, allDay: m.allDay, zone })
     const weekStart = firstDay(recurrence.Pattern?.FirstDayOfWeek)
     const plan = seriesPlan({ master: m, zone, repeat, weekStart, instance, change, scope })
@@ -284,7 +287,12 @@ export async function updateOutlookSeries(
 }
 
 // "All events" deletes the series; "This and following" ends it before this event. Outlook tells the guests.
-export async function deleteOutlookSeries(deps: OutlookDeps, record: EventRecord, scope: 'following' | 'series'): Promise<void> {
+export async function deleteOutlookSeries(
+  deps: OutlookDeps,
+  record: EventRecord,
+  scope: 'following' | 'series',
+  expectedGuests?: string | null
+): Promise<void> {
   if (scope === 'series') return deleteOutlookEvent(deps, record.seriesRemoteId!)
   const path = `${OUTLOOK_BASE}events/${encodeURIComponent(record.seriesRemoteId!)}`
   const master = await outlookRequest<OutlookEvent>(deps, path).catch((error: unknown) => {
@@ -297,6 +305,7 @@ export async function deleteOutlookSeries(deps: OutlookDeps, record: EventRecord
   const recurrence = master.Recurrence as OutlookRecurrence
   const zone = seriesZone(master)
   const m = toRecord(master)
+  checkSeriesGuests(m, expectedGuests)
   const date = (t: number): string => dayOf({ start: t, allDay: record.allDay }, zone).date
   const cut = record.originalStart ?? record.start
   // Not on the first event (that is all events), and not on a rule the app cannot read.

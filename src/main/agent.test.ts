@@ -655,11 +655,12 @@ describe('startAgent', () => {
   it('gives timed events their local times, and not all-day events', async () => {
     const timed = { id: 1, allDay: false, start: Date.UTC(2026, 10, 10, 12), end: Date.UTC(2026, 10, 10, 13) }
     const allDay = { id: 2, allDay: true, start: Date.UTC(2026, 10, 10), end: Date.UTC(2026, 10, 11) }
-    api.listEvents = vi.fn(async () => [timed, allDay])
+    api.listEvents = vi.fn(async () => [{ ...timed, calendarId: 1, target: { key: 'internal' } }, allDay])
     start('read')
     const { token } = await allowedAgent('read')
     const response = await call('/v1/listEvents', { token, body: { start: 0, end: 1 } })
     const [first, second] = response.body.result as Record<string, unknown>[]
+    expect(first).not.toHaveProperty('target')
     expect(Date.parse(first.startLocal as string)).toBe(timed.start)
     expect(Date.parse(first.endLocal as string)).toBe(timed.end)
     expect(second.startLocal).toBeUndefined()

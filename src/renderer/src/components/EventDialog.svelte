@@ -269,7 +269,12 @@
 
   // Which question Google asks before guests get email. null: nobody to tell, or nothing they see changed.
   function sendKind(input: EventInput, edit?: GuestEdit): 'invite' | 'update' | 'cancel' | null {
-    if (!showMeeting || (!hasGuests(details?.guests ?? []) && form.guests.length === 0)) return null
+    const seriesGuests = pending?.scope !== 'event' && series?.guestKey
+    if (
+      !showMeeting ||
+      (!seriesGuests && !hasGuests(details?.guests ?? []) && form.guests.length === 0)
+    )
+      return null
     if (edit?.remove.length) return 'cancel'
     if (editing ? edit?.add.length : form.guests.length > 0) return 'invite'
     // Reminders are the user's own: guests hear nothing about them.
@@ -764,7 +769,7 @@
     <ScopeDialog
       kind="edit"
       choices={scoping}
-      guests={hasGuests(details?.guests ?? [])}
+      guests={!!series?.guestKey || hasGuests(details?.guests ?? [])}
       onanswer={(scope) => {
         scoping = null
         // Back to editing: focus on Save, like Google.

@@ -1,7 +1,22 @@
 import { createHash } from 'node:crypto'
 import type { GuestEdit, Repeat, Times } from '../../shared/api'
+import { EVENT_CHANGED } from '../../shared/events'
 import { countBefore, dayOf, moveRepeat, scopeChoices, seriesTimes, type First } from '../../shared/repeat'
 import type { EventRecord } from '../db/events'
+
+// An exception can have different guests. Ask about the series and check that same list at the write.
+export function seriesGuests(master: EventRecord): string {
+  if (master.attendeesOmitted) throw new Error('Could not check the guests of this series.')
+  const people = master.attendees.filter((g) => !g.self && !g.organizer && !g.resource)
+  if (!people.length) return ''
+  return createHash('sha256')
+    .update(JSON.stringify(people.map((g) => g.email.toLowerCase()).sort()))
+    .digest('base64')
+}
+
+export function checkSeriesGuests(master: EventRecord, expected?: string | null): void {
+  if (expected !== undefined && expected !== seriesGuests(master)) throw new Error(EVENT_CHANGED)
+}
 
 // Only the fields the user changed. Times always travel together. notify is a send option, not a field.
 export interface EventChange {

@@ -689,6 +689,24 @@ describe('google series writes', () => {
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.query.get('sendUpdates'))).toEqual(['all', 'all'])
   })
 
+  it('checks the guests of the series again before a change or cancellation', async () => {
+    route = google()
+    const record = toRecord(instance('2026-12-15'))
+    const { guestKey } = await getGoogleSeries(deps, 'me@gmail.com', 's1', true)
+    expect(guestKey).toBeTruthy()
+    expect(calls[0].query.get('fields')).toContain('attendees')
+    route = google((c) =>
+      c.method === 'GET' && c.path === `${EVENTS}/s1`
+        ? { ...master, attendees: [{ email: 'new@example.com' }] }
+        : undefined
+    )
+    await expect(
+      updateGoogleSeries(deps, 'me@gmail.com', record, { title: 'Edited' }, 'series', 'x', END, guestKey)
+    ).rejects.toThrow('changed')
+    await expect(deleteGoogleSeries(deps, 'me@gmail.com', record, 'series', true, guestKey)).rejects.toThrow('changed')
+    expect(writes()).toEqual([])
+  })
+
   it("copies the series' label to the new one with the flag, and a taken-off label is just none there", async () => {
     route = google((c) => (c.method === 'GET' && c.path === `${EVENTS}/s1` ? { ...master, eventLabelId: 'cobalt', colorId: '11' } : undefined))
     await split()

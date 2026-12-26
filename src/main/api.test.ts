@@ -1,6 +1,6 @@
 import { clipboard, nativeTheme } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Api, Settings, SignIn } from '../shared/api'
+import type { Api, EventRef, Settings, SignIn } from '../shared/api'
 import { createApi } from './api'
 import {
   getAccount,
@@ -14,7 +14,7 @@ import {
   upsertAccount
 } from './db/accounts'
 import { openDb, type Db } from './db/db'
-import { getEventByRemoteId, upsertEvents } from './db/events'
+import { deleteEvents, getEventByRemoteId, upsertEvents } from './db/events'
 import { getSettings } from './db/settings'
 import { createEvent, deleteEvent, respondEvent, updateEvent } from './event-writes'
 import { addGoogle, forgetGoogle } from './google-session'
@@ -61,7 +61,7 @@ const window = {
   once: vi.fn()
 }
 const main = (): Electron.BrowserWindow => window as unknown as Electron.BrowserWindow
-let api: Api
+let api: Api<number | EventRef>
 let defaults: Settings
 let syncNow: () => Promise<void>
 let check: () => void
@@ -438,6 +438,58 @@ describe('reminder answers', () => {
 })
 
 describe('event writes', () => {
+  it.each(['replacement', 'guest', 'permission', 'occurrence', 'time'])(
+    'rejects a stale event after a change of %s without a new version',
+    async (kind) => {
+      const account = upsertAccount(db, 'google', 'me@example.com', null, 0)
+      syncCalendarList(db, account, [
+        {
+          remoteId: 'cal',
+          name: 'Me',
+          color: '#000',
+          canEdit: true,
+          isPrimary: true,
+          defaultReminders: [],
+          conference: null
+        }
+      ])
+      const record = toRecord({
+        id: 'one',
+        summary: 'Meeting',
+        start: { dateTime: '2026-10-27T09:00:00Z' },
+        end: { dateTime: '2026-10-27T10:00:00Z' },
+        organizer: { self: true },
+        attendees: [{ email: 'ann@example.com' }]
+      })
+      upsertEvents(db, 1, [record], 0)
+      const seen = getEventByRemoteId(db, 1, 'one')!
+      if (kind === 'replacement') {
+        deleteEvents(db, 1, ['one'])
+        record.remoteId = 'two'
+      } else if (kind === 'guest') record.attendees[0].email = 'bob@example.com'
+      else if (kind === 'permission') record.guestsCanModify = true
+      else if (kind === 'time') record.end += 60_000
+      else record.seriesRemoteId = 'series'
+      upsertEvents(db, 1, [record], 0)
+      expect(getEventByRemoteId(db, 1, record.remoteId)!.id).toBe(seen.id)
+      vi.mocked(updateEvent).mockClear()
+      vi.mocked(deleteEvent).mockClear()
+      const ref = { id: seen.id, ...seen.target }
+      if (kind === 'time') {
+        await expect(api.updateEvent(ref, { end: seen.end + 120_000 })).rejects.toThrow('changed')
+        expect(updateEvent).not.toHaveBeenCalled()
+        return
+      }
+      await expect(api.getEventDetails(ref)).rejects.toThrow('changed')
+      await expect(api.updateEvent(ref, { title: 'Edited' }, { notify: true })).rejects.toThrow(
+        'changed'
+      )
+      await expect(api.deleteEvent(ref)).rejects.toThrow('changed')
+      expect(updateEvent).not.toHaveBeenCalled()
+      expect(deleteEvent).not.toHaveBeenCalled()
+    }
+  )
+
   // A write counted before an error (e.g. a conflict stores the server's version) makes a running sync skip,
   // so another sync must follow.
   it('queues a sync also when a create, update or delete fails', async () => {

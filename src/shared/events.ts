@@ -1,4 +1,11 @@
-import type { Account, Answer, Calendar, CalendarEvent, Guest } from './api'
+import type { Account, Answer, Calendar, CalendarEvent, EventRef, Guest } from './api'
+
+export const EVENT_CHANGED = 'This event changed. Please check it and try again.'
+
+// IPC needs a plain object, without the page's state proxy.
+export function eventRef(event: CalendarEvent): EventRef {
+  return { id: event.id, ...event.target }
+}
 
 // Someone else's meeting that is still on: the user can answer it (Yes / No / Maybe).
 export function isInvite(e: Pick<CalendarEvent, 'isOrganizer' | 'attendeeCount' | 'cancelled'>): boolean {

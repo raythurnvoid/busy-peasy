@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import type { Api, DataChanged, SignIn } from '../shared/api'
+import { EVENT_CHANGED } from '../shared/events'
 import {
   APPROVAL_ARM_MS,
   levelsOf,
@@ -67,8 +68,23 @@ export function registerApi(api: Api, devUrl: string | undefined): void {
     if (typeof name !== 'string' || !Object.hasOwn(api, name) || !Array.isArray(args)) {
       throw new Error('Unknown API call')
     }
+    if (
+      ['getEventDetails', 'getSeries', 'updateEvent', 'deleteEvent', 'respondEvent'].includes(name)
+    ) {
+      if (!args[0] || typeof args[0] !== 'object') throw new Error('Missing event reference')
+    }
     const method = api[name as keyof Api] as (...a: unknown[]) => Promise<unknown>
-    const result = method(...args)
+    const result = method(...args).catch((error: unknown) => {
+      if (error instanceof Error && error.message === EVENT_CHANGED)
+        notifyDataChanged({
+          accounts: false,
+          calendars: false,
+          events: true,
+          reminders: false,
+          settings: false
+        })
+      throw error
+    })
     if (
       ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'removeAccount'].includes(name)
     )

@@ -7,10 +7,25 @@ const ipc = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn() }))
 vi.mock('electron', () => ({ ipcMain: ipc, BrowserWindow: { getAllWindows: () => [] } }))
 
 // Calls one Api method the way our page does, from the dev origin.
-function call(api: Partial<Api>, name: keyof Api): Promise<unknown> {
+function call(
+  api: Partial<Api>,
+  name: keyof Api,
+  arg: unknown = { id: 1, key: 'one', version: null, consent: '' }
+): Promise<unknown> {
   registerApi(api as Api, 'http://localhost:5173/')
-  return ipc.handle.mock.lastCall![1]({ senderFrame: { origin: 'http://localhost:5173' } }, name, [1])
+  return ipc.handle.mock.lastCall![1]({ senderFrame: { origin: 'http://localhost:5173' } }, name, [
+    arg
+  ])
 }
+
+it.each(['getEventDetails', 'getSeries', 'updateEvent', 'deleteEvent', 'respondEvent'] as const)(
+  'refuses a bare event number from the page for %s',
+  (name) => {
+    const method = vi.fn()
+    expect(() => call({ [name]: method }, name, 1)).toThrow('Missing event reference')
+    expect(method).not.toHaveBeenCalled()
+  }
+)
 
 // Quit waits on writesDone: true once it has given up or the writes are done.
 function waiting(ms: number): () => boolean {

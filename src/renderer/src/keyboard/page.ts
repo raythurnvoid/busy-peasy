@@ -1,3 +1,4 @@
+import type { Api } from '../../../shared/api'
 import { fakeApi } from '../../.storybook/fake-api'
 import { events } from '../stories/data'
 
@@ -7,7 +8,7 @@ declare global {
   interface Window {
     // Each save waits here until the test ends it, so a test can look at the app while it saves.
     saves: { done: () => void; fail: () => void }[]
-    updates: Parameters<typeof window.api.updateEvent>[]
+    updates: Parameters<Api['updateEvent']>[]
     // Runs a command of an agent.
     agent: Parameters<typeof window.api.onAgentCommand>[0]
     // Main says that its data changed, or that an update is ready.
@@ -40,7 +41,7 @@ const save = <T>(result: T): Promise<T> =>
 
 window.api = fakeApi({
   createEvent: () => save(events[0]),
-  updateEvent: (id, patch, options) => {
+  updateEvent: ({ id }, patch, options) => {
     window.updates.push([id, patch, options])
     return save({ ...events.find((event) => event.id === id)!, ...patch })
   },

@@ -10,6 +10,7 @@ let nextId = 1
 function ev(start: Date, end: Date, extra: Partial<CalendarEvent> = {}): CalendarEvent {
   return {
     id: nextId++,
+    target: { key: 'test', version: null, consent: '' },
     calendarId: 1,
     title: '',
     start: start.getTime(),

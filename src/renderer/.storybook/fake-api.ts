@@ -38,7 +38,7 @@ const answers: Partial<Api> = {
     events: events.filter(({ title }) => title.toLowerCase().includes(text.toLowerCase())),
     more: false
   }),
-  getEventDetails: async (id) => {
+  getEventDetails: async ({ id }) => {
     const response = events.find((event) => event.id === id)?.response ?? 'organizer'
     return response === 'organizer' ? details : inviteDetails(response)
   },

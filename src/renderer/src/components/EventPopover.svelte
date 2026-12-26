@@ -2,7 +2,7 @@
   import { Popover, PopoverProvider } from 'html-blazing-popovers/svelte/popover'
   import { tick } from 'svelte'
   import type { Account, Answer, Calendar, CalendarEvent, EventDetails, Guest, Scope } from '../../../shared/api'
-  import { ANSWER_LABELS, isInvite } from '../../../shared/events'
+  import { ANSWER_LABELS, eventRef, isInvite } from '../../../shared/events'
   import { seriesText } from '../lib/repeat'
   import { formats } from '../lib/settings.svelte'
   import { addDays, allDayReminderText, fromDateKey, reminderText } from '../lib/time'
@@ -27,7 +27,7 @@
     onedit: () => void
     ondelete: () => void
     oncopy: () => void
-    onrespond: (answer: Answer, scope: Scope) => void
+    onrespond: (event: CalendarEvent, answer: Answer, scope: Scope) => void
   } = $props()
 
   const RESPONSES = { organizer: 'You are the organizer', accepted: 'You accepted', tentative: 'You said maybe', declined: 'You declined', none: 'You have not answered' }
@@ -48,7 +48,7 @@
   // Only in the main calendar: elsewhere the answer would go out in the owner's name.
   const canRespond = $derived(invite && calendar?.canEdit === true && calendar.isPrimary)
   // The answer waiting for the "This event / All events" step of a repeating invite.
-  let asking = $state<Answer | null>(null)
+  let asking = $state<{ event: CalendarEvent; answer: Answer } | null>(null)
   let scope = $state<Scope>('event')
   let step: HTMLFormElement | undefined = $state()
   const pills: Partial<Record<Answer, HTMLButtonElement>> = $state({})
@@ -56,9 +56,9 @@
   $effect(() => step?.querySelector<HTMLInputElement>('input:checked')?.focus())
 
   function answer(value: Answer): void {
-    if (event.seriesRemoteId === null) return onrespond(value, 'event')
+    if (event.seriesRemoteId === null) return onrespond(event, value, 'event')
     scope = 'event'
-    asking = value
+    asking = { event, answer: value }
   }
 
   let deleteButton: HTMLButtonElement | undefined = $state()
@@ -69,7 +69,7 @@
 
   // Back to Yes / No / Maybe, with focus on the answer that opened the step.
   function cancelStep(): void {
-    const value = asking!
+    const value = asking!.answer
     asking = null
     void tick().then(() => pills[value]?.focus())
   }
@@ -77,21 +77,24 @@
   let details = $state<EventDetails | null>(null)
   // Reads again when the live event changes (sync, write). If the event is gone, the last details stay.
   $effect(() => {
-    const id = event.id
-    void window.api.getEventDetails(id).then((d) => {
-      if (d && event.id === id) details = d
-    })
+    const shown = event
+    void window.api.getEventDetails(eventRef(shown)).then(
+      (d) => {
+        if (d && event === shown) details = d
+      },
+      () => {}
+    )
   })
   // The rule under the date, like Google. None while it loads, or when it cannot load (offline).
   let rule = $state<string | null>(null)
   $effect(() => {
-    const id = event.id
+    const shown = event
     const allDay = event.allDay
     // The popover stays open from one event to the next: never show the last one's rule.
     rule = null
     if (event.seriesRemoteId === null) return
-    window.api.getSeries(id).then(
-      (series) => event.id === id && (rule = series && seriesText(series, allDay)),
+    window.api.getSeries(eventRef(shown)).then(
+      (series) => event === shown && (rule = series && seriesText(series, allDay)),
       () => {}
     )
   })
@@ -381,7 +384,7 @@
 
     <!-- Like Google: last, in a strip that stays at the bottom while the rest scrolls. -->
     {#if canRespond && asking}
-      {@const value = asking}
+      {@const value = asking.answer}
       <!-- The keys come from the radios and buttons inside. -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <form
@@ -389,7 +392,7 @@
         bind:this={step}
         onsubmit={(e) => {
           e.preventDefault()
-          onrespond(value, scope)
+          onrespond(asking!.event, value, scope)
         }}
         onkeydown={(e) => {
           // Enter on a choice sends, like Google. Not left to the browser: a radio may not submit by itself.

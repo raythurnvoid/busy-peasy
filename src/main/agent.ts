@@ -184,7 +184,9 @@ function localIso(ms: number): string {
 function withLocalTimes(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withLocalTimes)
   if (typeof value !== 'object' || value === null) return value
+  // The target belongs only to the internal event API.
   const out: Record<string, unknown> = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withLocalTimes(v)]))
+  if ('calendarId' in out && 'id' in out) delete out.target
   if (typeof out.start === 'number' && typeof out.end === 'number' && out.allDay !== true) {
     out.startLocal = localIso(out.start)
     out.endLocal = localIso(out.end)

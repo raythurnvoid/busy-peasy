@@ -9,6 +9,7 @@
     EventDetails,
     EventInput,
     EventPatch,
+    EventRef,
     EventReminder,
     GuestEdit,
     Scope,
@@ -21,6 +22,8 @@
     ANSWER_LABELS,
     calendarName,
     canChangeTime,
+    EVENT_CHANGED,
+    eventRef,
     hasGuests,
     isInvite,
     isOwnSeries
@@ -120,7 +123,7 @@
   // details, organizer and joinUrl: only for an edit.
   let dialog: {
     initial: EventInput
-    eventId: number | null
+    ref: EventRef | null
     recurring: boolean
     viewOnly: boolean
     timesLocked: boolean
@@ -258,6 +261,7 @@
     return {
       ...input,
       id: -1,
+      target: { key: '', version: null, consent: '' },
       title: input.title || '(No title)',
       joinUrl: null,
       showAs: 'busy',
@@ -293,7 +297,7 @@
       events = result
       // The open popover follows sync and edits. If its event is gone, it keeps the last copy.
       const open = selected
-      if (open) open.event = result.find((e) => e.id === open.event.id) ?? open.event
+      if (open) open.event = result.find((e) => sameEvent(e, open.event)) ?? open.event
     }
   }
 
@@ -366,7 +370,7 @@
         if (!(await showEvent(event))) throw new Error(WENT_ON)
         await edit(selected?.event ?? event)
         // edit() only shows a note for an event that is not loaded, e.g. in a hidden calendar.
-        if (dialog?.eventId !== event.id) {
+        if (dialog?.ref?.id !== event.id) {
           throw new Error(
             loaded.some((e) => e.id === event.id) ? WENT_ON : 'This event is not shown in the app. Its calendar may be hidden.'
           )
@@ -378,7 +382,7 @@
         if (!Number.isSafeInteger(input.start) || !Number.isSafeInteger(input.end) || input.end <= input.start) {
           throw new Error('Give a start and a later end.')
         }
-        dialog = { initial: { ...input, calendarId: calendar.id }, eventId: null, recurring: false, viewOnly: false, timesLocked: false }
+        dialog = { initial: { ...input, calendarId: calendar.id }, ref: null, recurring: false, viewOnly: false, timesLocked: false }
       } else if (name === 'search') {
         if (typeof args.text !== 'string' || !args.text.trim()) throw new Error('Give a text.')
         openSearch()
@@ -455,7 +459,7 @@
     chip?.focus({ preventScroll: true })
     const main = document.querySelector('main')!.getBoundingClientRect()
     selected = {
-      event: events.find((e) => e.id === event.id) ?? event,
+      event: events.find((e) => sameEvent(e, event)) ?? event,
       anchor: chip?.getBoundingClientRect() ?? new DOMRect(main.left + main.width / 2, main.top, 0, 0)
     }
     return true
@@ -481,7 +485,7 @@
     search.events = result.events
     search.more = result.more
     const open = selected
-    if (open) open.event = result.events.find((e) => e.id === open.event.id) ?? open.event
+    if (open) open.event = result.events.find((e) => sameEvent(e, open.event)) ?? open.event
     if (scroll) void tick().then(() => results?.scrollToToday())
   }
 
@@ -588,12 +592,18 @@
       now.getHours(),
       now.getMinutes() < 30 ? 30 : 60
     )
-    dialog = { initial: newInput(start, false, calendar), eventId: null, recurring: false, viewOnly: false, timesLocked: false }
+    dialog = {
+      initial: newInput(start, false, calendar),
+      ref: null,
+      recurring: false,
+      viewOnly: false,
+      timesLocked: false
+    }
   }
 
   // An open form shows why its save failed. After it was closed, a toast does.
   async function saveFrom(form: NonNullable<typeof draft | typeof dialog>, title: string, save: Promise<void>): Promise<void> {
-    const of = 'eventId' in form ? form.eventId : null
+    const of = 'ref' in form ? form.ref?.id ?? null : null
     try {
       await save
       // The event is saved now, so the error of an older save goes.
@@ -639,7 +649,7 @@
 
   // guests: the dialog's edit of the guest list. scope: which events of the user's own series change.
   async function update(
-    eventId: number,
+    ref: EventRef,
     initial: EventInput,
     input: EventInput,
     options: { notify?: boolean; guests?: GuestEdit; scope?: Scope }
@@ -674,7 +684,7 @@
     }
     const times = ['start', 'end', 'allDay', 'startDate', 'endDate'] as const
     if (times.some((key) => input[key] !== initial[key])) Object.assign(patch, timesOf(input))
-    const saved = await window.api.updateEvent(eventId, patch, { notify, scope })
+    const saved = await window.api.updateEvent({ ...ref }, patch, { notify, scope })
     noteSaved(input, saved)
   }
 
@@ -731,10 +741,14 @@
     if (failed?.of === 'settings') failed = null
   }
 
+  function sameEvent(a: CalendarEvent, b: CalendarEvent): boolean {
+    return a.id === b.id && a.target.key === b.target.key
+  }
+
   function openEvent(event: CalendarEvent, element: HTMLElement): void {
     if (event.id < 0) return
     selected = {
-      event: loaded.find((e) => e.id === event.id) ?? event,
+      event: loaded.find((e) => sameEvent(e, event)) ?? event,
       anchor: element.getBoundingClientRect()
     }
   }
@@ -766,7 +780,7 @@
   function saveColor(event: CalendarEvent, colorKey: string | null, scope: Scope): void {
     coloring = [...coloring, event.id]
     window.api
-      .updateEvent(event.id, { colorKey }, { scope })
+      .updateEvent(eventRef(event), { colorKey }, { scope })
       .then(
         () => {
           // Cleared first, so a screen reader says it again for a second pick.
@@ -797,17 +811,27 @@
     if (gone(event)) return
     const stillWaits = waiting('edit')
     const viewOnly = !calendars.find((c) => c.id === event.calendarId)?.canEdit
-    const details = await window.api.getEventDetails(event.id)
+    const ref = eventRef(event)
+    let details: EventDetails | null
+    let series: Series | null | undefined
+    try {
+      details = await window.api.getEventDetails(ref)
+      if (details && ownSeries(event)) series = await readRule(event)
+    } catch (e) {
+      if (stillWaits()) showError(errorMessage(e), event.id)
+      return
+    }
     if (!details) return showNote('The event has been removed from your calendar.')
-    // Offline, the dialog still opens: the repeat select says the rule did not load.
-    const series = ownSeries(event) ? await window.api.getSeries(event.id).catch(() => null) : undefined
     if (!stillWaits()) return
     // The card shows what a sync changed meanwhile, so the dialog starts from that.
     event = withMove(selected?.event ?? event)
+    if (event.target.key !== ref.key || event.target.consent !== ref.consent)
+      return showError(EVENT_CHANGED, event.id)
+    if (series) ref.seriesGuests = series.guestKey
     selected = null
     dialog = {
       initial: inputOf(event),
-      eventId: event.id,
+      ref,
       recurring: event.seriesRemoteId !== null,
       viewOnly,
       timesLocked: !canChangeTime(event),
@@ -838,32 +862,14 @@
     pending.delete(event.id)
   }
 
-  // A sync can replace an event under the same local id while a question is open.
-  function targetChanged(event: CalendarEvent): boolean {
-    const current = loaded.find((e) => e.id === event.id)
-    if (!current) {
-      // Going to another week while waiting is allowed.
-      if (
-        event.end <= range.start.getTime() ||
-        event.start >= addDays(range.start, range.days).getTime()
-      )
-        return false
-      return gone(event)
+  // A failed rule read allows an explicit one-event choice. A changed event does not.
+  async function readRule(event: CalendarEvent): Promise<Series | null> {
+    try {
+      return await window.api.getSeries(eventRef(event))
+    } catch (e) {
+      if (errorMessage(e) === EVENT_CHANGED) throw e
+      return null
     }
-    const now = withMove(current)
-    if (
-      now.calendarId === event.calendarId &&
-      now.seriesRemoteId === event.seriesRemoteId &&
-      now.title === event.title &&
-      now.start === event.start &&
-      now.end === event.end &&
-      now.isOrganizer === event.isOrganizer &&
-      now.cancelled === event.cancelled &&
-      now.attendeeCount === event.attendeeCount
-    )
-      return false
-    showError(`"${event.title || '(No title)'}" changed. Please try again.`, event.id)
-    return true
   }
 
   async function askScope(
@@ -882,22 +888,49 @@
     pending.set(event.id, action)
     const stillWaits = waiting(action)
     const needsRule = !chosen && ownSeries(event) && !event.cancelled
-    const series = needsRule ? await window.api.getSeries(event.id).catch(() => null) : null
+    let series: Series | null = null
+    let guests: boolean | null
+    try {
+      if (needsRule) series = await readRule(event)
+      // Only a new question may take the new guest list. Keep the original meeting.
+      const current = loaded.find((e) => e.id === event.id)
+      if (current && current.target.key !== event.target.key) throw new Error(EVENT_CHANGED)
+      if (
+        current &&
+        current.attendeeCount > event.attendeeCount &&
+        current.isOrganizer &&
+        event.isOrganizer
+      ) {
+        if (
+          times &&
+          (event.start !== current.start || event.end !== current.end || event.allDay !== current.allDay)
+        )
+          throw new Error(EVENT_CHANGED)
+        const target = { ...current.target, seriesGuests: event.target.seriesGuests }
+        event = { ...event, attendeeCount: current.attendeeCount, target }
+      }
+      guests = !event.cancelled && (await hasGuestsToTell(event))
+    } catch (e) {
+      if (pending.get(event.id) !== action) return
+      if (errorMessage(e) === EVENT_CHANGED) {
+        pending.delete(event.id)
+        return showError(EVENT_CHANGED, event.id)
+      }
+      guests = null
+    }
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = chosen ? [chosen] : choicesFor(series, event, times ?? event, { outlook })
-    // Sync may have added the first guest during the rule read or the scope question.
-    const current = loaded.find((e) => e.id === event.id)
-    if (current) event = { ...event, attendeeCount: current.attendeeCount }
-    const guests = !event.cancelled && (await hasGuestsToTell(event).catch(() => null))
+    if (series?.guestKey !== undefined)
+      event = { ...event, target: { ...event.target, seriesGuests: series.guestKey } }
     if (pending.get(event.id) !== action) return
     const scope = choices[0]
     // A series can load with an unreadable rule. Outlook always limits moves to one event.
     const missingRule = needsRule && (!series || (!series.repeat && !outlook))
     const askWhich = !chosen && (asksScope(choices) || missingRule)
+    if (guests !== null && (askWhich || scope !== 'event') && event.target.seriesGuests) guests = true
     // An independent move with no question can still save after the user goes on.
     if ((!times || askWhich || guests !== false) && !stillWaits()) return cancelPending(event)
     pending.delete(event.id)
-    if (targetChanged(event)) return
     if (guests === null) {
       // Retry the same step. A missing guest list never means permission to send mail.
       asking = { event, times, scope, retry: () => void askScope(event, times, chosen) }
@@ -910,7 +943,7 @@
   // A change to a meeting the user organizes emails the guests, so ask first. Rooms and the user do not count.
   async function hasGuestsToTell(event: CalendarEvent): Promise<boolean | null> {
     if (!event.isOrganizer || event.attendeeCount === 0) return false
-    const details = await window.api.getEventDetails(event.id)
+    const details = await window.api.getEventDetails(eventRef(event))
     return details && hasGuests(details.guests)
   }
 
@@ -951,7 +984,7 @@
     }
     // An Outlook sign-in renew can take a minute, so say at once that the answer is on its way.
     toast = { text: 'Sending…', undo: null }
-    window.api.respondEvent(event.id, answer, scope).then(
+    window.api.respondEvent(eventRef(event), answer, scope).then(
       () => showNote(`Responded '${ANSWER_LABELS[answer]}' to "${event.title || '(No title)'}"`),
       (e) => showError(answerError(event, e))
     )
@@ -987,14 +1020,16 @@
     clearTimeout(timer)
     pendingDelete = null
     toast = null
-    if (!decline && targetChanged(event)) return
     // A "No" to all events of an Outlook series removes every one of them, like a delete of all events.
     const ids =
       scope === 'event' ? [event.id] : loaded.filter((e) => sameSeries(e, event) && (scope === 'series' || e.start >= event.start)).map((e) => e.id)
     deleting = [...deleting, ...ids]
     // Only a list loaded after the delete is sure not to have the event; a sync may load one before that.
     // The error toast is only for a failed delete, not for a failed reload.
-    ;(decline ? window.api.respondEvent(event.id, 'declined', scope) : window.api.deleteEvent(event.id, { notify, scope }))
+    ;(decline
+      ? window.api.respondEvent(eventRef(event), 'declined', scope)
+      : window.api.deleteEvent(eventRef(event), { notify, scope })
+    )
       .then(reload, (e) => {
         const reason = navigator.onLine ? errorMessage(e) : 'You are offline.'
         showError(decline ? answerError(event, e) : `Could not delete "${event.title || '(No title)'}". ${reason}`)
@@ -1052,7 +1087,7 @@
     moved = [...moved.filter((m) => m.id !== event.id), { id: event.id, ...timesOf(times) }]
     // An Outlook sign-in renew can take a while. A waiting delete keeps its Undo toast.
     if (!pendingDelete) toast = { text: before ? 'Saving…' : 'Undoing…', undo: null }
-    window.api.updateEvent(event.id, timesOf(times), { notify, scope }).then(
+    window.api.updateEvent(eventRef(event), timesOf(times), { notify, scope }).then(
       (saved) => {
         if (scope !== 'event' || !saved) {
           // Other events moved too, and Google gave them new ids: show a fresh read, then drop the moved copy.
@@ -1062,15 +1097,15 @@
         }
         // Stored now, so the event does not jump back before the reload.
         events = events.map((e) => (e.id === saved.id ? saved : e))
-        if (selected?.event.id === saved.id) selected.event = saved
+        if (selected && sameEvent(selected.event, saved)) selected.event = saved
         if (search?.events) search.events = search.events.map((e) => (e.id === saved.id ? saved : e))
         moved = moved.filter((m) => m.id !== event.id)
         if (pendingDelete) return
         if (!before) return showNote('Undone')
         // Sync drops an event moved outside the synced dates, and then Undo would fail. So no Undo, and say why.
         if (noteOutside(saved, rescheduled(saved))) return
-        // Undo starts from the live copy, so a title synced in the meantime stays.
-        const undo = (): void => send(loaded.find((e) => e.id === saved.id) ?? saved, before, notify, null)
+        // Undo only the move that main saved, even after a reload.
+        const undo = (): void => send(saved, before, notify, null)
         toast = { text: resize ? 'Event saved' : rescheduled(saved), undo }
         // The proxy Svelte stored, so a newer toast is not hidden by this timer.
         const shownToast = toast
@@ -1373,7 +1408,7 @@
         () => showNote('Meeting link copied'),
         () => showNote('Could not copy the meeting link')
       )}
-    onrespond={(answer, scope) => respond(open.event, answer, scope)}
+    onrespond={respond}
   />
 {/if}
 
@@ -1410,7 +1445,13 @@
     anchor={draft.anchor}
     onsave={(input) => saveFrom(draft!, input.title, create(input))}
     onmore={() => {
-      dialog = { initial: draft!.input, eventId: null, recurring: false, viewOnly: false, timesLocked: false }
+      dialog = {
+        initial: draft!.input,
+        ref: null,
+        recurring: false,
+        viewOnly: false,
+        timesLocked: false
+      }
       draft = null
     }}
     onclose={() => (draft = null)}
@@ -1423,7 +1464,7 @@
     initial={open.initial}
     calendars={writable}
     {accounts}
-    editing={open.eventId !== null}
+    editing={open.ref !== null}
     recurring={open.recurring}
     viewOnly={open.viewOnly}
     timesLocked={open.timesLocked}
@@ -1436,9 +1477,9 @@
       saveFrom(
         open,
         input.title,
-        open.eventId === null
+        open.ref === null
           ? create(input, options.notify)
-          : update(open.eventId, open.initial, input, options)
+          : update(open.ref, open.initial, input, options)
       )}
     onclose={() => (dialog = null)}
   />
@@ -1459,7 +1500,9 @@
         if (!times) popover?.focusDelete()
         return
       }
-      if (targetChanged(event)) return
+      const current = loaded.find((e) => e.id === event.id)
+      if (current && current.target.key !== event.target.key)
+        return showError(EVENT_CHANGED, event.id)
       if (times) send(event, times, notify, timesOf(event), scope)
       else startDelete(event, notify, scope)
     }}

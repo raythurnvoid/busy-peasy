@@ -1,9 +1,9 @@
-import type { Api, CalendarEvent, DataChanged, SignIn } from '../shared/api'
+import type { Api, CalendarEvent, DataChanged, EventRef, SignIn } from '../shared/api'
 import type { AccessLevel, Question } from '../shared/approval'
 
 declare global {
   interface Window {
-    api: Api & {
+    api: Api<EventRef> & {
       onDataChanged(callback: (change: DataChanged) => void): () => void
       onSignIn(callback: (state: SignIn) => void): () => void
       onShowEvent(callback: (event: CalendarEvent) => void): () => void

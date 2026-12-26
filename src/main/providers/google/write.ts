@@ -3,7 +3,7 @@ import type { Answer, EventInput, GuestEdit, Repeat, Series } from '../../../sha
 import { GUEST_FLAGS, SHOWN } from '../../../shared/events'
 import { cutRrule, dayOf, exdateLine, exdates, fromRrule, makesDay, ruleParts, scopeChoices, shiftStart, toRrule, weekStartOf, type First } from '../../../shared/repeat'
 import type { EventRecord } from '../../db/events'
-import { ConflictError, OWN_KEYS, seriesPlan, twice, type EventChange } from '../write'
+import { checkSeriesGuests, ConflictError, OWN_KEYS, seriesGuests, seriesPlan, twice, type EventChange } from '../write'
 import { GOOGLE_BASE, GoogleAuthError, GoogleHttpError, googleRequest, type GoogleDeps } from './client'
 import { toRecord, type GoogleEvent } from './map'
 
@@ -193,10 +193,20 @@ function seriesOf(master: GoogleEvent): { first: First; repeat: Repeat | null } 
 }
 
 // The app stores no Google masters (the sync reads single events), so the rule is read when it is shown.
-export async function getGoogleSeries(deps: GoogleDeps, calendarRemoteId: string, seriesId: string): Promise<Series> {
-  const master = await googleRequest<GoogleEvent>(deps, eventUrl(calendarRemoteId, seriesId, 'fields=start,end,recurrence'))
+export async function getGoogleSeries(
+  deps: GoogleDeps,
+  calendarRemoteId: string,
+  seriesId: string,
+  checkGuests = false
+): Promise<Series> {
+  const fields = 'fields=start,end,recurrence' + (checkGuests ? ',attendees,attendeesOmitted' : '')
+  const master = await googleRequest<GoogleEvent>(
+    deps,
+    eventUrl(calendarRemoteId, seriesId, fields)
+  )
   const { first, repeat } = seriesOf(master)
-  return { repeat, first: first.start, zone: first.allDay ? null : first.zone }
+  const guests = checkGuests ? { guestKey: seriesGuests(toRecord(master)) } : {}
+  return { repeat, first: first.start, zone: first.allDay ? null : first.zone, ...guests }
 }
 
 // What a split copies from the old series to the new one, as Google has it. Attachments and other apps' data stay with
@@ -269,7 +279,8 @@ export async function updateGoogleSeries(
   change: EventChange,
   scope: 'following' | 'series',
   newId: string,
-  windowEnd: number
+  windowEnd: number,
+  expectedGuests?: string | null
 ): Promise<EventRecord> {
   const url = (id: string, query?: string): string => eventUrl(calendarRemoteId, id, query)
   try {
@@ -285,7 +296,10 @@ export async function updateGoogleSeries(
     // Google needs the zone of a timed series, also when only the time changed.
     const zones = plan.times.allDay ? {} : { timeZone: plan.next.zone, endTimeZone: change.endTimeZone ?? master.end?.timeZone ?? plan.next.zone }
     const times = change.times || scope === 'following' ? { times: plan.times, ...zones } : {}
-    const send = sendUpdates(toRecord(master), change)
+    const stored = toRecord(master)
+    if (Object.keys(change).some((key) => !OWN_KEYS.includes(key)))
+      checkSeriesGuests(stored, expectedGuests)
+    const send = sendUpdates(stored, change)
     if (scope === 'series') {
       const patch = async (latest: GoogleEvent): Promise<EventRecord> => {
         const out = body({ ...change, ...times }, latest)
@@ -302,7 +316,7 @@ export async function updateGoogleSeries(
         if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
         const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
         const same = (['start', 'end', 'recurrence'] as const).every((k) => JSON.stringify(latest[k]) === JSON.stringify(master[k]))
-        if (!same) throw new ConflictError(instance)
+        if (!same || guestsOf(latest) !== guestsOf(master)) throw new ConflictError(instance)
         return await patch(latest)
       }
     }
@@ -411,7 +425,8 @@ export async function deleteGoogleSeries(
   calendarRemoteId: string,
   record: EventRecord,
   scope: 'following' | 'series',
-  notify?: boolean
+  notify?: boolean,
+  expectedGuests?: string | null
 ): Promise<void> {
   const url = (query?: string): string => eventUrl(calendarRemoteId, record.seriesRemoteId!, query)
   let master: GoogleEvent
@@ -424,6 +439,7 @@ export async function deleteGoogleSeries(
   }
   if (master.status === 'cancelled') return
   if (master.organizer?.self !== true) throw new Error('Only the organizer can delete all events.')
+  checkSeriesGuests(toRecord(master), expectedGuests)
   if (scope === 'series') return deleteGoogleEvent(deps, calendarRemoteId, toRecord(master), notify)
   const { first, repeat } = seriesOf(master)
   const date = (t: number): string => dayOf({ start: t, allDay: record.allDay }, first.zone).date

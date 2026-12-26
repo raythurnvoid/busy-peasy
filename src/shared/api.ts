@@ -59,8 +59,18 @@ export type Answer = Exclude<Response, 'organizer' | 'none'>
 // Which events of a repeating one an answer or change is for. 'following': this one and later ones. 'series': all of them.
 export type Scope = 'event' | 'following' | 'series'
 
+// The page keeps this snapshot until the user finishes the action.
+export interface EventRef {
+  id: number
+  key: string
+  version: string | null
+  consent: string
+  seriesGuests?: string
+}
+
 export interface CalendarEvent {
   id: number
+  target: Omit<EventRef, 'id'>
   calendarId: number
   title: string
   // For all-day events start/end are UTC midnight of startDate/endDate. Use the dates to render.
@@ -153,6 +163,8 @@ export interface Repeat {
 
 // The rule of a repeating event's series.
 export interface Series {
+  // The page checks these guests for a series change. Empty means nobody to tell.
+  guestKey?: string
   // null: a rule the app cannot read (Google web and Outlook can make more kinds).
   repeat: Repeat | null
   // Start of the series' first event.
@@ -277,7 +289,8 @@ export type UpdateCheck =
   | { status: 'current' | 'dev' | 'error'; currentVersion: string }
   | { status: 'ready'; currentVersion: string; updateVersion: string }
 
-export interface Api {
+// The page sends EventRef. The local agent contract still uses numbers.
+export interface Api<Id = number> {
   listAccounts(): Promise<Account[]>
   listCalendars(): Promise<Calendar[]>
   listEvents(range: Range): Promise<CalendarEvent[]>
@@ -285,10 +298,10 @@ export interface Api {
   // From the local DB, so only the synced dates.
   searchEvents(text: string): Promise<SearchResult>
   // Guests, full body and web link of one event, from the local DB. null: the event is gone.
-  getEventDetails(eventId: number): Promise<EventDetails | null>
+  getEventDetails(eventId: Id): Promise<EventDetails | null>
   // The rule of a repeating event: from the stored Outlook series, or read from Google. null: not repeating. Throws when
   // the event is gone, the rule cannot be loaded, or the provider read fails.
-  getSeries(eventId: number): Promise<Series | null>
+  getSeries(eventId: Id): Promise<Series | null>
   // People seen in the account's events, newest first, without the user. The guest field suggests them.
   listPeople(accountId: number): Promise<Pick<Guest, 'email' | 'name'>[]>
   // When other people are busy, read now from a Microsoft 365 account. Read only: no event is opened or changed.
@@ -304,10 +317,14 @@ export interface Api {
   createEvent(input: EventInput, notify?: boolean): Promise<CalendarEvent>
   // scope (default 'event'): which events of a repeating one change; only for the organizer's own series.
   // null: a series write gave the event a new id or removed it; the view reloads.
-  updateEvent(eventId: number, patch: EventPatch, options?: { notify?: boolean; scope?: Scope }): Promise<CalendarEvent | null>
-  deleteEvent(eventId: number, options?: { notify?: boolean; scope?: Scope }): Promise<void>
+  updateEvent(
+    eventId: Id,
+    patch: EventPatch,
+    options?: { notify?: boolean; scope?: Scope }
+  ): Promise<CalendarEvent | null>
+  deleteEvent(eventId: Id, options?: { notify?: boolean; scope?: Scope }): Promise<void>
   // Answers an invite. Scope 'series' also replaces the answers given to single events.
-  respondEvent(eventId: number, answer: Answer, scope: Scope): Promise<void>
+  respondEvent(eventId: Id, answer: Answer, scope: Scope): Promise<void>
   openLink(url: string): Promise<void>
   // Main writes the clipboard: the page has no clipboard permission (security.ts denies all).
   copyText(text: string): Promise<void>
