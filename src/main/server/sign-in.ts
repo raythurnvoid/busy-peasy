@@ -205,7 +205,7 @@ export class SignIns {
   }
 
   get routes(): object {
-    return { native: !!this.config.clientId, private: !!this.links?.privateAvailable }
+    return { native: !!this.config.clientId, private: !!this.links?.privateAvailable, links: !!this.links }
   }
 
   async owner(device: string, path: string, body: Body): Promise<object> {

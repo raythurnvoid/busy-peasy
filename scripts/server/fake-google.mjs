@@ -72,6 +72,8 @@ globalThis.fetch = async (input, init) => {
   if (url.href === 'https://oauth2.googleapis.com/token') {
     const params = init.body
     const web = params.get('client_id') === 'mock-web'
+    // The Worker's compatibility date rejects 'error'. Never follow token redirects.
+    if (web && init.redirect !== 'manual') throw new TypeError('Expected manual Web token redirects')
     if (
       params.get('client_secret') !== (web ? 'mock-web-secret' : 'mock-client-secret') ||
       (!web && params.get('client_id') !== process.env.GOOGLE_CLIENT_ID)

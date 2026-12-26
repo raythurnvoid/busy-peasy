@@ -30,6 +30,9 @@ Customers need no Google Cloud project, Web credential or registered return addr
    in `website` and runs the Worker first for `/google/*`. Keep the Worker source, maps, local settings
    and logs outside the assets folder. The config in `website` is only for local static preview.
    Keep the combined Worker config for later download-page changes too.
+   Test the Google token request in the Workers runtime with the configured date. The Worker uses
+   [manual redirects](https://developers.cloudflare.com/workers/runtime-apis/request/) and rejects
+   non-success responses. With this date, `redirect: 'error'` fails before the request leaves the Worker.
 5. Check Cloudflare logging, analytics, tracing, caching, proxy rules and error collection.
    Disable capture of callback queries, bodies, identity and authorization data on every layer.
    Bypass cache for `/google/*`. Do not use redirects, injected scripts or rewrites on these paths.

@@ -26,7 +26,9 @@ function button(parent, text, action, secondary = false) {
     try {
       await action()
     } catch (error) {
-      notice.textContent = error.message
+      notice.textContent = error.message === 'stale_owner'
+        ? 'The sign-in owner changed. Refresh status and check the account.'
+        : error.message
       if (error.message === 'forbidden') pair()
     } finally {
       item.disabled = false
@@ -193,8 +195,13 @@ async function load() {
     const card = show(content, 'article')
     show(card, 'strong', account.email + ' · #' + account.id)
     show(card, 'p', account.status + ' · Last sync ' + date(account.lastSyncAt))
-    if (!state.ownerSet)
-      button(card, 'Use as sign-in owner', () => change('/accounts/owner', { id: account.id }))
+    if (account.id === state.ownerId)
+      show(card, 'p', 'Sign-in owner · Choose this account at the first Google prompt.')
+    else if (state.routes.links)
+      button(card, 'Use as sign-in owner', async () => {
+        if (confirm('Use ' + account.email + ' for the first Google prompt? This cancels pending sign-in links.'))
+          await change('/accounts/owner', { id: account.id, previousId: state.ownerId })
+      }, true)
     if (state.ownerSet && state.routes.private)
       button(card, 'Reconnect from another device', () => privateLogin({ accountId: account.id }))
     for (const w of state.warnings.filter((w) => w.accountId === account.id))

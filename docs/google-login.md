@@ -6,11 +6,17 @@ You can add a calendar without giving a CLI or agent permission to read it. The 
 and Tailscale. The [operator setup](#configure-the-destination) must be complete on the server.
 
 1. On the server, open your [paired owner page](linux-server.md#pair-and-sign-in).
-   If your own account is already there, choose **Use as sign-in owner** once.
+   Reload the page after an upgrade to see the new buttons.
+   If your own account is already there, look for **Sign-in owner**. If needed, choose
+   **Use as sign-in owner** on the right account and confirm. Changing the owner cancels
+   pending links and keeps your calendars. Use the same owner on an enrolled Windows PC.
    On an empty server, enter your Google email and choose **Add owner from another device**.
    First setup requires Gmail or a Google Workspace address verified by Google.
 2. Later, choose **Add from another device** or **Reconnect from another device** on an account.
-   Open the private link on your approved laptop within ten minutes. Keep it out of chat and logs.
+   Open the private link on your approved laptop within ten minutes. If you use a trusted remote
+   desktop with private clipboard sharing, click the link field to select it. Copy just that link
+   and paste it into the laptop browser's address bar. Keep clipboard history and cloud sync off,
+   then clear both clipboards. Never send the link, a Google code or a callback address in chat.
 3. Check the server address and action. Click **Sign in with Google**. The Busy Peasy site shows the
    actual address of the page that opened it. Check the full host and port again before clicking
    **Continue with Google**. Allow both tabs to open and keep them open.

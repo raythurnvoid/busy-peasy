@@ -48,7 +48,7 @@ function scopes({ windows }, owner) {
 
 async function tokens(env, grant, params, owner = false) {
   const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000),
     body: new URLSearchParams({
       client_id: env.GOOGLE_WEB_ID, client_secret: env.GOOGLE_WEB_SECRET, ...params
     })

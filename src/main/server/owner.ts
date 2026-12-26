@@ -71,14 +71,17 @@ export class Owner {
     if (path === '/pair' && method === 'POST') return this.pair(body)
     const device = this.device(key)
     const { policy } = this.store
-    if (method === 'GET' && path === '/state')
+    if (method === 'GET' && path === '/state') {
+      const accounts = listAccounts(this.store.db)
       return {
         access: policy.access,
         version: this.version,
         routes: this.signs.routes,
         ownerSet: !!policy.owner,
+        ownerId: policy.owner &&
+          accounts.find((a) => this.store.grant(a.id).sub === policy.owner)?.id,
         device: device.id,
-        accounts: listAccounts(this.store.db),
+        accounts,
         missing: this.store.missing(),
         warnings: warnings(this.store, this.google),
         requests: this.signs.list(),
@@ -90,10 +93,14 @@ export class Owner {
         })),
         devices: policy.devices.map(({ id, expiresAt }) => ({ id, expiresAt }))
       }
+    }
     if (method !== 'POST') forbidden()
     if (path === '/devices/code') return { code: this.generate() }
     if (path === '/accounts/owner') {
-      requireValid(!policy.owner)
+      const previous = body.previousId === undefined
+        ? undefined
+        : this.store.grant(id(body.previousId)).sub
+      if (previous !== policy.owner) throw new Failure(409, 'stale_owner')
       const { sub } = this.store.grant(id(body.id))
       this.store.change((next) => { next.owner = sub })
       this.sweep()
