@@ -58,6 +58,8 @@
   let saveButton: HTMLButtonElement
   let error = $state('')
   let update = $state<UpdateCheck>()
+  let checkButton: HTMLButtonElement
+  let updateMessage: HTMLParagraphElement
   let checking = $state(false)
   let restarting = $state(false)
   let discard = $state<'close' | 'restart' | null>(null)
@@ -151,6 +153,12 @@
   $effect(() => {
     dialog?.showModal()
     dialog?.querySelector<HTMLButtonElement>('[role="tab"]')?.focus()
+  })
+
+  // Move focus before Check disappears. Restart needs a separate Tab.
+  $effect.pre(() => {
+    if (installVersion && section === 'General' && document.activeElement === checkButton)
+      updateMessage.focus()
   })
 </script>
 
@@ -278,7 +286,11 @@
         <fieldset>
           <legend>Updates</legend>
           <div class="update-row">
-            <p role={section === 'General' ? 'status' : undefined}>
+            <p
+              bind:this={updateMessage}
+              tabindex="-1"
+              role={section === 'General' ? 'status' : undefined}
+            >
               {#if installError}
                 {installError}
               {:else if installVersion}
@@ -308,8 +320,12 @@
                 {restarting ? 'Restarting…' : 'Restart to update'}
               </button>
             {:else if update?.status !== 'dev'}
-              <button type="button" class="pill-btn" aria-disabled={checking} onclick={checkUpdates}
-                >Check for updates</button
+              <button
+                bind:this={checkButton}
+                type="button"
+                class="pill-btn"
+                aria-disabled={checking}
+                onclick={checkUpdates}>Check for updates</button
               >
             {/if}
           </div>

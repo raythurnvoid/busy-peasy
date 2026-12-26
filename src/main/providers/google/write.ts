@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Answer, EventInput, GuestEdit, Repeat, Series } from '../../../shared/api'
 import { EVENT_CHANGED, GUEST_FLAGS, SHOWN } from '../../../shared/events'
 import { cutRrule, dayOf, exdateLine, exdates, fromRrule, makesDay, ruleParts, scopeChoices, shiftStart, toRrule, weekStartOf, type First } from '../../../shared/repeat'
@@ -296,10 +297,14 @@ async function recurrenceOf(
   return moved.length > 0 ? [rule, exdateLine(moved, plan.next.allDay)] : [rule]
 }
 
-// A reply or a different order is safe to retry. An incomplete list is not.
-function sameGuests(master: GoogleEvent, latest: GoogleEvent): boolean {
+// Check the plan and the fields we write or copy. Guest replies and order can change.
+function canRetry(master: GoogleEvent, latest: GoogleEvent, fields: string[]): boolean {
   if (latest.attendeesOmitted || !latest.organizer?.self || latest.status === 'cancelled')
     return false
+  for (const key of ['start', 'end', 'recurrence', ...fields]) {
+    if (key === 'attendees') continue
+    if (!isDeepStrictEqual(Reflect.get(master, key), Reflect.get(latest, key))) return false
+  }
   const guests = (e: GoogleEvent): string =>
     JSON.stringify(
       (e.attendees ?? [])
@@ -349,23 +354,24 @@ export async function updateGoogleSeries(
       checkSeriesGuests(stored, expectedGuests)
     const send = sendUpdates(stored, change)
     if (scope === 'series') {
-      const patch = async (latest: GoogleEvent): Promise<EventRecord> => {
-        const out = body({ ...change, ...times }, latest)
+      const edits = { ...change, ...times }
+      const patch = async (
+        latest: GoogleEvent,
+        out: Record<string, unknown>
+      ): Promise<EventRecord> => {
         if (plan.rewrite || plan.moved) out.recurrence = await recurrenceOf(deps, calendarRemoteId, latest, plan, windowEnd)
         const query = send + conferenceFlag(out) + labelFlag(out)
         const updated = await googleRequest<GoogleEvent>(deps, url(latest.id, query), { method: 'PATCH', body: out, headers: { 'If-Match': latest.etag! } })
         return toRecord(await colorIdPatch(deps, url(latest.id), updated, change))
       }
       try {
-        return await patch(master)
+        return await patch(master, body(edits, master))
       } catch (error) {
-        // A guest's answer also changes the series. Once more on the new copy, only when the times and rule the plan was
-        // made from are the same; else a conflict.
         if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
         const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
-        const same = (['start', 'end', 'recurrence'] as const).every((k) => JSON.stringify(latest[k]) === JSON.stringify(master[k]))
-        if (!same || !sameGuests(master, latest)) throw new ConflictError(instance)
-        return await patch(latest)
+        const out = body(edits, latest)
+        if (!canRetry(master, latest, Object.keys(out))) throw new ConflictError(instance)
+        return await patch(latest, out)
       }
     }
     return await splitSeries(deps, calendarRemoteId, master, instance, change, plan, {
@@ -449,11 +455,9 @@ async function splitSeries(
     try {
       await end(master)
     } catch (error) {
-      // Once more on a fresh copy, only when the title, times, rule and guests the new series copied are the same.
       if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
       const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
-      const same = (['summary', 'start', 'end', 'recurrence'] as const).every((k) => JSON.stringify(latest[k]) === JSON.stringify(master[k]))
-      if (!same || !sameGuests(master, latest)) throw error
+      if (!canRetry(master, latest, COPIED)) throw error
       await end(latest)
     }
   } catch (error) {

@@ -923,6 +923,39 @@ describe('buttons', () => {
     }
   )
 
+  it.each(['reply', 'signal'])('a ready %s moves focus from Check to the message', async (how) => {
+    await open()
+    await click('button', 'Settings')
+    await read(() => {
+      window.api.checkForUpdates = () =>
+        new Promise((resolve, reject) => {
+          window.saves.push({
+            done: () =>
+              resolve({ status: 'ready', currentVersion: '1.0.0', updateVersion: '1.0.1' }),
+            fail: reject
+          })
+        })
+      window.api.installUpdate = window.api.saveSettings as never
+      document.querySelector<HTMLElement>('.update-row button')!.focus()
+    })
+    await press('Shift+Tab', 'Tab', 'Enter')
+    await expect.poll(saves).toBe(1)
+    if (how === 'signal') await read(() => window.updateReady!('1.0.1'))
+    else await read(() => window.saves[0].done())
+    await nextFrame()
+    expect(await count('.update-row p:focus-visible')).toBe(1)
+    expect(await focus()).toBe('Busy Peasy 1.0.1 is ready.')
+    await press('Enter', ' ')
+    expect(await saves()).toBe(1)
+    await press('Tab')
+    expect(await focus()).toBe('Restart to update')
+    if (how === 'signal') {
+      await read(() => window.saves[0].done())
+      await nextFrame()
+      expect(await focus()).toBe('Restart to update')
+    }
+  })
+
   it('a restart that fails after Settings were closed shows a message', async () => {
     await open()
     await read(() => {

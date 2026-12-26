@@ -464,13 +464,14 @@ describe('google series writes', () => {
     expect(patch.body!.start).toBeUndefined()
   })
 
-  it('tries all events once more after a 412 only when the times and rule it planned with are the same', async () => {
+  it('tries all events once more after a 412 for a reply and unrelated location change', async () => {
     const record = toRecord(instance('2026-12-15'))
     const change = { title: 'Daily' }
     let tries = 0
     const fresh: GoogleEvent = {
       ...master,
       etag: '"m2"',
+      location: 'New room',
       attendees: [{ ...attendees[1], responseStatus: 'accepted' }, attendees[0]]
     }
     route = google((c) => {
@@ -642,9 +643,36 @@ describe('google series writes', () => {
     expect(writes()).toEqual(['POST /', 'POST /'])
   })
 
+  it.each(['series', 'following'])('protects a concurrent edit on a %s retry', async (scope) => {
+    const changed = scope === 'series' ? { summary: 'Other title' } : { location: 'New room' }
+    let patches = 0
+    route = google((c) => {
+      if (c.method === 'PATCH' && patches++ === 0) return new Response('{}', { status: 412 })
+      if (c.method === 'GET' && c.path === `${EVENTS}/s1` && patches)
+        return { ...master, ...changed, etag: '"m2"' }
+      return undefined
+    })
+    if (scope === 'series') {
+      const record = toRecord(instance('2026-12-15'))
+      const change = { title: 'Daily' }
+      await expect(
+        updateGoogleSeries(deps, 'me@gmail.com', record, change, scope, 'x', END)
+      ).rejects.toThrow(ConflictError)
+      expect(writes()).toEqual(['PATCH /s1'])
+    } else {
+      await expect(split()).rejects.toThrow('Could not change this and following events.')
+      expect(writes()).toEqual(['POST /', 'PATCH /s1', 'DELETE /n1'])
+      expect(calls.at(-1)!.headers['If-Match']).toBe('"n1"')
+    }
+  })
+
   it('ends the old series once more after a 412 only when the guests and times it copied are the same', async () => {
     let cuts = 0
-    const fresh = { ...master, etag: '"m2"' }
+    const fresh: GoogleEvent = {
+      ...master,
+      etag: '"m2"',
+      attendees: [{ ...attendees[1], responseStatus: 'accepted' }, attendees[0]]
+    }
     route = google((c) => {
       if (c.method === 'PATCH' && cuts++ === 0) return new Response('{}', { status: 412 })
       if (c.method === 'GET' && c.path === `${EVENTS}/s1` && cuts > 0) return fresh
