@@ -5,12 +5,14 @@
   let {
     kind,
     choices,
+    eventTitle,
     guests = false,
     onanswer
   }: {
     kind: 'edit' | 'delete'
-    // Two or more, in Google's order. One choice needs no question.
+    // One choice still needs confirmation for a split or a missing rule.
     choices: Scope[]
+    eventTitle?: string
     // The series has guests: a split also invites them again.
     guests?: boolean
     // null: Cancel, nothing changes.
@@ -36,8 +38,8 @@
 
   $effect(() => {
     dialog?.showModal()
-    // The checked choice, so the arrow keys move between them at once.
-    dialog?.querySelector<HTMLInputElement>('input:checked')?.focus()
+    // A late question must not take Enter meant for the calendar.
+    dialog?.querySelector<HTMLElement>(eventTitle === undefined ? 'input:checked' : 'h2')?.focus()
   })
 
   // close() gives focus back to where it was (Save, Delete or the dragged event).
@@ -53,6 +55,7 @@
   class="pz-panel"
   bind:this={dialog}
   aria-labelledby="scope-title"
+  aria-describedby={eventTitle === undefined ? undefined : 'scope-event'}
   onkeydown={(e) => e.stopPropagation()}
   oncancel={(e) => {
     // Esc is Cancel.
@@ -67,7 +70,13 @@
       answer(picked)
     }}
   >
-    <h2 id="scope-title">{kind === 'edit' ? 'Edit recurring event' : 'Delete recurring event'}</h2>
+    <h2 id="scope-title" tabindex="-1">{kind === 'edit' ? 'Edit recurring event' : 'Delete recurring event'}</h2>
+    {#if eventTitle !== undefined}
+      <p id="scope-event">{eventTitle || '(No title)'}</p>
+      {#if choices.length === 1 && choices[0] === 'event'}
+        <p>Could not load the repeat rule. This change applies to this event only.</p>
+      {/if}
+    {/if}
     <!-- Named by the title, so a screen reader says "Edit recurring event, grouping". -->
     <fieldset aria-labelledby="scope-title">
       {#each choices as scope (scope)}
@@ -103,6 +112,10 @@
     margin: 0 0 1rem;
     font-size: 1.375rem;
     font-weight: 400;
+  }
+
+  #scope-event {
+    overflow-wrap: anywhere;
   }
 
   fieldset {

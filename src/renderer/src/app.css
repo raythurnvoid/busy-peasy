@@ -306,6 +306,10 @@ body[data-drag='ns-resize'] * {
   transform: translateY(1px);
 }
 
+form > [inert] {
+  opacity: 0.6;
+}
+
 /* While a form saves, its buttons are only aria-disabled, so they keep the focus. */
 :is(.pill-btn, .filled-btn, .text-btn, .icon-btn):disabled,
 :is(.filled-btn, .text-btn)[aria-disabled='true'] {

@@ -1157,7 +1157,9 @@ describe('a held key', () => {
     await click('button', 'Design review')
     await focusOn('[role=dialog] button', 'Delete event')
     await hold('Enter')
-    expect(await focus()).toBe('Send')
+    expect(await focus()).toContain('cancellation emails')
+    await press('Enter')
+    expect(await count('dialog')).toBe(1)
     expect(await count('.toast')).toBe(0)
   })
 
@@ -1168,7 +1170,8 @@ describe('a held key', () => {
       window.api.getSeries = () =>
         new Promise((_, reject) => waiting.push(() => reject(new Error('No connection'))))
       window.endSeries = () => waiting.forEach((end) => end())
-      window.api.getEventDetails = async () => null
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
       window.api.deleteEvent = () => {
         document.title = 'sent'
         return new Promise(() => {})
@@ -1178,6 +1181,10 @@ describe('a held key', () => {
     await expect.poll(() => count('[role=dialog]')).toBe(1)
     await hold('Delete')
     await read(() => window.endSeries!())
+    await expect.poll(focus).toBe('Delete recurring event')
+    await press('Enter')
+    expect(await count('.toast')).toBe(0)
+    await click('dialog button', 'OK')
     await expect.poll(() => count('.toast button')).toBe(2)
     // A second delete would send the first one, and its Undo would be gone.
     expect(await read(() => document.title)).not.toBe('sent')
@@ -1291,14 +1298,14 @@ describe('a held key', () => {
 describe('an answer that comes late', () => {
   type Call = 'getSeries' | 'getEventDetails' | 'listEvents' | 'removeAccount'
   // From now on main answers this call only at answer().
-  const wait = (call: Call): Promise<void> =>
-    read((call) => {
+  const wait = (call: Call, newestFirst = false): Promise<void> =>
+    read((call, newestFirst) => {
       const api = window.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
       const now = api[call]
       const waiting: (() => void)[] = []
       api[call] = (...args) => new Promise((done) => waiting.push(() => done(now(...args))))
-      window.answer = (count) => waiting.splice(0, count).forEach((end) => end())
-    }, call)
+      window.answer = (count = waiting.length) => waiting.splice(newestFirst ? -count : 0, count).forEach((end) => end())
+    }, call, newestFirst)
   // count: only the first ones.
   const answer = async (count = 9): Promise<void> => {
     await read((count) => window.answer!(count), count)
@@ -1332,6 +1339,11 @@ describe('an answer that comes late', () => {
     await click('main button', 'Weekly plan', 'right')
     await click('[role=menu] button', 'Delete')
   }
+  const noGuests = (): Promise<void> =>
+    read(() => {
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
+    })
   const callHome = { id: 12, start: Date.UTC(2026, 11, 24, 9), allDay: false }
   const showCallHome = (): Promise<void> => read((event) => window.show(event as never), callHome)
 
@@ -1612,18 +1624,37 @@ describe('an answer that comes late', () => {
   })
 
   it.each([60, 120])('two slow reads for a move save only the last drop (%i px)', async (dy) => {
+    await noGuests()
     await read(() => {
       window.api.getSeries = async () => null
-      window.api.getEventDetails = async () => null
     })
     await wait('getSeries')
     await dragDown('Weekly plan', 60)
     await dragDown('Weekly plan', dy)
     await answer(1)
-    expect(await saves()).toBe(dy === 60 ? 1 : 0)
+    expect(await saves()).toBe(0)
+    expect(await count('dialog')).toBe(dy === 60 ? 1 : 0)
+    await answer()
+    await click('dialog button', 'OK')
+    expect(await saves()).toBe(1)
+    expect(await read(() => window.updates[0])).toMatchObject([
+      5, { start: Date.UTC(2026, 11, 21, dy === 60 ? 10 : 11, dy === 60 ? 15 : 30) }, { scope: 'event' }
+    ])
+  })
+
+  it.each([false, true])('both orders of guest replies save only the last drop (newest first %s)', async (newest) => {
+    await noGuests()
+    await wait('getEventDetails', newest)
+    await dragDown('Design review', 60)
+    await dragDown('Design review', 120)
+    await answer(1)
+    expect(await saves()).toBe(newest ? 1 : 0)
     await answer()
     expect(await saves()).toBe(1)
-    expect(await read(() => window.updates[0][0])).toBe(5)
+    expect(await read(() => window.updates[0])).toMatchObject([
+      1, { start: Date.UTC(2026, 11, 24, 13, 30) }, { scope: 'event' }
+    ])
+    expect(await windows()).toEqual([])
   })
 
   it('an agent cannot scroll the grid during a move', async () => {
@@ -1643,15 +1674,16 @@ describe('an answer that comes late', () => {
   })
 
   it('Undo moves the same event back and cancels its pending menu Delete', async () => {
+    await noGuests()
     await read(() => {
       const series = window.api.getSeries
       window.api.getSeries = async () => {
         window.api.getSeries = series
         return null
       }
-      window.api.getEventDetails = async () => null
     })
     await dragDown('Weekly plan', 60)
+    await click('dialog button', 'OK')
     await read(() => window.saves[0].done())
     await wait('getSeries')
     await deleteFromMenu()
@@ -1822,7 +1854,7 @@ describe('an answer that comes late', () => {
     await dragDown('Weekly plan', 60)
     await expect.poll(async () => (await windows()).join()).toBe('Edit recurring event')
     await wait('getEventDetails')
-    await press('Enter')
+    await click('dialog button', 'OK')
     await expect.poll(windows).toEqual([])
     await lunch()
     await answer()
@@ -1831,9 +1863,7 @@ describe('an answer that comes late', () => {
   })
 
   it.each(['drag', 'delete'])('a %s without a question', async (kind) => {
-    await read(() => {
-      window.api.getEventDetails = async () => null
-    })
+    await noGuests()
     await wait('getEventDetails')
     if (kind === 'drag') await dragDown('Design review', 60)
     else await openCard('Design review').then(() => press('Delete'))
@@ -1844,6 +1874,101 @@ describe('an answer that comes late', () => {
     await expect.poll(saves).toBe(kind === 'drag' ? 1 : 0)
     expect(await count('.toast')).toBe(kind === 'drag' ? 1 : 0)
     expect(await windows()).toEqual(['Movie night'])
+  })
+
+  it.each(['move', 'delete'])('safe opening of both questions for a late %s', async (kind) => {
+    await wait('getSeries')
+    if (kind === 'move') await dragDown('Weekly plan', 60)
+    else await deleteFromMenu()
+    await answer()
+    await expect.poll(focus).toContain('recurring event')
+    expect(await read(() => document.querySelector('dialog')?.textContent)).toContain('Weekly plan')
+    await press('Enter', ' ', 'ArrowDown', 'Enter')
+    expect(await count('dialog input:checked')).toBe(1)
+    expect(await saves()).toBe(0)
+    await wait('getEventDetails')
+    await press('Tab', 'ArrowDown', 'ArrowUp', 'Enter')
+    await expect.poll(windows).toEqual([])
+    await answer()
+    await expect.poll(focus).toContain('emails')
+    await press('Enter', ' ', 'ArrowRight', 'Enter')
+    expect(await count('dialog')).toBe(1)
+    expect(await count('.toast')).toBe(0)
+    expect(await saves()).toBe(0)
+    if (kind === 'delete') {
+      await press('Escape')
+      expect(await count('.toast')).toBe(0)
+      expect(await windows()).toEqual([])
+    } else {
+      await press('Tab', 'Tab', 'Tab', 'Enter')
+      await expect.poll(saves).toBe(1)
+      expect(await read(() => window.updates[0])).toMatchObject([
+        5, { start: Date.UTC(2026, 11, 21, 10, 15) }, { notify: true, scope: 'event' }
+      ])
+    }
+  })
+
+  it('a missing rule needs explicit confirmation before guest mail', async () => {
+    await read(() => {
+      window.api.getSeries = async () => { throw new Error('Offline') }
+    })
+    await dragDown('Weekly plan', 60)
+    await expect.poll(focus).toBe('Edit recurring event')
+    expect(await read(() => document.querySelector('dialog')?.textContent)).toContain('repeat rule')
+    expect(await count('dialog input')).toBe(1)
+    await press('Enter', 'Escape')
+    expect(await windows()).toEqual([])
+    expect(await saves()).toBe(0)
+    await dragDown('Weekly plan', 60)
+    await click('dialog button', 'OK')
+    await click('dialog button', 'Do not send')
+    await expect.poll(saves).toBe(1)
+    expect(await read(() => window.updates[0])).toMatchObject([5, {}, { scope: 'event', notify: false }])
+  })
+
+  it.each(['missing', 'failed'])('a %s guest read cannot authorize a move', async (how) => {
+    await read((how) => {
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async (id) => {
+        window.api.getEventDetails = details
+        if (how === 'failed') throw new Error('Offline')
+        return null
+      }
+    }, how)
+    await dragDown('Design review', 60)
+    await expect.poll(focus).toContain('guests')
+    expect(await saves()).toBe(0)
+    await press('Enter')
+    await click('dialog button', 'Retry')
+    await expect.poll(focus).toContain('update emails')
+    await click('dialog button', 'Cancel')
+    expect(await windows()).toEqual([])
+    expect(await saves()).toBe(0)
+  })
+
+  it('a guest read failure after choosing a series keeps that scope on retry', async () => {
+    await deleteFromMenu()
+    await expect.poll(focus).toBe('Delete recurring event')
+    await read(() => {
+      const details = window.api.getEventDetails
+      window.api.getEventDetails = async () => {
+        window.api.getEventDetails = details
+        return null
+      }
+      window.api.deleteEvent = async (...args) => { document.title = JSON.stringify(args) }
+      document.title = 'nothing sent'
+    })
+    await click('dialog label', 'All events')
+    await click('dialog button', 'OK')
+    await expect.poll(focus).toContain('guests')
+    await press('Enter')
+    expect(await read(() => document.title)).toBe('nothing sent')
+    expect(await count('.toast')).toBe(0)
+    await click('dialog button', 'Retry')
+    await expect.poll(focus).toContain('cancellation emails')
+    await click('dialog button', 'Send')
+    await read(() => window.dispatchEvent(new Event('pagehide')))
+    expect(await read(() => JSON.parse(document.title))).toEqual([5, { notify: true, scope: 'series' }])
   })
 
   it.each(['openEvent', 'editEvent'])('an agent hears that %s did not open', async (command) => {
@@ -1938,6 +2063,65 @@ describe('small month', () => {
 })
 
 describe('buttons', () => {
+  it.each(['small form', 'event dialog', 'Settings'])('locked save in %s', async (kind) => {
+    await open()
+    const name = kind === 'Settings' ? 'Label for second time zone' : 'Title'
+    if (kind === 'small form') await clickAt(FREE_TIME)
+    else if (kind === 'event dialog') await press('c')
+    else {
+      await click('button', 'Settings')
+      await click('dialog label', 'Show a second time zone')
+    }
+    const field = `input[aria-label="${name}"]`
+    await click(field)
+    await press(...'work')
+    const before = await agent('snapshot', {})
+    const ref = before.controls.find((c) => c.name === name)!.ref
+    const submit = kind === 'small form' ? 'Enter' : 'Ctrl+s'
+    await press(submit)
+    await expect.poll(saves).toBe(1)
+    await nextFrame()
+    expect(await focus()).toBe('Saving…')
+    await press('x', 'Enter')
+    await expect(agent('fill', { ref, value: 'gone' })).rejects.toThrow('saving')
+    await expect(agent('click', { ref })).rejects.toThrow('saving')
+    const locked = await agent('snapshot', {})
+    expect(locked.controls.some((c) => c.name === name)).toBe(false)
+    await expect(agent('fill', { name, value: 'gone' })).rejects.toThrow('saving')
+    await expect(agent('click', { name: kind === 'Settings' ? 'Event settings' : 'Calendar' })).rejects.toThrow('saving')
+    await read(() => window.saves[0].fail())
+    await expect.poll(focus).toBe(name)
+    expect(await count('[role=alert]')).toBe(1)
+    const value = (): Promise<string> => read((q) => document.querySelector<HTMLInputElement>(q)!.value, field)
+    expect(await value()).toBe('work')
+    await press(submit)
+    await expect.poll(saves).toBe(2)
+    await click(field)
+    await press('y')
+    if (kind === 'Settings') await click('dialog [role=tab]', 'Event settings')
+    else if (kind === 'event dialog') await click('dialog label', 'All day')
+    else await click(`${SMALL_FORM} button[role=combobox]`)
+    expect(await count('[role=listbox], [role=tab][aria-selected=true]:not(#settings-tab-0)')).toBe(0)
+    if (kind === 'event dialog') expect(await count('input[type=time]')).toBe(2)
+    expect(await value()).toBe('work')
+    await read(() => window.saves[1].done())
+    await expect.poll(() => count('button[type=submit]')).toBe(0)
+    expect(await saves()).toBe(2)
+  })
+
+  it('moving focus while saving keeps it on Cancel after a failure', async () => {
+    await open()
+    await press('c')
+    await click('dialog .title')
+    await press('a', 'Ctrl+s')
+    await expect.poll(focus).toBe('Saving…')
+    await press('Shift+Tab')
+    await expect.poll(focus).toBe('Cancel')
+    await read(() => window.saves[0].fail())
+    await expect.poll(() => count('[role=alert]')).toBe(1)
+    expect(await focus()).toBe('Cancel')
+  })
+
   it.each([
     ['the event dialog', () => press('c')],
     ['the small form', () => clickAt(FREE_TIME)],

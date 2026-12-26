@@ -178,7 +178,7 @@
     return move ? { ...event, ...move } : event
   }
   // The "send updates" question for a meeting the user organizes, asked before the write. times null: a delete.
-  let asking: { event: CalendarEvent; times: Times | null; scope: Scope } | null = $state(null)
+  let asking: { event: CalendarEvent; times: Times | null; scope: Scope; retry?: () => void } | null = $state(null)
   // The "which events" question for a drag or a delete of one event of the user's own series, asked first. guests: the
   // note says they get mail. color: a color pick waits for the answer (key null: Default).
   let scoping: { event: CalendarEvent; times: Times | null; choices: Scope[]; guests: boolean; color?: { key: string | null } } | null = $state(null)
@@ -848,30 +848,31 @@
     if (previous && previous.key !== key) cancelPending(event)
     pending.set(event.id, action)
     const stillWaits = waiting(action)
-    const series =
-      !chosen && ownSeries(event) && !event.cancelled
-        ? await window.api.getSeries(event.id).catch(() => null)
-        : null
+    const needsRule = !chosen && ownSeries(event) && !event.cancelled
+    const series = needsRule ? await window.api.getSeries(event.id).catch(() => null) : null
     const outlook = !!times && accountOf(event.calendarId)?.provider === 'outlook'
     const choices = chosen ? [chosen] : choicesFor(series, event, times ?? event, { outlook })
-    const guests = !event.cancelled && (await hasGuestsToTell(event))
+    const guests = !event.cancelled && (await hasGuestsToTell(event).catch(() => null))
     if (pending.get(event.id) !== action) return
     const scope = choices[0]
-    const askWhich = !chosen && asksScope(choices)
+    const askWhich = !chosen && (asksScope(choices) || (needsRule && !series))
     // An independent move with no question can still save after the user goes on.
-    if ((!times || askWhich || guests) && !stillWaits()) return cancelPending(event)
+    if ((!times || askWhich || guests !== false) && !stillWaits()) return cancelPending(event)
     pending.delete(event.id)
-    if (askWhich) scoping = { event, times, choices, guests }
+    if (guests === null) {
+      // Retry the same step. A missing guest list never means permission to send mail.
+      asking = { event, times, scope, retry: () => void askScope(event, times, chosen) }
+    } else if (askWhich) scoping = { event, times, choices, guests }
     else if (guests) asking = { event, times, scope }
     else if (times) send(event, times, undefined, timesOf(event), scope)
     else startDelete(event, undefined, scope)
   }
 
   // A change to a meeting the user organizes emails the guests, so ask first. Rooms and the user do not count.
-  async function hasGuestsToTell(event: CalendarEvent): Promise<boolean> {
+  async function hasGuestsToTell(event: CalendarEvent): Promise<boolean | null> {
     if (!event.isOrganizer || event.attendeeCount === 0) return false
     const details = await window.api.getEventDetails(event.id)
-    return !!details && hasGuests(details.guests)
+    return details && hasGuests(details.guests)
   }
 
   // Asks which events, then about cancellation emails, like Google.
@@ -1405,6 +1406,8 @@
 
 {#if asking}
   <SendUpdates
+    eventTitle={asking.event.title}
+    onretry={asking.retry}
     provider={accountOf(asking.event.calendarId)?.provider ?? 'google'}
     kind={asking.times ? 'move' : 'delete'}
     onanswer={(notify) => {
@@ -1425,6 +1428,7 @@
 {#if scoping}
   <ScopeDialog
     kind={scoping.times || scoping.color ? 'edit' : 'delete'}
+    eventTitle={scoping.color ? undefined : scoping.event.title}
     choices={scoping.choices}
     guests={scoping.guests}
     onanswer={(scope) => {

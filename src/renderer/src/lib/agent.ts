@@ -135,15 +135,17 @@ export function snapshot(): { dialog: string | null; messages: string[]; focused
 
 // By ref from the last snapshot, or by name (any case) and maybe role among the controls on screen now.
 function find(target: { ref?: unknown; name?: unknown; role?: unknown }): HTMLElement {
+  const missing = (message: string): Error =>
+    new Error(document.querySelector('form > [inert]') ? 'The form is saving. Please wait.' : message)
   if (target.ref !== undefined) {
     const el = last[target.ref as number]
-    if (!controls().includes(el)) throw new Error('This ref is gone. Take a new snapshot.')
+    if (!controls().includes(el)) throw missing('This ref is gone. Take a new snapshot.')
     return el
   }
   if (typeof target.name !== 'string') throw new Error('Give a ref or a name.')
   const name = target.name.toLowerCase()
   const found = controls().filter((el) => nameOf(el).toLowerCase() === name && (!target.role || roleOf(el) === target.role))
-  if (found.length === 0) throw new Error(`No control is named "${target.name}". Take a snapshot to see the names.`)
+  if (found.length === 0) throw missing(`No control is named "${target.name}". Take a snapshot to see the names.`)
   if (found.length > 1) throw new Error(`${found.length} controls are named "${target.name}". Use a ref from a snapshot.`)
   return found[0]
 }

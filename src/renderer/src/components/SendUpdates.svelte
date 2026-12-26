@@ -6,9 +6,13 @@
   let {
     provider,
     kind = 'move',
+    eventTitle,
+    onretry,
     onanswer
   }: {
     provider: Provider
+    eventTitle?: string
+    onretry?: () => void
     // move: new times from a drag. invite / update / cancel: a save in the edit dialog. delete: the event goes.
     kind?: 'move' | 'invite' | 'update' | 'cancel' | 'delete'
     // true: send. false: do not send (Google only). null: back, nothing changes.
@@ -34,8 +38,9 @@
 
   $effect(() => {
     dialog?.showModal()
-    // Focus on Send, like Google.
-    send?.focus()
+    // Keep Send for a direct form save. A calendar question may arrive after a wait.
+    if (eventTitle === undefined) send?.focus()
+    else dialog?.querySelector('h2')?.focus()
   })
 
   // close() gives focus back to where it was (the Save or Delete button).
@@ -51,6 +56,7 @@
   class="pz-panel"
   bind:this={dialog}
   aria-labelledby="send-updates-title"
+  aria-describedby={eventTitle === undefined ? undefined : 'send-event'}
   onkeydown={(e) => e.stopPropagation()}
   oncancel={(e) => {
     // Esc is Cancel (Back to editing).
@@ -58,22 +64,37 @@
     answer(null)
   }}
 >
-  {#if provider === 'google'}
-    <h2 id="send-updates-title">{google}</h2>
-  {:else}
-    <h2 id="send-updates-title">{title}</h2>
+  <h2 id="send-updates-title" tabindex="-1">
+    {onretry ? 'Could not check the guests' : provider === 'google' ? google : title}
+  </h2>
+  {#if eventTitle !== undefined}<p id="send-event">{eventTitle || '(No title)'}</p>{/if}
+  {#if onretry}
+    <p>Nothing changed. Try again or cancel.</p>
+  {:else if provider !== 'google'}
     <p>{text}</p>
   {/if}
   <div class="buttons">
     <button type="button" class="pill-btn" onclick={() => answer(null)}>
       {kind === 'move' || kind === 'delete' ? 'Cancel' : 'Back to editing'}
     </button>
-    {#if provider === 'google'}
-      <button type="button" class="pill-btn" onclick={() => answer(false)}>Do not send</button>
+    {#if onretry}
+      <button
+        type="button"
+        class="filled-btn"
+        onclick={() => {
+          const retry = onretry
+          answer(null)
+          retry?.()
+        }}>Retry</button
+      >
+    {:else}
+      {#if provider === 'google'}
+        <button type="button" class="pill-btn" onclick={() => answer(false)}>Do not send</button>
+      {/if}
+      <button bind:this={send} type="button" class="filled-btn" onclick={() => answer(true)}
+        >Send</button
+      >
     {/if}
-    <button bind:this={send} type="button" class="filled-btn" onclick={() => answer(true)}
-      >Send</button
-    >
   </div>
 </dialog>
 
@@ -96,6 +117,7 @@
 
   p {
     margin: 0 0 1rem;
+    overflow-wrap: anywhere;
     color: var(--on-surface-variant);
   }
 

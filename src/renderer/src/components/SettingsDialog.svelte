@@ -3,6 +3,7 @@
   import type { Settings, UpdateCheck } from '../../../shared/api'
   import { EVENT_MINUTES, MAX_ZONE_LABEL, WEEK_STARTS } from '../../../shared/settings'
   import { errorMessage } from '../lib/sign-in.svelte'
+  import { focusSave } from '../lib/save-focus'
   import { pcZone } from '../lib/time'
   import { focusWrong } from '../lib/wrong-field'
   import ConfirmDialog from './ConfirmDialog.svelte'
@@ -54,6 +55,7 @@
   let form = $state($state.snapshot(initial))
   let section = $state(SECTIONS[0])
   let saving = $state(false)
+  let saveButton: HTMLButtonElement
   let error = $state('')
   let update = $state<UpdateCheck>()
   let checking = $state(true)
@@ -112,6 +114,7 @@
 
   async function save(): Promise<void> {
     if (saving) return
+    const restore = focusSave(saveButton)
     error = ''
     saving = true
     const changed = changes()
@@ -122,6 +125,7 @@
       if (!closed) onclose()
     } catch (e) {
       error = errorMessage(e)
+      restore()
       if (closed && changed.length > 0)
         onlateerror(
           `Could not save Settings: ${changed.map((key) => NAMES[key]).join(', ')}. ${error}`,
@@ -186,7 +190,7 @@
       void save()
     }}
   >
-    <div class="sidebar">
+    <div class="sidebar" inert={saving}>
       <h2 id="settings-title">Settings</h2>
       <div role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         {#each SECTIONS as name, i (name)}
@@ -227,6 +231,7 @@
     <div
       role="tabpanel"
       id="settings-panel-0"
+      inert={saving}
       aria-labelledby="settings-tab-0"
       hidden={section !== 'General'}
     >
@@ -311,6 +316,7 @@
     <div
       role="tabpanel"
       id="settings-panel-1"
+      inert={saving}
       aria-labelledby="settings-tab-1"
       hidden={section !== 'Event settings'}
     >
@@ -347,6 +353,7 @@
     <div
       role="tabpanel"
       id="settings-panel-2"
+      inert={saving}
       aria-labelledby="settings-tab-2"
       hidden={section !== 'Appearance'}
     >
@@ -395,7 +402,7 @@
     <div class="dialog-actions">
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <button type="button" class="pill-btn" onclick={close}>Cancel</button>
-      <button type="submit" class="filled-btn" aria-disabled={saving}
+      <button bind:this={saveButton} type="submit" class="filled-btn" aria-disabled={saving}
         >{saving ? 'Saving…' : 'Save'}</button
       >
     </div>

@@ -5,6 +5,7 @@
   import { fitsDate, moveRepeat, sameRepeat, weekday } from '../../../shared/repeat'
   import { asksScope, choicesFor, presets, repeatText } from '../lib/repeat'
   import { formats, prefs } from '../lib/settings.svelte'
+  import { focusSave } from '../lib/save-focus'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, dateKey, fromDateKey, localeWeekStart, pcZone, wallTime, zoneLabel, zoneOffset, zonedTime } from '../lib/time'
   import { tip } from '../lib/tip'
@@ -140,7 +141,7 @@
   let saving = $state(false)
   let error = $state('')
   let dialog: HTMLDialogElement | undefined = $state()
-  let saveButton: HTMLButtonElement | undefined = $state()
+  let saveButton: HTMLButtonElement
   const dirty = $derived(JSON.stringify(form) !== JSON.stringify(start))
 
   const calendar = $derived(calendars.find((c) => c.id === form.calendarId))
@@ -433,6 +434,7 @@
   }
 
   async function send(notify?: boolean): Promise<void> {
+    const restore = focusSave(saveButton)
     saving = true
     try {
       await onsave(pending!.input, { notify, guests: pending!.guests, scope: pending!.scope })
@@ -441,6 +443,7 @@
     } catch (e) {
       // The provider call runs in main, so say a lost network plainly, like the rest of the app.
       error = navigator.onLine ? errorMessage(e) : 'You are offline.'
+      restore()
     } finally {
       saving = false
     }
@@ -539,7 +542,7 @@
   >
     <h2 id="event-dialog-title">{viewOnly ? 'Reminders' : editing ? 'Edit event' : 'New event'}</h2>
     <!-- Only this part scrolls, so the error, Save and Cancel stay in view, like Settings. -->
-    <div class="body">
+    <div class="body" inert={saving}>
       {#if viewOnly}<p class="note">This calendar is view only. Reminders you set here stay in this app.</p>{/if}
       {#if recurring && !ownSeries}<p class="note">Changes apply to this event only.</p>{/if}
       {#if timesLocked && !viewOnly}<p class="note">Only the organizer can change the time.</p>{/if}

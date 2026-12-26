@@ -3,6 +3,7 @@
   import { Popover, PopoverProvider } from 'html-blazing-popovers/svelte/popover'
   import type { Calendar, EventInput } from '../../../shared/api'
   import { formats } from '../lib/settings.svelte'
+  import { focusSave } from '../lib/save-focus'
   import { errorMessage } from '../lib/sign-in.svelte'
   import { addDays, fromDateKey } from '../lib/time'
   import SelectField from './SelectField.svelte'
@@ -30,12 +31,14 @@
       : `${formats.day.format(draft.start)} · ${formats.time.formatRange(draft.start, draft.end)}`
   )
   let saving = $state(false)
+  let saveButton: HTMLButtonElement
   let error = $state('')
   let closed = false
   onDestroy(() => (closed = true))
 
   async function save(): Promise<void> {
     if (saving) return
+    const restore = focusSave(saveButton)
     saving = true
     error = ''
     try {
@@ -44,6 +47,7 @@
       if (!closed) onclose()
     } catch (e) {
       error = errorMessage(e)
+      restore()
     } finally {
       saving = false
     }
@@ -66,13 +70,15 @@
         void save()
       }}
     >
-      <input class="title" placeholder="Add title" aria-label="Title" bind:value={draft.title} />
-      <div class="when">{when}</div>
-      <SelectField
-        label="Calendar"
-        bind:value={draft.calendarId}
-        options={calendars.map(({ id, name }) => ({ value: id, label: name }))}
-      />
+      <div class="fields" inert={saving}>
+        <input class="title" placeholder="Add title" aria-label="Title" bind:value={draft.title} />
+        <div class="when">{when}</div>
+        <SelectField
+          label="Calendar"
+          bind:value={draft.calendarId}
+          options={calendars.map(({ id, name }) => ({ value: id, label: name }))}
+        />
+      </div>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="buttons">
         <button
@@ -84,17 +90,23 @@
             if (!saving) onmore()
           }}>More options</button
         >
-        <button type="submit" class="filled-btn" aria-disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        <button bind:this={saveButton} type="submit" class="filled-btn" aria-disabled={saving}
+          >{saving ? 'Saving…' : 'Save'}</button
+        >
       </div>
     </form>
   </Popover>
 </PopoverProvider>
 
 <style>
-  form {
+  form,
+  .fields {
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+  }
+
+  form {
     padding: 1rem 1rem 0;
   }
 
