@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Answer, EventInput, GuestEdit, Repeat, Series } from '../../../shared/api'
-import { GUEST_FLAGS, SHOWN } from '../../../shared/events'
+import { EVENT_CHANGED, GUEST_FLAGS, SHOWN } from '../../../shared/events'
 import { cutRrule, dayOf, exdateLine, exdates, fromRrule, makesDay, ruleParts, scopeChoices, shiftStart, toRrule, weekStartOf, type First } from '../../../shared/repeat'
 import type { EventRecord } from '../../db/events'
 import { checkInvitation, checkSeriesGuests, ConflictError, OWN_KEYS, seriesGuests, seriesPlan, twice, type EventChange } from '../write'
@@ -269,8 +269,13 @@ async function recurrenceOf(
   return moved.length > 0 ? [rule, exdateLine(moved, plan.next.allDay)] : [rule]
 }
 
-// The guests an attendee list has, for "only when guests are unchanged": emails and optional flags, not answers.
-const guestsOf = (e: GoogleEvent): string => JSON.stringify((e.attendees ?? []).map((a) => [a.email?.toLowerCase(), !!a.optional]))
+// A reply or a different order is safe to retry. An incomplete list is not.
+function sameGuests(master: GoogleEvent, latest: GoogleEvent): boolean {
+  if (latest.attendeesOmitted || !latest.organizer?.self || latest.status === 'cancelled') return false
+  const guests = (e: GoogleEvent): string =>
+    JSON.stringify((e.attendees ?? []).map((a) => [a.email?.toLowerCase() || a.displayName, !!a.optional, !!a.resource, !!a.organizer, !!a.self]).sort())
+  return guests(latest) === guests(master)
+}
 
 // "This and following" or "All events" for one event of the user's own series. newId: the new series' id for a split
 // (splitId). windowEnd: deleted events are read up to the end of the synced dates. Returns the series after the write.
@@ -318,7 +323,7 @@ export async function updateGoogleSeries(
         if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
         const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
         const same = (['start', 'end', 'recurrence'] as const).every((k) => JSON.stringify(latest[k]) === JSON.stringify(master[k]))
-        if (!same || guestsOf(latest) !== guestsOf(master)) throw new ConflictError(instance)
+        if (!same || !sameGuests(master, latest)) throw new ConflictError(instance)
         return await patch(latest)
       }
     }
@@ -388,7 +393,7 @@ async function splitSeries(
       if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
       const latest = await googleRequest<GoogleEvent>(deps, url(master.id))
       const same = (['summary', 'start', 'end', 'recurrence'] as const).every((k) => JSON.stringify(latest[k]) === JSON.stringify(master[k]))
-      if (!same || guestsOf(latest) !== guestsOf(master)) throw error
+      if (!same || !sameGuests(master, latest)) throw error
       await end(latest)
     }
   } catch (error) {
@@ -465,8 +470,12 @@ export async function deleteGoogleSeries(
 // notify false: guests get no cancellation.
 export async function deleteGoogleEvent(deps: GoogleDeps, calendarRemoteId: string, record: EventRecord, notify?: boolean): Promise<void> {
   try {
-    await googleRequest(deps, eventUrl(calendarRemoteId, record.remoteId, sendUpdates(record, { notify })), { method: 'DELETE' })
+    await googleRequest(deps, eventUrl(calendarRemoteId, record.remoteId, sendUpdates(record, { notify })), {
+      method: 'DELETE',
+      headers: record.version ? { 'If-Match': record.version } : {}
+    })
   } catch (error) {
+    if (error instanceof GoogleHttpError && error.status === 412) throw new Error(EVENT_CHANGED, { cause: error })
     // Already gone counts as done.
     if (!(error instanceof GoogleHttpError) || (error.status !== 404 && error.status !== 410)) throw error
   }

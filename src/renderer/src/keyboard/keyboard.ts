@@ -562,6 +562,13 @@ describe('selects of the event dialog', () => {
     expect(await count('dialog[open]')).toBe(1)
     await press('Enter')
     await expect.poll(() => count('dialog[open]')).toBe(2)
+    const [number, unit] = await read(() =>
+      ['Weeks to repeat', 'Frequency'].map((label) => {
+        const { y, height } = document.querySelector(`[aria-label="${label}"]`)!.getBoundingClientRect()
+        return y + height / 2
+      })
+    )
+    expect(unit).toBe(number)
   })
 
   it('shows the colors in high contrast', async () => {

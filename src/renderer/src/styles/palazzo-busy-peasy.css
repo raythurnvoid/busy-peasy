@@ -22,6 +22,7 @@
   --surface-highest: color-mix(in oklab, var(--line) 60%, var(--stone-3));
   --on-surface: var(--ink);
   --on-surface-variant: var(--ink-muted);
+  --past-event: var(--on-surface-variant);
   /* Input and button borders: darker than --line, so fields still show (3:1 on stone). */
   --outline: color-mix(in oklab, var(--line) 45%, var(--ink-muted));
   --outline-variant: var(--line);
@@ -36,10 +37,19 @@
   --font: var(--font-family-sans);
 }
 
+@media (prefers-color-scheme: light) {
+  :root {
+    /* Darker text on peach and marble. Keep the original orange for filled dates. */
+    --accent-ink: var(--accent-deep-press);
+    --primary: var(--accent-deep);
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     /* --accent-ink is light orange here, so text on it is dark. */
     --on-primary: var(--stone-1);
+    --past-event: color-mix(in srgb, var(--on-surface-variant) 80%, var(--surface));
   }
 }
 

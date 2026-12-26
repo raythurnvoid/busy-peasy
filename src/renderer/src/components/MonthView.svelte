@@ -565,9 +565,9 @@
     text-decoration: line-through;
   }
 
-  /* Past: grey text and a pale dot, like Google. 80% keeps 4.5:1, also on hover (light 4.67, dark 6.13). */
+  /* Past: grey text and a pale dot, like Google. */
   .timed.past {
-    color: color-mix(in srgb, var(--on-surface-variant) 80%, var(--surface));
+    color: var(--past-event);
   }
 
   .past .dot {

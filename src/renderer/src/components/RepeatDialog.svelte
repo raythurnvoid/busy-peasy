@@ -265,7 +265,6 @@
   }
 
   dialog :global(.select) {
-    margin-bottom: 1rem;
     padding: 0.5rem 0.75rem;
   }
 
@@ -295,6 +294,7 @@
   }
 
   .row,
+  dialog > :global(.select),
   .field,
   .ends {
     margin-bottom: 1rem;

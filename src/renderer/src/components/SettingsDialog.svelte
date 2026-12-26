@@ -58,7 +58,7 @@
   let saveButton: HTMLButtonElement
   let error = $state('')
   let update = $state<UpdateCheck>()
-  let checking = $state(true)
+  let checking = $state(false)
   let restarting = $state(false)
   let discard = $state<'close' | 'restart' | null>(null)
   let installError = $state('')
@@ -79,6 +79,7 @@
   onDestroy(() => (closed = true))
 
   async function checkUpdates(): Promise<void> {
+    if (checking) return
     checking = true
     try {
       update = await window.api.checkForUpdates()
@@ -296,8 +297,10 @@
               <button
                 type="button"
                 class="filled-btn"
-                disabled={restarting || saving}
+                disabled={saving}
+                aria-disabled={restarting}
                 onclick={() => {
+                  if (restarting) return
                   if (hasChanges()) discard = 'restart'
                   else void restartToUpdate()
                 }}
@@ -305,7 +308,7 @@
                 {restarting ? 'Restarting…' : 'Restart to update'}
               </button>
             {:else if update?.status !== 'dev'}
-              <button type="button" class="pill-btn" disabled={checking} onclick={checkUpdates}
+              <button type="button" class="pill-btn" aria-disabled={checking} onclick={checkUpdates}
                 >Check for updates</button
               >
             {/if}
