@@ -3,7 +3,7 @@ import type { Answer, EventInput, GuestEdit, Repeat, Series } from '../../../sha
 import { GUEST_FLAGS, SHOWN } from '../../../shared/events'
 import { cutRrule, dayOf, exdateLine, exdates, fromRrule, makesDay, ruleParts, scopeChoices, shiftStart, toRrule, weekStartOf, type First } from '../../../shared/repeat'
 import type { EventRecord } from '../../db/events'
-import { checkSeriesGuests, ConflictError, OWN_KEYS, seriesGuests, seriesPlan, twice, type EventChange } from '../write'
+import { checkInvitation, checkSeriesGuests, ConflictError, OWN_KEYS, seriesGuests, seriesPlan, twice, type EventChange } from '../write'
 import { GOOGLE_BASE, GoogleAuthError, GoogleHttpError, googleRequest, type GoogleDeps } from './client'
 import { toRecord, type GoogleEvent } from './map'
 
@@ -146,13 +146,15 @@ export async function updateGoogleEvent(
   deps: GoogleDeps,
   calendarRemoteId: string,
   record: EventRecord,
-  change: EventChange
+  change: EventChange,
+  fromPage = false
 ): Promise<EventRecord> {
   const url = (query?: string): string => eventUrl(calendarRemoteId, record.remoteId, query)
   // The latest copy, unless something the app shows changed there since the last sync.
   const read = async (): Promise<GoogleEvent> => {
     const latest = await googleRequest<GoogleEvent>(deps, url())
     const server = toRecord(latest)
+    if (fromPage) checkInvitation(record, server)
     if (SHOWN.some((k) => server[k] !== record[k])) throw new ConflictError(server)
     return latest
   }

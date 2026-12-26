@@ -4,7 +4,7 @@ import { SHOWN } from '../../../shared/events'
 import { cutPattern, dayOf, firstDay, fromPattern, scopeChoices, toPattern, type OutlookRecurrence } from '../../../shared/repeat'
 import { canonicalZone, ianaZone, isZone, windowsZone } from '../../../shared/zones'
 import type { EventRecord } from '../../db/events'
-import { checkSeriesGuests, ConflictError, OWN_KEYS, seriesPlan, twice, type EventChange } from '../write'
+import { checkInvitation, checkSeriesGuests, ConflictError, OWN_KEYS, seriesPlan, twice, type EventChange } from '../write'
 import { OUTLOOK_BASE, OutlookAuthError, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
 import { toRecord, type OutlookEvent } from './map'
 
@@ -129,7 +129,8 @@ export async function createOutlookEvent(
 export async function updateOutlookEvent(
   deps: OutlookDeps,
   record: EventRecord,
-  change: EventChange
+  change: EventChange,
+  fromPage = false
 ): Promise<EventRecord> {
   const url = `${OUTLOOK_BASE}events/${encodeURIComponent(record.remoteId)}`
   // Outlook puts the Teams block into the body, and a body we write could drop it.
@@ -137,6 +138,7 @@ export async function updateOutlookEvent(
   try {
     const latest = await outlookRequest<OutlookEvent>(deps, url)
     const server = toRecord(latest)
+    if (fromPage) checkInvitation(record, server)
     const changed = latest.ChangeKey !== record.version && SHOWN.some((k) => server[k] !== record[k])
     if (record.version !== null && changed) throw new ConflictError(server)
     // The app edits BodyPreview (255 characters) and keeps the body only as text, without links and images. Saving

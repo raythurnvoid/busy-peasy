@@ -261,7 +261,7 @@
     return {
       ...input,
       id: -1,
-      target: { key: '', version: null, consent: '' },
+      target: { key: '', version: null, time: '', consent: '' },
       title: input.title || '(No title)',
       joinUrl: null,
       showAs: 'busy',
@@ -877,7 +877,7 @@
     times: Times | null,
     chosen?: Scope
   ): Promise<void> {
-    const key = JSON.stringify([event.id, times])
+    const key = JSON.stringify([event.id, event.target.key, times])
     const previous = pending.get(event.id)
     // Delete on a reopened card is a new request. An answer for the old card cannot end it.
     const action =
@@ -901,11 +901,7 @@
         current.isOrganizer &&
         event.isOrganizer
       ) {
-        if (
-          times &&
-          (event.start !== current.start || event.end !== current.end || event.allDay !== current.allDay)
-        )
-          throw new Error(EVENT_CHANGED)
+        if (event.target.time !== current.target.time) throw new Error(EVENT_CHANGED)
         const target = { ...current.target, seriesGuests: event.target.seriesGuests }
         event = { ...event, attendeeCount: current.attendeeCount, target }
       }
@@ -1104,6 +1100,8 @@
         if (!before) return showNote('Undone')
         // Sync drops an event moved outside the synced dates, and then Undo would fail. So no Undo, and say why.
         if (noteOutside(saved, rescheduled(saved))) return
+        if (saved.target.consent !== event.target.consent)
+          return showNote('Event saved. Guests or permissions changed. Check the event before moving it again.')
         // Undo only the move that main saved, even after a reload.
         const undo = (): void => send(saved, before, notify, null)
         toast = { text: resize ? 'Event saved' : rescheduled(saved), undo }
@@ -1462,7 +1460,7 @@
   {@const open = dialog}
   <EventDialog
     initial={open.initial}
-    calendars={writable}
+    calendars={open.ref ? calendars : writable}
     {accounts}
     editing={open.ref !== null}
     recurring={open.recurring}

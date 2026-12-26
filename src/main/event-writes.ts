@@ -7,7 +7,7 @@ import type {
   Scope,
   Series
 } from '../shared/api'
-import { isInvite } from '../shared/events'
+import { EVENT_CHANGED, isInvite } from '../shared/events'
 import { mergeReminders } from '../shared/reminders'
 import { fromPattern, type OutlookRecurrence } from '../shared/repeat'
 import { getAccount, getCalendarAccount, getCalendarSyncState, type CalendarSyncState } from './db/accounts'
@@ -71,16 +71,26 @@ function editableCalendar(db: Db, calendarId: number): NonNullable<ReturnType<ty
 
 function editableEvent(
   db: Db,
-  eventId: number | EventRef
+  eventId: number | EventRef,
+  check?: 'time' | 'version'
 ): { calendar: ReturnType<typeof editableCalendar>; record: EventRecord } {
-  const event = getEvent(db, eventId)
+  const event = getEvent(db, eventId, check)
   if (!event) throw new Error('This event no longer exists.')
   return { calendar: editableCalendar(db, event.calendarId), record: getRecord(db, event.calendarId, event.remoteId)! }
 }
 
-function store(db: Db, calendar: CalendarSyncState, record: EventRecord): CalendarEvent {
+// A calendar can disappear and its number can be reused while a provider reply is on the way.
+function checkCalendar(db: Db, calendar: CalendarSyncState): void {
+  const current = getCalendarSyncState(db, calendar.id)
+  if (current?.accountId !== calendar.accountId || current.remoteId !== calendar.remoteId)
+    throw new Error(EVENT_CHANGED)
+}
+
+function store(db: Db, calendar: CalendarSyncState, record: EventRecord, reminders?: EventReminder[]): CalendarEvent {
+  checkCalendar(db, calendar)
   noteLocalWrite(calendar.id)
   upsertEvents(db, calendar.id, [record], calendar.generation)
+  if (reminders) storeReminders(db, calendar, record, reminders)
   return getEventByRemoteId(db, calendar.id, record.remoteId)!
 }
 
@@ -112,8 +122,7 @@ export async function createEvent(db: Db, input: EventInput, notify?: boolean, c
     calendar.provider === 'outlook'
       ? await withOutlook(db, account, (deps) => createOutlookEvent(deps, calendar.remoteId, input, minutes, color))
       : await withGoogle(db, account.id, (deps) => createGoogleEvent(deps, calendar.remoteId, input, minutes, notify, color))
-  if (input.reminders) storeReminders(db, calendar, record, input.reminders)
-  return store(db, calendar, record)
+  return store(db, calendar, record, input.reminders)
 }
 
 // Reminders can change in view-only calendars too: there they stay in this app. Elsewhere the provider gets
@@ -126,7 +135,7 @@ export async function updateEvent(
   reminders?: EventReminder[],
   scope: Scope = 'event'
 ): Promise<CalendarEvent | null> {
-  const event = getEvent(db, eventId, !!change.times || scope !== 'event')
+  const event = getEvent(db, eventId, change.times || scope !== 'event' ? 'version' : undefined)
   if (!event) throw new Error('This event no longer exists.')
   const calendar = getCalendarSyncState(db, event.calendarId)!
   if (reminders && syncsReminders(db, calendar) && minutesOf(reminders).join() !== minutesOf(event.reminders).join()) {
@@ -136,6 +145,11 @@ export async function updateEvent(
     const record = getRecord(db, calendar.id, event.remoteId)!
     const seriesId = record.seriesRemoteId!
     const series = Object.keys(change).length > 0 ? await sendSeriesChange(db, eventId, change, scope) : null
+    if (series) {
+      checkCalendar(db, calendar)
+      noteLocalWrite(calendar.id)
+      if (scope === 'following') deleteSeriesInstancesFrom(db, calendar.id, seriesId, record.originalStart ?? record.start)
+    }
     // Google gives every event new ids when the series' times change, so their own reminders would only leak.
     // "All events" reminders replace them anyway.
     const google = getAccount(db, calendar.accountId)?.provider === 'google'
@@ -148,26 +162,28 @@ export async function updateEvent(
     else if (scope === 'following') copyEventReminders(db, calendar.id, seriesId, remoteId)
     return null
   }
-  const record = Object.keys(change).length > 0 ? await sendChange(db, eventId, change) : getRecord(db, calendar.id, event.remoteId)!
+  if (Object.keys(change).length > 0)
+    return store(db, calendar, await sendChange(db, eventId, change), reminders)
+  const record = getRecord(db, calendar.id, event.remoteId)!
   if (reminders) storeReminders(db, calendar, record, reminders)
   return getEventByRemoteId(db, calendar.id, record.remoteId)!
 }
 
-// Sends the change and stores the provider's answer.
+// Send the change. A conflict brings the latest event back for review.
 async function sendChange(
   db: Db,
   eventId: number | EventRef,
   change: EventChange
 ): Promise<EventRecord> {
-  const { calendar, record } = editableEvent(db, eventId)
+  const { calendar, record } = editableEvent(db, eventId, change.times ? 'version' : undefined)
   const account = { id: calendar.accountId, email: calendar.email }
+  const fromPage = typeof eventId !== 'number'
   try {
-    const updated =
-      calendar.provider === 'outlook'
-        ? await withOutlook(db, account, (deps) => updateOutlookEvent(deps, record, change))
-        : await withGoogle(db, account.id, (deps) => updateGoogleEvent(deps, calendar.remoteId, record, change))
-    store(db, calendar, updated)
-    return updated
+    return calendar.provider === 'outlook'
+      ? await withOutlook(db, account, (deps) => updateOutlookEvent(deps, record, change, fromPage))
+      : await withGoogle(db, account.id, (deps) =>
+          updateGoogleEvent(deps, calendar.remoteId, record, change, fromPage)
+        )
   } catch (error) {
     // Show the other change right away; the user can then edit again on top of it.
     if (error instanceof ConflictError) store(db, calendar, error.latest)
@@ -183,7 +199,7 @@ async function sendSeriesChange(
   change: EventChange,
   scope: 'following' | 'series'
 ): Promise<EventRecord> {
-  const { calendar, record } = editableEvent(db, eventId)
+  const { calendar, record } = editableEvent(db, eventId, 'version')
   const expected = typeof eventId === 'number' ? undefined : eventId.seriesGuests ?? null
   const account = { id: calendar.accountId, email: calendar.email }
   const cut = record.originalStart ?? record.start
@@ -218,6 +234,7 @@ async function sendSeriesChange(
             // Outlook web shows the series' categories on every event, but its API keeps the own ones of an event with
             // its own changes, so the app would still show the old color there (seen live). Those get the color too.
             if (scope === 'series' && change.categories) {
+              checkCalendar(db, calendar)
               for (const exception of listSeriesExceptions(db, calendar.id, record.seriesRemoteId!)) {
                 store(db, calendar, await updateOutlookEvent(deps, exception, { categories: change.categories }))
               }
@@ -236,8 +253,6 @@ async function sendSeriesChange(
               expected
             )
           )
-    noteLocalWrite(calendar.id)
-    if (scope === 'following') deleteSeriesInstancesFrom(db, calendar.id, record.seriesRemoteId!, cut)
     return series
   } catch (error) {
     // The event's latest copy, like a single event: the user sees the other change at once.
@@ -256,7 +271,7 @@ export async function deleteEvent(
   notify?: boolean,
   scope: Scope = 'event'
 ): Promise<void> {
-  const { calendar, record } = editableEvent(db, eventId)
+  const { calendar, record } = editableEvent(db, eventId, 'time')
   if (isInvite(record)) {
     // Outside the main calendar it would act in the owner's name, like an answer.
     if (!calendar.isPrimary) throw new Error('You can only remove invites in your main calendar')
@@ -280,6 +295,7 @@ export async function deleteEvent(
         deleteGoogleSeries(deps, calendar.remoteId, record, scope, notify, expected)
       )
     }
+    checkCalendar(db, calendar)
     noteLocalWrite(calendar.id)
     if (scope === 'series') deleteEvents(db, calendar.id, [seriesId])
     else deleteSeriesInstancesFrom(db, calendar.id, seriesId, record.originalStart ?? record.start)
@@ -290,6 +306,7 @@ export async function deleteEvent(
   } else {
     await withGoogle(db, account.id, (deps) => deleteGoogleEvent(deps, calendar.remoteId, record, notify))
   }
+  checkCalendar(db, calendar)
   noteLocalWrite(calendar.id)
   deleteEvents(db, calendar.id, [record.remoteId])
 }
@@ -302,14 +319,17 @@ export async function respondEvent(
   answer: Answer,
   scope: Scope
 ): Promise<void> {
-  const { calendar, record } = editableEvent(db, eventId)
+  const { calendar, record } = editableEvent(db, eventId, 'time')
   if (!calendar.isPrimary) throw new Error('You can only answer invites in your main calendar')
   const account = { id: calendar.accountId, email: calendar.email }
   const remoteId = scope === 'series' ? record.seriesRemoteId! : record.remoteId
   if (calendar.provider === 'outlook') {
-    await withOutlook(db, account, (deps) => respondOutlookEvent(deps, remoteId, answer, record.responseRequested !== false))
+    const master = scope === 'series' && typeof eventId !== 'number' ? getRecord(db, calendar.id, remoteId) : null
+    const tell = record.responseRequested !== false && master?.responseRequested !== false
+    await withOutlook(db, account, (deps) => respondOutlookEvent(deps, remoteId, answer, tell))
     // Outlook takes a declined meeting off the calendar. A series id also removes all its events.
     if (answer === 'declined') {
+      checkCalendar(db, calendar)
       noteLocalWrite(calendar.id)
       deleteEvents(db, calendar.id, [remoteId])
     } else if (scope === 'event') {

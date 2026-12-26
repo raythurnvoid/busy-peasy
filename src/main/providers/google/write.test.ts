@@ -251,6 +251,18 @@ describe('google writes', () => {
     expect(calls[0].body).toEqual({ guestsCanModify: true, guestsCanSeeOtherGuests: false })
   })
 
+  it('stops a page edit when a 412 reveals different guests', async () => {
+    const seen = toRecord(served('e1', { attendees: [{ email: 'ann@example.test' }] }))
+    route = () =>
+      calls.length === 1
+        ? new Response('{}', { status: 412 })
+        : served('e1', { etag: '"8"', attendees: [{ email: 'bob@example.test' }] })
+    await expect(
+      updateGoogleEvent(deps, 'me@gmail.com', seen, { title: 'Updated' }, true)
+    ).rejects.toBeInstanceOf(ConflictError)
+    expect(calls.map((c) => c.method)).toEqual(['PATCH', 'GET'])
+  })
+
   it('tries once more when only a guest answer changed the event, but not when a shown field changed', async () => {
     let patches = 0
     route = (c) => (c.method === 'PATCH' && ++patches === 1 ? new Response('{}', { status: 412 }) : served('e1', { etag: '"8"' }))

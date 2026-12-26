@@ -10,7 +10,7 @@ vi.mock('electron', () => ({ ipcMain: ipc, BrowserWindow: { getAllWindows: () =>
 function call(
   api: Partial<Api>,
   name: keyof Api,
-  arg: unknown = { id: 1, key: 'one', version: null, consent: '' }
+  arg: unknown = { id: 1, key: 'one', version: null, time: '', consent: '' }
 ): Promise<unknown> {
   registerApi(api as Api, 'http://localhost:5173/')
   return ipc.handle.mock.lastCall![1]({ senderFrame: { origin: 'http://localhost:5173' } }, name, [

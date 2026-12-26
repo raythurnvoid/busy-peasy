@@ -172,6 +172,15 @@ describe('outlook writes', () => {
     expect(calls.map((c) => c.method)).toEqual(['GET'])
   })
 
+  it('stops a page edit when the same version has a new guest', async () => {
+    route = () =>
+      served({ ChangeKey: 'k1', Attendees: [{ EmailAddress: { Address: 'bob@example.test' } }] })
+    await expect(
+      updateOutlookEvent(deps, stored, { title: 'Updated' }, true)
+    ).rejects.toBeInstanceOf(ConflictError)
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+
   it('patches only the changed fields when the version matches', async () => {
     route = (c) => (c.method === 'GET' ? served({ ChangeKey: 'k1' }) : served({ Subject: 'Deep work' }))
     const updated = await updateOutlookEvent(deps, stored, { title: 'Deep work' })

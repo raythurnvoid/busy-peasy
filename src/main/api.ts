@@ -423,9 +423,9 @@ export function createApi(
       const current = getEvent(
         db,
         eventId,
-        patch.start !== undefined ||
-          patch.end !== undefined ||
-          (options.scope ?? 'event') !== 'event'
+        patch.start !== undefined || patch.end !== undefined || (options.scope ?? 'event') !== 'event'
+          ? 'version'
+          : undefined
       )
       // A sync can remove it while a drag's Undo or the send-updates question waits.
       if (current === null) throw new Error('This event no longer exists.')
@@ -510,7 +510,7 @@ export function createApi(
       check(validEvent(eventId) && typeof options === 'object' && options !== null)
       const { notify } = options
       check(notify === undefined || typeof notify === 'boolean')
-      const current = getEvent(db, eventId)
+      const current = getEvent(db, eventId, 'time')
       if (current === null) throw new Error('This event no longer exists.')
       await deleteEvent(db, eventId, notify, checkScope(options.scope, current)).finally(() => {
         notifyDataChanged(EVENTS)
@@ -524,7 +524,7 @@ export function createApi(
           (answer === 'accepted' || answer === 'declined' || answer === 'tentative')
       )
       check(scope === 'event' || scope === 'series')
-      const current = getEvent(db, eventId)
+      const current = getEvent(db, eventId, 'time')
       // A sync can remove or cancel the meeting while the popover or the Undo toast is open, so say why.
       if (current === null) throw new Error('This event no longer exists.')
       if (current.cancelled) throw new Error('This event was canceled.')

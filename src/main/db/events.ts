@@ -154,11 +154,12 @@ function target(row: TargetRow): CalendarEvent['target'] {
     row.series_remote_id,
     row.original_start
   ])
-  // Versions can be absent or unchanged. Keep guest addresses out of the list sent to the page.
+  // Keep addresses private. A guest's reply alone does not change who will get an email.
+  const guests: Guest[] = JSON.parse(row.attendees)
   const consent = createHash('sha256')
-    .update(row.attendees)
     .update(
       JSON.stringify([
+        guests.map((g) => [g.email.toLowerCase(), !g.email && g.name, g.self, g.organizer, g.resource, g.optional]),
         row.attendee_count,
         row.is_organizer,
         row.organizer_email,
@@ -171,16 +172,17 @@ function target(row: TargetRow): CalendarEvent['target'] {
       ])
     )
     .digest('base64')
-  // A move and its Undo also need the times, even when the provider did not change the version.
-  const version = JSON.stringify([row.version, row.start_utc, row.end_utc, row.all_day])
-  return { key, consent, version }
+  // A delayed Delete must notice a new time, but can keep a version-only refresh.
+  const time = JSON.stringify([row.start_utc, row.end_utc, row.all_day])
+  return { key, consent, time, version: row.version }
 }
 
-function checkTarget(ref: EventRef, current: CalendarEvent['target'], checkVersion: boolean): void {
+function checkTarget(ref: EventRef, current: CalendarEvent['target'], check?: 'time' | 'version'): void {
   if (
     ref.key !== current.key ||
     ref.consent !== current.consent ||
-    (checkVersion && ref.version !== current.version)
+    (check && ref.time !== current.time) ||
+    (check === 'version' && ref.version !== current.version)
   )
     throw new Error(EVENT_CHANGED)
 }
@@ -353,14 +355,14 @@ export function listSeriesExceptions(db: Db, calendarId: number, seriesRemoteId:
 export function getEvent(
   db: Db,
   ref: number | EventRef,
-  checkVersion = false
+  check?: 'time' | 'version'
 ): (CalendarEvent & { remoteId: string; version: string | null }) | null {
   const id = typeof ref === 'number' ? ref : ref.id
   const row = db.prepare(`${SHOWN} WHERE e.id = ?`).get(id) as ShownRow | undefined
   if (!row && typeof ref !== 'number') throw new Error(EVENT_CHANGED)
   if (!row) return null
   const event = toEvent(row, getSettings(db))
-  if (typeof ref !== 'number') checkTarget(ref, event.target, checkVersion)
+  if (typeof ref !== 'number') checkTarget(ref, event.target, check)
   return { ...event, remoteId: row.remote_id, version: row.version }
 }
 
@@ -388,7 +390,7 @@ export function getEventDetails(db: Db, ref: number | EventRef): EventDetails | 
         > & { email: string })
     | undefined
   if (!row) return null
-  if (typeof ref !== 'number') checkTarget(ref, target(row), false)
+  if (typeof ref !== 'number') checkTarget(ref, target(row))
   // Outlook gives Windows names; a timed Outlook event in UTC was the app's own old write, not the user's choice (see
   // outlook/write.ts). Zones the picker does not list count as none.
   const zone = (tz: string | null): string | null => {

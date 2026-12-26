@@ -473,9 +473,11 @@ describe('event writes', () => {
       upsertEvents(db, 1, [record], 0)
       expect(getEventByRemoteId(db, 1, record.remoteId)!.id).toBe(seen.id)
       vi.mocked(updateEvent).mockClear()
-      vi.mocked(deleteEvent).mockClear()
+      vi.mocked(deleteEvent).mockClear().mockResolvedValue(undefined)
       const ref = { id: seen.id, ...seen.target }
       if (kind === 'time') {
+        await expect(api.deleteEvent(ref)).rejects.toThrow('changed')
+        expect(deleteEvent).not.toHaveBeenCalled()
         await expect(api.updateEvent(ref, { end: seen.end + 120_000 })).rejects.toThrow('changed')
         expect(updateEvent).not.toHaveBeenCalled()
         return

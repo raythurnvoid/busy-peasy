@@ -1119,7 +1119,7 @@ describe('an answer that comes late', () => {
       const details = window.api.getEventDetails
       window.api.getEventDetails = async (id) => ({ ...(await details(id))!, guests: [] })
     })
-  const callHome = { id: 12, target: { key: 'story', consent: '', version: null }, start: Date.UTC(2026, 11, 24, 9), allDay: false }
+  const callHome = { id: 12, target: { key: 'story', consent: '', time: '', version: null }, start: Date.UTC(2026, 11, 24, 9), allDay: false }
   const showCallHome = (): Promise<void> => read((event) => window.show(event as never), callHome)
 
   beforeEach(async () => {
@@ -1532,7 +1532,7 @@ describe('an answer that comes late', () => {
     await showCallHome()
     await read((event) => window.show(event as never), {
       id: 13,
-      target: { key: 'story', consent: '', version: null },
+      target: { key: 'story', consent: '', time: '', version: null },
       start: Date.UTC(2026, 11, 26, 19),
       allDay: false
     })
@@ -1861,7 +1861,7 @@ describe('an answer that comes late', () => {
     await click('dialog button', 'Send')
     await read(() => window.dispatchEvent(new Event('pagehide')))
     expect(await read(() => JSON.parse(document.title))).toEqual([
-      { id: 5, key: 'story', consent: '', version: null },
+      { id: 5, key: 'story', consent: '', time: '', version: null },
       { notify: true, scope: 'series' }
     ])
   })
@@ -1929,5 +1929,27 @@ describe('an answer that comes late', () => {
     })
     await click('button', 'Remove account')
     await expect.poll(focus).toBe('Add account')
+  })
+
+  it('hiding the calendar during an edit keeps the guest question', async () => {
+    await openCard('Design review')
+    await press('e')
+    await expect.poll(focus).toBe('Title')
+    await press('Ctrl+a', ...'meeting')
+    await read(() => {
+      const list = window.api.listCalendars
+      window.api.listCalendars = async () => (await list()).map((c) => ({ ...c, visible: false }))
+      window.changed!({ calendars: true } as never)
+    })
+    await nextFrame()
+    await press('Ctrl+s')
+    await nextFrame()
+    expect(await saves()).toBe(0)
+    expect(await focus()).toBe('Send')
+    expect((await windows()).join(' ')).toContain('update emails')
+    await press('Escape')
+    expect(
+      await read(() => document.querySelector<HTMLInputElement>('dialog [aria-label=Title]')!.value)
+    ).toBe('meeting')
   })
 })

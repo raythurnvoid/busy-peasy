@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { GuestEdit, Repeat, Times } from '../../shared/api'
-import { EVENT_CHANGED } from '../../shared/events'
+import { EVENT_CHANGED, GUEST_FLAGS } from '../../shared/events'
 import { countBefore, dayOf, moveRepeat, scopeChoices, seriesTimes, type First } from '../../shared/repeat'
 import type { EventRecord } from '../db/events'
 
@@ -10,12 +10,26 @@ export function seriesGuests(master: EventRecord): string {
   const people = master.attendees.filter((g) => !g.self && !g.organizer && !g.resource)
   if (!people.length) return ''
   return createHash('sha256')
-    .update(JSON.stringify(people.map((g) => g.email.toLowerCase()).sort()))
+    .update(JSON.stringify(people.map((g) => g.email.toLowerCase() || `name:${g.name}`).sort()))
     .digest('base64')
 }
 
 export function checkSeriesGuests(master: EventRecord, expected?: string | null): void {
   if (expected !== undefined && expected !== seriesGuests(master)) throw new Error(EVENT_CHANGED)
+}
+
+// An existing provider read can reveal a change before sync does. A guest's reply alone is fine.
+export function checkInvitation(record: EventRecord, latest: EventRecord): void {
+  if (
+    record.isOrganizer !== latest.isOrganizer ||
+    record.organizerEmail !== latest.organizerEmail ||
+    record.responseRequested !== latest.responseRequested ||
+    record.attendeesOmitted !== latest.attendeesOmitted ||
+    record.cancelled !== latest.cancelled ||
+    GUEST_FLAGS.some((key) => record[key] !== latest[key]) ||
+    (!record.attendeesOmitted && seriesGuests(record) !== seriesGuests(latest))
+  )
+    throw new ConflictError(latest)
 }
 
 // Only the fields the user changed. Times always travel together. notify is a send option, not a field.

@@ -64,6 +64,7 @@ export interface EventRef {
   id: number
   key: string
   version: string | null
+  time: string
   consent: string
   seriesGuests?: string
 }

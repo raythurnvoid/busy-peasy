@@ -94,7 +94,7 @@ export const calendars = [calendar, familyCalendar, viewOnlyCalendar, outlookCal
 // The user's own event with guests.
 export const event: CalendarEvent = {
   id: 1,
-  target: { key: 'story', version: null, consent: '' },
+  target: { key: 'story', version: null, time: '', consent: '' },
   calendarId: 1,
   title: 'Design review',
   start: at(24, 11),
