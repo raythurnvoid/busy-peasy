@@ -46,7 +46,7 @@ describe.runIf(process.platform === 'win32')('the CLI starts the closed app', ()
   })
   afterEach(async () => {
     agent.kill()
-    if (app) process.kill(app)
+    if (app && runs(app)) process.kill(app)
     // Windows frees the file a moment after the program ends.
     await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), 5000)
   })

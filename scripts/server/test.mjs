@@ -502,7 +502,9 @@ async function emailLogins() {
 
   const old = await start(one)
   const before = secret(1)
-  await connected(one, lastPage(await start(one), 'one'), 'a saved email signs in again')
+  const replacement = await start(one)
+  await assert.rejects(fetch(lastPage(old, 'one')), 'a new link closes the old callback')
+  await connected(one, lastPage(replacement, 'one'), 'a saved email signs in again')
   assert.notEqual(secret(1), before)
   assert.equal(await accounts(), '#1 one@example.com ok\nEnd of accounts.\n', 'no second account')
 
@@ -588,6 +590,7 @@ async function emailLogins() {
   t.paste(long.slice(0, 100) + '\r' + long.slice(100, 2000) + '\r' + long.slice(2000))
   await sleep(500)
   t.paste('\r')
+  await waitFor(() => t.text.includes('Connected three@example.com.'), 'a long address in a real terminal')
   assert.equal((await t.exit)[0], 0, t.text.slice(-300))
   assert.ok(t.text.endsWith('\nConnected three@example.com. Calendar synced.\n'), 'a long address in a real terminal')
 
