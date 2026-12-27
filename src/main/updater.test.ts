@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const { app, updater } = vi.hoisted(() => ({
+const { app, updater, dialog } = vi.hoisted(() => ({
   app: { isPackaged: true, getVersion: () => '1.0.0', getPath: () => '.' },
-  updater: { checkForUpdates: vi.fn(), on: vi.fn() }
+  updater: {
+    checkForUpdates: vi.fn(),
+    on: vi.fn(),
+    once: vi.fn(),
+    off: vi.fn(),
+    quitAndInstall: vi.fn()
+  },
+  dialog: { showErrorBox: vi.fn() }
 }))
-vi.mock('electron', () => ({ app }))
+vi.mock('electron', () => ({ app, dialog }))
 vi.mock('electron-updater', () => ({ autoUpdater: updater }))
 vi.mock('./windows-updater', () => ({
   WindowsUpdater: class {
@@ -66,4 +73,18 @@ it('explains that updates are unavailable in development', async () => {
   app.isPackaged = false
   await expect(checkForUpdates()).resolves.toEqual({ status: 'dev', currentVersion: '1.0.0' })
   expect(updater.checkForUpdates).not.toHaveBeenCalled()
+})
+
+it('tells the user when Restart cannot start the installer', async () => {
+  const { installUpdate } = await import('./updater')
+  updater.quitAndInstall.mockImplementation(() => {
+    updater.once.mock.calls.find(([event]) => event === 'error')?.[1](new Error('WMI 2'))
+  })
+  installUpdate()
+  expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true)
+  expect(dialog.showErrorBox).toHaveBeenCalledWith(
+    'Busy Peasy',
+    expect.stringContaining('could not start')
+  )
+  expect(updater.off).toHaveBeenCalledWith('error', updater.once.mock.calls[0][1])
 })

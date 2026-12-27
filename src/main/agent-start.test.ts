@@ -1,5 +1,13 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,9 +37,19 @@ describe.runIf(process.platform === 'win32')('the CLI starts the closed app', ()
   beforeAll(() => {
     build = mkdtempSync(join(tmpdir(), 'busy-peasy-start-'))
     writeFileSync(join(build, 'app.cs'), standIn)
-    const compiler = join(process.env.SystemRoot!, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+    const compiler = join(
+      process.env.SystemRoot!,
+      'Microsoft.NET',
+      'Framework64',
+      'v4.0.30319',
+      'csc.exe'
+    )
     // winexe: it opens no window.
-    execFileSync(compiler, ['/nologo', '/target:winexe', '/out:' + join(build, 'app.exe'), join(build, 'app.cs')], { windowsHide: true })
+    execFileSync(
+      compiler,
+      ['/nologo', '/target:winexe', '/out:' + join(build, 'app.exe'), join(build, 'app.cs')],
+      { windowsHide: true }
+    )
   }, 30_000)
   afterAll(() => rmSync(build, { recursive: true, force: true }))
 
@@ -53,16 +71,26 @@ describe.runIf(process.platform === 'win32')('the CLI starts the closed app', ()
 
   // An MCP client asks for the calendar while the app is closed.
   async function start(nodeArgs: string[] = []): Promise<void> {
-    const own = { LOCALAPPDATA: join(home, 'local'), APPDATA: join(home, 'roaming'), BUSY_PEASY_DEV: '' }
+    const own = {
+      LOCALAPPDATA: join(home, 'local'),
+      APPDATA: join(home, 'roaming'),
+      BUSY_PEASY_DEV: ''
+    }
     // Windows ignores the case of these names, so a second spelling could win.
     const rest = Object.entries(process.env).filter(([name]) => !(name.toUpperCase() in own))
-    agent = spawn(process.execPath, [...nodeArgs, join(process.cwd(), 'resources/busy-peasy.mjs'), 'mcp'], {
-      env: { ...Object.fromEntries(rest), ...own },
-      windowsHide: true
-    })
+    agent = spawn(
+      process.execPath,
+      [...nodeArgs, join(process.cwd(), 'resources/busy-peasy.mjs'), 'mcp'],
+      {
+        env: { ...Object.fromEntries(rest), ...own },
+        windowsHide: true
+      }
+    )
     agent.stdout!.on('data', (data) => (stdout += data))
     agent.stderr!.on('data', (data) => (stderr += data))
-    agent.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"listAccounts","arguments":{}}}\n')
+    agent.stdin!.write(
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"listAccounts","arguments":{}}}\n'
+    )
     const started = join(folder, 'started.txt')
     await vi.waitFor(() => expect(existsSync(started), 'the app starts').toBe(true), 20_000)
     const [pid, ...args] = readFileSync(started, 'utf8').split(' ')
@@ -80,7 +108,9 @@ describe.runIf(process.platform === 'win32')('the CLI starts the closed app', ()
   it('the app stays open when the agent ends with its whole process tree', async () => {
     await start()
     const ended = new Promise((resolve) => agent.once('exit', resolve))
-    execFileSync(join(system, 'taskkill.exe'), ['/T', '/F', '/PID', String(agent.pid)], { windowsHide: true })
+    execFileSync(join(system, 'taskkill.exe'), ['/T', '/F', '/PID', String(agent.pid)], {
+      windowsHide: true
+    })
     await ended
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(runs(app!), 'the app survives the end of the agent').toBe(true)
@@ -94,7 +124,11 @@ describe.runIf(process.platform === 'win32')('the CLI starts the closed app', ()
       syncBuiltinESMExports()`
     await start(['--import', 'data:text/javascript,' + encodeURIComponent(blocked)])
     expect(runs(app!)).toBe(true)
-    await vi.waitFor(() => expect(stderr).toBe('Busy Peasy started as a child of this agent: ending the agent can end Busy Peasy.\n'))
+    await vi.waitFor(() =>
+      expect(stderr).toBe(
+        'Busy Peasy started as a child of this agent: ending the agent can end Busy Peasy.\n'
+      )
+    )
     expect(stdout, 'stdout is only for MCP messages').toBe('')
   }, 40_000)
 })

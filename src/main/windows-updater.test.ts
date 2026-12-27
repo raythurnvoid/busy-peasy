@@ -222,36 +222,42 @@ it.each(['restart', 'quit'])('rechecks the installer immediately before %s', asy
   }
 })
 
-it.each(['restart', 'quit'])('installs silently on %s and only reopens on restart', async (route) => {
-  const { check, updater, path, quit } = setup()
-  await check()
-  vi.useFakeTimers({ toFake: ['setImmediate'] })
-  try {
-    if (route === 'restart') updater.quitAndInstall(true, true)
-    else quit()
-    expect(vi.getTimerCount()).toBe(route === 'restart' ? 1 : 0)
-  } finally {
-    vi.useRealTimers()
+it.each(['restart', 'quit'])(
+  'installs silently on %s and only reopens on restart',
+  async (route) => {
+    const { check, updater, path, quit } = setup()
+    await check()
+    vi.useFakeTimers({ toFake: ['setImmediate'] })
+    try {
+      if (route === 'restart') updater.quitAndInstall(true, true)
+      else quit()
+      expect(vi.getTimerCount()).toBe(route === 'restart' ? 1 : 0)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(launch).toHaveBeenCalledOnce()
+    expect(launch.mock.calls[0][2].env).toMatchObject({
+      BP_INSTALLER: path,
+      BP_SHA512: file.sha512,
+      BP_ARGS: route === 'restart' ? '--updated /S --force-run' : '--updated /S'
+    })
   }
-  expect(launch).toHaveBeenCalledOnce()
-  expect(launch.mock.calls[0][2].env).toMatchObject({
-    BP_INSTALLER: path,
-    BP_SHA512: file.sha512,
-    BP_ARGS: route === 'restart' ? '--updated /S --force-run' : '--updated /S'
-  })
-})
+)
 
-it.runIf(process.platform === 'win32')('holds the lock through WMI and reports a refused start', async () => {
-  const { check, updater, quit } = setup()
-  await check()
-  const failed = vi.fn()
-  updater.on('error', failed)
-  const { execFileSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
-  // The downloaded fixture is text. Run the real PowerShell with only the WMI call replaced.
-  const blocked = `
+it.runIf(process.platform === 'win32').each(['restart', 'quit'])(
+  'holds the lock through WMI and reports a refused start on %s',
+  async (route) => {
+    const { check, updater, quit } = setup()
+    await check()
+    const failed = vi.fn()
+    updater.on('error', failed)
+    const { execFileSync } =
+      await vi.importActual<typeof import('node:child_process')>('node:child_process')
+    // The downloaded fixture is text. Run the real PowerShell with only the WMI call replaced.
+    const blocked = `
 function Invoke-CimMethod($ClassName, $MethodName, $Arguments) {
   if ($ClassName -ne 'Win32_Process' -or $MethodName -ne 'Create') { throw 'Wrong method' }
-  if ($Arguments.CommandLine -cne ('"{0}" --updated /S' -f $env:BP_INSTALLER)) { throw 'Wrong command' }
+  if ($Arguments.CommandLine -cne ('"{0}" {1}' -f $env:BP_INSTALLER, $env:BP_ARGS)) { throw 'Wrong command' }
   try {
     [IO.File]::OpenWrite($env:BP_INSTALLER).Dispose()
     throw 'Missing lock'
@@ -259,11 +265,13 @@ function Invoke-CimMethod($ClassName, $MethodName, $Arguments) {
   return @{ ReturnValue = 2 }
 }
 `
-  launch.mockImplementationOnce((file, args, options) =>
-    execFileSync(file, [...args.slice(0, -1), blocked + args.at(-1)], options)
-  )
-  quit()
-  expect(launch).toHaveBeenCalledOnce()
-  expect(failed).toHaveBeenCalledOnce()
-  expect(failed.mock.calls[0][0].message).toContain('WMI 2')
-})
+    launch.mockImplementationOnce((file, args, options) =>
+      execFileSync(file, [...args.slice(0, -1), blocked + args.at(-1)], options)
+    )
+    if (route === 'restart') updater.quitAndInstall(true, true)
+    quit()
+    expect(launch).toHaveBeenCalledOnce()
+    expect(failed).toHaveBeenCalledOnce()
+    expect(failed.mock.calls[0][0].message).toContain('WMI 2')
+  }
+)

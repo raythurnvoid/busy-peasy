@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 import * as updates from 'electron-updater'
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -79,5 +79,16 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
 // Call only after the quit flush: the installer kills the app about 3 s after it starts.
 // Silent, so no installer wizard shows, then the app starts again.
 export function installUpdate(): void {
-  autoUpdater.quitAndInstall(true, true)
+  // On Windows a refused launch emits an error before quitAndInstall returns.
+  const failed = (): void =>
+    dialog.showErrorBox(
+      'Busy Peasy',
+      'Busy Peasy could not start the update. Open the app again and check for updates.'
+    )
+  autoUpdater.once('error', failed)
+  try {
+    autoUpdater.quitAndInstall(true, true)
+  } finally {
+    autoUpdater.off('error', failed)
+  }
 }
