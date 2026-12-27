@@ -27,7 +27,7 @@ const desktop = 'windows'
 const forbidden = (): Failure => new Failure(403, 'forbidden')
 
 export class Links {
-  private requests = new Map<string, { caller: string; login: BrowserLogin; pinned?: string; windowsCaller?: string }>()
+  private requests = new Map<string, { caller: string; login: BrowserLogin; windowsCaller?: string }>()
   // Keep the result private until this machine confirms its save or delivery times out.
   private delivery?: { id: string; result: Renewal; until: number }
 
@@ -58,8 +58,8 @@ export class Links {
 
   private allowed(caller: string): boolean {
     const { access, clients, devices } = this.store.policy
-    if (caller.startsWith('owner:'))
-      return devices.some((d) => 'owner:' + d.id === caller && d.expiresAt > Date.now())
+    if (caller.startsWith('dashboard:'))
+      return devices.some((d) => 'dashboard:' + d.id === caller && d.expiresAt > Date.now())
     return (
       caller === desktop ||
       (access === 'read' &&
@@ -73,16 +73,14 @@ export class Links {
 
   sweep(removed?: number): void {
     const now = Date.now()
-    for (const [id, { caller, login, pinned }] of this.requests) {
+    for (const [id, { caller, login }] of this.requests) {
       if (
-        !this.allowed(caller) || pinned !== this.store.policy.owner ||
+        !this.allowed(caller) ||
         (removed !== undefined &&
           caller !== desktop &&
           (!login.target.accountId || login.target.accountId === removed))
-      ) {
+      )
         login.end('cancelled')
-        if (this.delivery?.id === id) this.delivery = undefined
-      }
       if (now >= login.expiresAt) login.end('expired')
       if (now >= login.expiresAt + 10 * 60_000) this.requests.delete(id)
     }
@@ -106,7 +104,7 @@ export class Links {
     entry.login.end('cancelled')
   }
 
-  async start(caller: string, t: Target, firstEmail?: string, windowsCaller?: string): Promise<BrowserLogin> {
+  async start(caller: string, t: Target, windowsCaller?: string): Promise<BrowserLogin> {
     this.sweep()
     const { via, accountId } = t
     const windows = caller === desktop
@@ -117,17 +115,12 @@ export class Links {
     if (origin === undefined) throw new Failure(409, 'route_unavailable')
     if (loopback && !this.config.clientId) throw new Failure(409, 'google_not_configured')
     if (!this.allowed(caller)) throw forbidden()
-    const pinned = this.store.policy.owner
-    const owner = pinned ?? firstEmail
-    if (!owner) throw new Failure(409, 'owner_not_configured')
-    if (!pinned) requireValid(caller.startsWith('owner:') && via === 'private' && !accountId)
     if (!windows && accountId !== undefined) this.store.grant(accountId)
     for (const entry of this.requests.values()) {
       if (!entry.login.active) continue
       if (
         entry.caller === caller &&
         (!windows || (entry.windowsCaller === windowsCaller && entry.login.status === 'waiting')) &&
-        !firstEmail &&
         entry.login.target.via === via &&
         entry.login.target.accountId === accountId
       )
@@ -156,8 +149,7 @@ export class Links {
       label,
       origin,
       client,
-      owner,
-      () => this.allowed(caller) && this.store.policy.owner === pinned,
+      () => this.allowed(caller),
       async (result) => {
         if (windows) {
           result.grant = this.store.windowsGrant(
@@ -172,12 +164,12 @@ export class Links {
           }
           return
         }
-        const id = this.store.save(result.grant, accountId, pinned ? undefined : result.grant.sub)
+        const id = this.store.save(result.grant, accountId)
         this.google.connect(id, result.access)
         return id
       }
     )
-    this.requests.set(login.requestId, { caller, login, pinned, windowsCaller })
+    this.requests.set(login.requestId, { caller, login, windowsCaller })
     if (loopback) await login.listen()
     return login
   }
@@ -206,10 +198,12 @@ export class Links {
     const body = await json(req)
     this.sweep()
     if (req.url === '/windows/start') {
-      const { name, owner, callerId, ...request } = body
-      if (name !== machine.name || !owner || owner !== this.store.policy.owner) throw forbidden()
+      const { name, callerId, ...request } = body
+      // Windows 0.5.19 still sends this retired field.
+      delete request.owner
+      if (name !== machine.name) throw forbidden()
       requireValid(typeof callerId === 'string' && /^[a-f0-9]{64}$/.test(callerId))
-      return (await this.start(desktop, target(request), undefined, callerId)).view()
+      return (await this.start(desktop, target(request), callerId)).view()
     }
     if (req.url === '/windows/renew') {
       const grant = body as unknown as Grant

@@ -2,8 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { clipboard, dialog, shell } from 'electron'
 import { getAccount } from './db/accounts'
 import type { Db } from './db/db'
-import { client, loginSettings, saveLogin, savedGoogleId, serverLogin, type LoginSettings } from './google-session'
-import { agentState, BrowserLogin, target, type LoginState as State, type Target } from './server/browser-login'
+import { client, loginSettings, saveLogin, serverLogin, type LoginSettings } from './google-session'
+import { BrowserLogin, target, type LoginState as State, type Target } from './server/browser-login'
 import type { Renewal } from './server/google'
 import { Failure, hash } from './server/store'
 import type { SyncScheduler } from './sync/scheduler'
@@ -28,8 +28,7 @@ export class DesktopLogins {
 
   removed(id: number): void {
     for (const job of this.jobs.values()) {
-      if (!job.target.accountId || job.target.accountId === id || job.settings.ownerAccountId === id)
-        this.stop(job)
+      if (!job.target.accountId || job.target.accountId === id) this.stop(job)
     }
   }
 
@@ -41,8 +40,8 @@ export class DesktopLogins {
     }
   }
 
-  // Only the native tray can offer a link to the person at this PC.
-  async showForOwner(caller: string): Promise<void> {
+  // The tray offers the same link to the person at this PC.
+  async showLink(caller: string): Promise<void> {
     const job = this.jobs.get(caller)
     const state = job?.local?.view() ?? job?.state
     const link = state?.link
@@ -56,9 +55,8 @@ export class DesktopLogins {
       title: 'Busy Peasy',
       message: (state.accountId ? 'Reconnect Google account #' + state.accountId : 'Add Google Calendar') + ' on ' + job.settings.name,
       detail: 'Check request ' + state.requestId.slice(0, 12) + ' (' + state.via + ').\n' +
-        (local ? 'Continue in your browser on this PC.' :
-          destination + '\nUse only a private clipboard with history and cloud sync off. Never share the link in chat.'),
-      buttons: ['Cancel', local ? 'Open browser' : 'Copy private link'],
+        (local ? 'Continue in your browser on this PC.' : destination),
+      buttons: ['Cancel', local ? 'Open browser' : 'Copy link'],
       defaultId: 0,
       cancelId: 0
     })
@@ -122,11 +120,11 @@ export class DesktopLogins {
           reply.accountId !== job.target.accountId
         )
           throw new Failure(409, 'wrong_destination')
+        if (reply.status !== 'waiting') state.link = undefined
         if (reply.status === 'waiting' || reply.status === 'open') {
           state.status = reply.status
           continue
         }
-        state.link = undefined
         if (reply.status === 'done') {
           if (!reply.result?.grant.webClient) throw new Failure(409, 'delivery_expired')
           state.accountId = await this.save(job, reply.result, check)
@@ -153,18 +151,17 @@ export class DesktopLogins {
       if (method === 'cancelSignIn') {
         if (!['waiting', 'open'].includes(current.status)) throw new Error('stale_request')
         await this.stop(old)
-        return agentState(old.local?.view() ?? current)
+        return old.local?.view() ?? current
       }
       const account =
         current.status === 'done' && current.accountId
           ? getAccount(this.db, current.accountId)
           : null
-      return { ...agentState(current), sync: old.syncing ? 'syncing' : account?.status }
+      return { ...current, sync: old.syncing ? 'syncing' : account?.status }
     }
     const t = target(body)
     if (old && (!current || ['open', 'waiting'].includes(current.status))) {
-      if (current && old.target.via === t.via && old.target.accountId === t.accountId)
-        return agentState(current)
+      if (current && old.target.via === t.via && old.target.accountId === t.accountId) return current
       throw new Error('sign_in_busy')
     }
     const settings = loginSettings()
@@ -179,10 +176,6 @@ export class DesktopLogins {
     }
     this.jobs.set(caller, job)
     try {
-      if (settings.ownerAccountId) {
-        settings.owner = await savedGoogleId(this.db, settings.ownerAccountId)
-        if (job.cancelled) throw new Failure(409, 'stale_request')
-      }
       if (t.via === 'ssh' || t.via === 'local') {
         if (!client.id || !client.secret) throw new Failure(409, 'google_not_configured')
         job.local = new BrowserLogin(
@@ -190,15 +183,14 @@ export class DesktopLogins {
           settings.name,
           '',
           { clientId: client.id, clientSecret: client.secret, windows: true },
-          settings.owner,
           () => !job.cancelled,
           (result, check) => this.save(job, result, check)
         )
         await job.local.listen()
         const state = job.local.view()
-        if (t.via === 'ssh') return agentState(state)
+        if (t.via === 'ssh') return state
         await shell.openExternal(state.link!)
-        return { ...agentState(state), browserOpened: true }
+        return { ...state, browserOpened: true }
       }
       const origin = t.via === 'private' ? settings.server : settings.public
       if (!origin || new URL(origin).origin !== origin || !origin.startsWith('https://'))
@@ -206,8 +198,7 @@ export class DesktopLogins {
       const reply = await serverLogin<State>(settings, 'start', {
         ...body,
         callerId: hash(caller),
-        name: settings.name,
-        owner: settings.owner
+        name: settings.name
       })
       if (!/^[0-9a-f]{64}$/.test(reply.requestId)) throw new Failure(409, 'invalid_login')
       job.relayId = reply.requestId
@@ -231,7 +222,7 @@ export class DesktopLogins {
       )
         throw new Failure(409, 'invalid_login')
       void this.receive(job, state)
-      return agentState(state)
+      return { ...state }
     } catch (e) {
       this.stop(job)
       if (this.jobs.get(caller) === job) this.jobs.delete(caller)

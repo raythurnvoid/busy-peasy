@@ -370,7 +370,7 @@ function methods(o: AgentOptions): Record<string, Method> {
     },
     openSettings: { about: 'Opens the Settings dialog.', params: {}, write: false, run: (_, access) => o.command('openSettings', {}, access === 'full') },
     startSignIn: {
-      about: 'Requires a configured Google owner. Local opens the browser on this PC. For other routes the owner uses the Busy Peasy tray under Agents and apps. Poll getSignIn.',
+      about: 'Starts one Google sign-in and returns its link. Local also opens the browser on this PC. The user picks the account. Poll getSignIn.',
       params: {
         via: { type: 'string', about: 'local, private (Tailscale), public or ssh.' },
         provider: { type: 'string', about: 'google for Add.', optional: true },

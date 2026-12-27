@@ -1,5 +1,6 @@
 import { app, net, safeStorage, shell } from 'electron'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { Account } from '../shared/api'
 import { findAccount, getAccount, upsertAccount } from './db/accounts'
@@ -26,21 +27,20 @@ const fetchFn = net.fetch as typeof fetch
 
 export interface LoginSettings {
   name: string
-  owner: string
-  ownerAccountId?: number
   server?: string
   public?: string
   key?: string
 }
 
+// Local and SSH sign-in need no file. Only the user edits it.
 export function loginSettings(): LoginSettings {
   try {
-    const config = JSON.parse(readFileSync(join(app.getPath('userData'), 'login.json'), 'utf8'))
-    if (
-      ((Number.isSafeInteger(config.ownerAccountId) && config.ownerAccountId > 0) ||
-        (typeof config.owner === 'string' && config.owner && !config.owner.includes('@'))) &&
-      typeof config.name === 'string' && /^[A-Za-z0-9 ._-]{1,48}$/.test(config.name)
-    ) return config
+    const file = join(app.getPath('userData'), 'login.json')
+    const config = {
+      name: hostname().replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48),
+      ...(existsSync(file) && JSON.parse(readFileSync(file, 'utf8')))
+    }
+    if (typeof config.name === 'string' && /^[A-Za-z0-9 ._-]{1,48}$/.test(config.name)) return config
   } catch { /* Do not include file contents in errors. */ }
   throw new Failure(409, 'login_not_configured')
 }
@@ -71,18 +71,6 @@ export async function serverLogin<T>(
 
 interface LoginGrant extends Grant { server?: string }
 const prefix = 'busy-peasy-login:'
-
-export async function savedGoogleId(db: Db, id: number): Promise<string> {
-  const account = getAccount(db, id)
-  if (account?.secret && account.provider === 'google') {
-    const { result } = await safeStorage.decryptStringAsync(Buffer.from(account.secret))
-    if (result.startsWith(prefix)) {
-      const { sub } = JSON.parse(result.slice(prefix.length))
-      if (typeof sub === 'string' && sub) return sub
-    }
-  }
-  throw new Failure(409, 'owner_not_configured')
-}
 
 async function sameGoogleId(previous: Uint8Array, sub: string): Promise<boolean> {
   const { result } = await safeStorage.decryptStringAsync(Buffer.from(previous))

@@ -14,7 +14,7 @@ sudo bash -eu <<'ADMIN'
 umask 077
 cd /etc/busy-peasy
 head -c 32 /dev/urandom | systemd-creds encrypt --with-key=host --name=data-key - data-key.cred
-echo '{"name":"Test","private":"https://private.example.com","user":"owner@example.com","devices":["192.0.2.1"]}' |
+echo '{"name":"Test","private":"https://private.example.com","user":"user@example.com","devices":["192.0.2.1"]}' |
   systemd-creds encrypt --with-key=host --name=login - login.cred
 echo TZ=UTC > env
 install -Dm644 /opt/busy-peasy/private.conf /etc/systemd/system/busy-peasy.service.d/private.conf
@@ -46,7 +46,9 @@ sudo useradd -M -G busy-peasy-agents bp-test
 if sudo -u nobody test -w "$socket"; then exit 1; fi
 if sudo -u bp-test test -w /run/busy-peasy/login.sock; then exit 1; fi
 sudo test -S /run/busy-peasy/login.sock
-sudo test -x /opt/busy-peasy/login.mjs
+# An agent runs the login command with no terminal. It must print the link.
+login=$(sudo timeout 5 /opt/busy-peasy/login.mjs add 54887 "$(openssl rand -hex 16)" </dev/null || true)
+grep -q '^http://127\.0\.0\.1:54887/signin/' <<< "$login"
 test "$(sudo -u bp-test curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:718/state)" = 403
 if sudo -u bp-test test -r /var/lib/busy-peasy/calendar.db; then exit 1; fi
 if sudo -u bp-test test -r /run/credentials/busy-peasy.service/data-key; then exit 1; fi
@@ -66,13 +68,13 @@ if sudo -u bp-test test -r /run/busy-peasy/pair-code; then exit 1; fi
 sudo bash -euo pipefail -s "$id" <<'ADMIN'
 umask 077
 cd /run/busy-peasy
-owner() {
+dashboard() {
   curl -q --noproxy '*' -fsS -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:718' "$@"
 }
 for i in {1..100}; do test -s pair-code && break; sleep .1; done
-jq -R '{code:.}' pair-code | owner -d @- http://127.0.0.1:718/pair |
-  jq -er '"X-Busy-Peasy-Owner: " + .key' |
-  owner -H @- -d "{\"id\":\"$1\",\"level\":\"read\",\"program\":false}" http://127.0.0.1:718/agents/level |
+jq -R '{code:.}' pair-code | dashboard -d @- http://127.0.0.1:718/pair |
+  jq -er '"X-Busy-Peasy-Dashboard: " + .key' |
+  dashboard -H @- -d "{\"id\":\"$1\",\"level\":\"read\",\"program\":false}" http://127.0.0.1:718/agents/level |
   jq -e .saved >/dev/null
 ADMIN
 read_accounts() {

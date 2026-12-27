@@ -204,7 +204,7 @@ const migrations: string[] = [
   -- 1: the last sync read the calendar's labels, so the Google sign-in has the labels scope.
   ALTER TABLE calendars ADD COLUMN labels_read INTEGER NOT NULL DEFAULT 0;
   `,
-  // The chosen sign-in owner can still refer to a removed account after a restart.
+  // Never reuse the number of a removed account. An agent or a saved command can still name it.
   `
   CREATE TABLE account_sequence (last_removed INTEGER NOT NULL);
   INSERT INTO account_sequence VALUES (0);

@@ -7,7 +7,12 @@ if (callback) history.replaceState(null, '', '/')
 window.opener = null
 const content = document.querySelector('#content')
 const notice = document.querySelector('#notice')
-const key = () => sessionStorage.owner || localStorage.owner
+// Keep the browsers paired with version 0.5.19 or older.
+for (const store of [sessionStorage, localStorage]) {
+  if (store.owner) store.dashboard = store.owner
+  delete store.owner
+}
+const key = () => sessionStorage.dashboard || localStorage.dashboard
 const attempt = () => JSON.parse(sessionStorage.attempt || 'null')
 const date = (ms) => (ms ? new Date(ms).toLocaleString() : 'Never')
 
@@ -26,9 +31,7 @@ function button(parent, text, action, secondary = false) {
     try {
       await action()
     } catch (error) {
-      notice.textContent = error.message === 'stale_owner'
-        ? 'The sign-in owner changed. Refresh status and check the account.'
-        : error.message
+      notice.textContent = error.message
       if (error.message === 'forbidden') pair()
     } finally {
       item.disabled = false
@@ -38,7 +41,7 @@ function button(parent, text, action, secondary = false) {
 
 async function api(path, body) {
   const headers = { 'Content-Type': 'application/json' }
-  if (key()) headers['X-Busy-Peasy-Owner'] = key()
+  if (key()) headers['X-Busy-Peasy-Dashboard'] = key()
   const response = await fetch(path, {
     method: body ? 'POST' : 'GET',
     headers,
@@ -64,11 +67,11 @@ function pair() {
   show(content, 'br')
   button(content, 'Pair this browser', async () => {
     const { key } = await api('/pair', { code: input.value.trim(), remember: remember.checked })
-    delete sessionStorage.owner
-    delete localStorage.owner
+    delete sessionStorage.dashboard
+    delete localStorage.dashboard
     delete sessionStorage.attempt
-    if (remember.checked) localStorage.owner = key
-    else sessionStorage.owner = key
+    if (remember.checked) localStorage.dashboard = key
+    else sessionStorage.dashboard = key
     await load()
   })
 }
@@ -82,32 +85,6 @@ async function begin(target) {
   const { url, tab, requestId } = await api('/sign-in', target)
   sessionStorage.attempt = JSON.stringify({ requestId, tab })
   location.assign(url)
-}
-
-function review(identity) {
-  content.replaceChildren()
-  show(
-    content,
-    'h2',
-    identity.accountId ? 'Reconnect Google account ' + identity.accountId : 'Add Google account'
-  )
-  show(content, 'strong', identity.email)
-  show(content, 'p', 'Approved clients will be able to read these calendars. Saving starts a sync.')
-  for (const [label, action] of [
-    ['Save account', 'confirm'],
-    ['Cancel', 'cancel']
-  ]) {
-    button(
-      content,
-      label,
-      async () => {
-        await api('/sign-in/' + action, attempt())
-        delete sessionStorage.attempt
-        await load()
-      },
-      action === 'cancel'
-    )
-  }
 }
 
 async function privateLogin(params) {
@@ -151,7 +128,7 @@ async function load() {
     show(
       card,
       'p',
-      (client?.name || 'Owner') +
+      (client?.name || 'Paired browser') +
         ' · ' +
         r.caller +
         ' · ' +
@@ -163,10 +140,10 @@ async function load() {
     if (r.via === 'ssh') show(card, 'p', 'Private terminal request ' + r.requestId)
     else if (r.via) {
       show(card, 'p', 'Sign-in link · ' + r.via)
-      if ((client || r.caller === 'owner:' + state.device) && r.status === 'waiting') {
+      if ((client || r.caller === 'dashboard:' + state.device) && r.status === 'waiting') {
         show(card, 'p', r.via === 'local'
-          ? 'Open this link on this computer. Keep it out of chat.'
-          : 'Open this link on your trusted device. Keep it out of chat.')
+          ? 'Open this link on this computer.'
+          : 'Open this link on your trusted device.')
         const link = show(card, 'input')
         link.readOnly = true
         link.value = r.link
@@ -174,38 +151,17 @@ async function load() {
       }
     }
     else if (!open) button(card, 'Continue with Google', () => begin(target))
-    if (r.status === 'open' && attempt()?.requestId === r.requestId)
-      button(card, 'Review identity', async () => review(await api('/sign-in/resume', attempt())))
     button(card, 'Cancel request', () => change('/sign-in/cancel', target), true)
   }
   show(content, 'h2', 'Accounts')
   if (!open && state.routes.native) button(content, 'Add Google account', () => begin({ provider: 'google' }))
-  if (state.routes.private) {
-    if (state.ownerSet)
-      button(content, 'Add from another device', () => privateLogin({ provider: 'google' }))
-    else if (state.accounts.length)
-      show(content, 'p', 'Select your own Google account below to enable private sign-in.')
-    else {
-      show(content, 'p', 'Enter your Google email. Choose that account for both prompts on the other device.')
-      const email = show(content, 'input')
-      email.type = 'email'
-      email.autocomplete = 'off'
-      button(content, 'Add owner from another device', () =>
-        privateLogin({ provider: 'google', email: email.value.trim() }))
-    }
-  }
+  if (state.routes.private)
+    button(content, 'Add from another device', () => privateLogin({ provider: 'google' }))
   for (const account of state.accounts) {
     const card = show(content, 'article')
     show(card, 'strong', account.email + ' · #' + account.id)
     show(card, 'p', account.status + ' · Last sync ' + date(account.lastSyncAt))
-    if (account.id === state.ownerId)
-      show(card, 'p', 'Sign-in owner · Choose this account at the first Google prompt.')
-    else if (state.routes.links)
-      button(card, 'Use as sign-in owner', async () => {
-        if (confirm('Use ' + account.email + ' for the first Google prompt? This cancels pending sign-in links.'))
-          await change('/accounts/owner', { id: account.id, previousId: state.ownerId })
-      }, true)
-    if (state.ownerSet && state.routes.private)
+    if (state.routes.private)
       button(card, 'Reconnect from another device', () => privateLogin({ accountId: account.id }))
     for (const w of state.warnings.filter((w) => w.accountId === account.id))
       show(card, 'p', w.code + ' · Calendar may be incomplete').className = 'warning'
@@ -288,11 +244,12 @@ async function start() {
   if (!key()) return pair()
   if (callback) {
     if (!attempt()) throw new Error('Return to the browser tab where you started.')
-    const result = await api('/sign-in/finish', {
+    const { accountId } = await api('/sign-in/finish', {
       ...attempt(),
       state: callback.get('state')
     })
-    return review(result)
+    delete sessionStorage.attempt
+    notice.textContent = 'Saved account ' + accountId + '. The first sync has started.'
   }
   await load()
 }

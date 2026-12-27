@@ -2,9 +2,9 @@ import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { begin, exchange, renew, type Config, type Google } from './google'
 import { getAccount } from '../db/accounts'
-import { agentState, target, type BrowserLogin } from './browser-login'
+import { target, type BrowserLogin } from './browser-login'
 import type { Links } from './links'
-import { Failure, randomToken, requireValid, type Grant, type Store } from './store'
+import { Failure, randomToken, requireValid, type Store } from './store'
 
 export type Body = Record<string, unknown>
 interface Request {
@@ -23,7 +23,6 @@ interface Request {
     server: Server
     reply?: { code: string | null }
     consumed: boolean
-    grant?: Grant
   }
 }
 
@@ -38,7 +37,7 @@ const stale = (): Failure => new Failure(409, 'stale_request')
 
 export class SignIns {
   private requests = new Map<string, Request>()
-  terminal?: { login: BrowserLogin; owner?: string }
+  terminal?: BrowserLogin
   constructor(
     private store: Store,
     private google: Google,
@@ -59,8 +58,6 @@ export class SignIns {
 
   sweep(): void {
     this.links?.sweep()
-    if (this.terminal && this.terminal.owner !== this.store.policy.owner)
-      this.terminal.login.end('cancelled')
     for (const r of this.requests.values()) {
       if (r.direct && !r.direct.active) this.finish(r, r.direct)
       if (Date.now() >= r.expiresAt) {
@@ -79,15 +76,18 @@ export class SignIns {
   }
 
   private view(r: Request): object {
-    const { requestId, accountId, status, expiresAt, error } = r
+    const { requestId, accountId, error } = r
+    // The SSH link works only after the command on the laptop is ready.
+    const login = r.status === 'open' ? r.direct?.view() : undefined
+    const status = login?.status ?? r.status
     return {
       requestId,
       provider: 'google',
       accountId,
       status,
-      expiresAt,
+      expiresAt: Math.min(r.expiresAt, login?.expiresAt ?? Infinity),
       error,
-      ...(r.ssh ? { via: 'ssh' } : { link: this.config.origin + '/' }),
+      ...(r.ssh ? { via: 'ssh', link: login?.link } : { link: this.config.origin + '/' }),
       sync: status === 'done' && accountId ? getAccount(this.store.db, accountId)?.status : undefined
     }
   }
@@ -144,7 +144,7 @@ export class SignIns {
   finish(r: Request, login: BrowserLogin): void {
     if (r.direct !== login) return
     if (r.status === 'waiting') {
-      // The command failed before handing the link to the owner. Allow a retry.
+      // The command failed before its link was ready. Allow a retry.
       r.direct = undefined
       return
     }
@@ -163,14 +163,14 @@ export class SignIns {
       }
       if ('via' in body) {
         if (!this.links) throw new Failure(409, 'route_unavailable')
-        return agentState((await this.links.start(caller, target(body))).view())
+        return (await this.links.start(caller, target(body))).view()
       }
       if (!this.config.clientId) throw new Failure(409, 'google_not_configured')
       return this.view(this.create(caller, body))
     }
     requireValid(typeof body.requestId === 'string')
     if (this.links?.has(body.requestId))
-      return agentState(this.links.status(caller, body.requestId, method === 'cancelSignIn'))
+      return this.links.status(caller, body.requestId, method === 'cancelSignIn')
     const r = this.requests.get(body.requestId)
     if (!r || r.caller !== caller) throw new Failure(404, 'request_not_found')
     if (method === 'cancelSignIn') {
@@ -182,7 +182,7 @@ export class SignIns {
 
   private async open(r: Request, device: string): Promise<object> {
     r.status = 'open'
-    r.expiresAt = Date.now() + 15 * minute
+    r.expiresAt = Date.now() + 10 * minute
     // Google returns to a fresh port. Only the paired tab can finish the exchange.
     const server = createServer({ headersTimeout: 10_000 }, (req, res) => {
       res.setHeader('Cache-Control', 'no-store')
@@ -241,23 +241,17 @@ export class SignIns {
   }
 
   get routes(): object {
-    return { native: !!this.config.clientId, private: !!this.links?.privateAvailable, links: !!this.links }
+    return { native: !!this.config.clientId, private: !!this.links?.privateAvailable }
   }
 
-  async owner(device: string, path: string, body: Body): Promise<object> {
+  async dashboard(device: string, path: string, body: Body): Promise<object> {
     this.sweep()
     if (path === '/sign-in/private') {
       if (!this.links) throw new Failure(409, 'route_unavailable')
-      const { email, ...request } = body
-      if (email !== undefined)
-        requireValid(!this.store.policy.owner && typeof email === 'string' &&
-          email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email))
-      const caller = 'owner:' + device
-      return (await this.links.start(caller, target({ ...request, via: 'private' }),
-        typeof email === 'string' ? email.toLowerCase() : undefined)).view()
+      return (await this.links.start('dashboard:' + device, target({ ...body, via: 'private' }))).view()
     }
     if (path === '/sign-in/status' && this.links)
-      return this.links.status('owner:' + device, String(body.requestId), false)
+      return this.links.status('dashboard:' + device, String(body.requestId), false)
     if (path === '/sign-in/cancel' && this.links?.has(body.requestId)) {
       this.links.cancel(String(body.requestId))
       return { status: 'cancelled' }
@@ -277,56 +271,42 @@ export class SignIns {
       this.end(r, 'cancelled')
       return this.view(r)
     }
+    requireValid(path === '/sign-in/finish')
     const attempt = r.attempt
     if (!attempt || attempt.device !== device || attempt.tab !== body.tab) throw stale()
-    if (path === '/sign-in/finish') {
-      if (!attempt.reply || attempt.consumed || body.state !== attempt.oauth.state) throw stale()
-      attempt.consumed = true
-      try {
-        if (!attempt.reply.code) throw new Failure(409, 'consent_failed')
-        const grant = await exchange(this.config, attempt.reply.code, attempt.oauth)
-        this.sweep()
-        if (r.attempt !== attempt) throw stale()
-        this.store.check(grant, r.accountId)
-        attempt.grant = grant
-      } catch (error) {
-        const failure = error instanceof Failure ? error : new Failure(409, 'verification_failed')
-        if (r.attempt === attempt) this.end(r, 'failed', failure.code)
-        throw failure
-      }
-    }
-    if (!attempt.grant) throw stale()
-    if (path === '/sign-in/confirm') {
-      // Check offline access before replacing a working grant. Only one confirmation can consume it.
-      const trial = attempt.grant
-      attempt.grant = undefined
-      let verified
-      try {
-        verified = await renew(this.config, trial, AbortSignal.timeout(20_000))
-      } catch {
-        if (r.attempt === attempt) this.end(r, 'failed', 'renewal_failed')
-        throw new Failure(409, 'renewal_failed')
-      }
+    if (!attempt.reply || attempt.consumed || body.state !== attempt.oauth.state) throw stale()
+    attempt.consumed = true
+    const check = (): void => {
       this.sweep()
       if (r.attempt !== attempt) throw stale()
-      let accountId: number
-      try {
-        accountId = this.store.save(verified.grant, r.accountId)
-      } catch {
-        this.end(r, 'failed', 'storage_error')
-        throw new Failure(503, 'storage_error')
-      }
-      r.accountId = accountId
-      this.end(r, 'done')
-      this.google.connect(accountId, verified.access)
-      return this.view(r)
     }
-    requireValid(path === '/sign-in/finish' || path === '/sign-in/resume')
-    return { email: attempt.grant.email, accountId: r.accountId }
+    try {
+      if (!attempt.reply.code) throw new Failure(409, 'consent_failed')
+      const grant = await exchange(this.config, attempt.reply.code, attempt.oauth)
+      check()
+      this.store.check(grant, r.accountId)
+      // Check offline access before replacing a working grant.
+      const verified = await renew(this.config, grant, AbortSignal.timeout(20_000)).catch(() => {
+        throw new Failure(409, 'renewal_failed')
+      })
+      check()
+      try {
+        r.accountId = this.store.save(verified.grant, r.accountId)
+      } catch (error) {
+        throw error instanceof Failure ? error : new Failure(503, 'storage_error')
+      }
+      this.end(r, 'done')
+      this.google.connect(r.accountId, verified.access)
+      return this.view(r)
+    } catch (error) {
+      const failure = error instanceof Failure ? error : new Failure(409, 'verification_failed')
+      if (r.attempt === attempt) this.end(r, 'failed', failure.code)
+      throw failure
+    }
   }
 
   removed(id: number): void {
-    this.terminal?.login.end('cancelled')
+    this.terminal?.end('cancelled')
     this.links?.sweep(id)
     for (const r of this.requests.values())
       if (r.accountId === id && active(r)) this.end(r, 'cancelled')

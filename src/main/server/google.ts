@@ -23,7 +23,6 @@ export interface OAuthClient {
   clientId: string
   clientSecret: string
   windows?: boolean
-  ownerOnly?: boolean
 }
 
 export interface Config extends OAuthClient {
@@ -31,7 +30,6 @@ export interface Config extends OAuthClient {
 }
 
 function permissions(config: OAuthClient): string[] {
-  if (config.ownerOnly) return ['openid', 'email']
   if (!config.windows) return scopes
   return ['openid', 'email', ...GOOGLE_SCOPES, LABELS_SCOPE]
 }
@@ -54,8 +52,8 @@ export function begin(
     redirect_uri: redirect,
     scope: permissions(config).join(' '),
     response_type: 'code',
-    access_type: config.ownerOnly ? 'online' : 'offline',
-    prompt: config.ownerOnly ? 'select_account' : 'select_account consent',
+    access_type: 'offline',
+    prompt: 'select_account consent',
     code_challenge_method: 'S256',
     code_challenge: challenge(verifier),
     nonce,
@@ -111,18 +109,18 @@ async function tokens(
     )
     const expected = permissions(config)
     // Windows can use the classic colors if the user declines labels.
-    if (config.windows && !config.ownerOnly) actual.add(LABELS_SCOPE)
+    if (config.windows) actual.add(LABELS_SCOPE)
     if (actual.size !== expected.length || expected.some((s) => !actual.has(s)))
       throw new Failure(409, 'wrong_permissions')
   }
   return value
 }
 
-async function redeem(
+export async function exchange(
   config: OAuthClient,
   code: string,
   attempt: ReturnType<typeof begin>
-): Promise<Tokens> {
+): Promise<Grant> {
   const value = await tokens(
     config,
     {
@@ -133,29 +131,6 @@ async function redeem(
     },
     AbortSignal.timeout(20_000)
   )
-  return value
-}
-
-export async function verifyOwner(
-  config: OAuthClient,
-  code: string,
-  attempt: ReturnType<typeof begin>,
-  owner: string | undefined
-): Promise<Pick<Grant, 'sub' | 'email'>> {
-  const client = { ...config, ownerOnly: true }
-  const value = await redeem(client, code, attempt)
-  if (!value.id_token) throw new Failure(403, 'wrong_owner')
-  const user = await verify(client, value.id_token, attempt.nonce)
-  if (owner !== undefined && user.sub !== owner) throw new Failure(403, 'wrong_owner')
-  return user
-}
-
-export async function exchange(
-  config: OAuthClient,
-  code: string,
-  attempt: ReturnType<typeof begin>
-): Promise<Grant> {
-  const value = await redeem(config, code, attempt)
   if (!value.refresh_token || !value.id_token) throw new Failure(409, 'missing_grant')
   const identity = await verify(config, value.id_token, attempt.nonce)
   return { ...identity, refresh: value.refresh_token }

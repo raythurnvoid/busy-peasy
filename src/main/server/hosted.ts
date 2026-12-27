@@ -9,8 +9,6 @@ interface Attempt {
   expected: {
     challenge: string
     originHash: string
-    owner: string
-    first: boolean
     windows: boolean
     accountId: number | null
     via: string
@@ -39,14 +37,13 @@ async function post(
   return response.json()
 }
 
-export function prepare(origin: string, via: string, accountId: number | undefined, windows: boolean, owner: string): Attempt {
+export function prepare(origin: string, via: string, accountId: number | undefined, windows: boolean): Attempt {
   const proof = randomToken()
   const challenge = hash(proof)
   return {
     proof,
     expected: {
-      challenge, originHash: hash(origin), owner: hash(challenge + ':' + owner),
-      first: owner.includes('@'), windows, accountId: accountId ?? null, via
+      challenge, originHash: hash(origin), windows, accountId: accountId ?? null, via
     }
   }
 }

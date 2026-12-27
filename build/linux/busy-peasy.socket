@@ -1,5 +1,5 @@
 [Unit]
-Description=Busy Peasy local owner page
+Description=Busy Peasy local dashboard
 PartOf=busy-peasy.service
 
 [Socket]

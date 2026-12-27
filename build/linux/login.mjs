@@ -1,5 +1,6 @@
 #!/opt/busy-peasy/bin/node
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
+import { once } from 'node:events'
 import { lchownSync, linkSync, lstatSync, unlinkSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -8,10 +9,6 @@ const [action, ...args] = process.argv.slice(2)
 const value = action === 'reconnect' ? args.shift() : ''
 const port = args.shift()
 const attempt = args.shift()
-if (!process.stdin.isTTY || !process.stdout.isTTY) {
-  console.error('Use a private terminal. For SSH use -t.')
-  process.exit(1)
-}
 if (args.length || (port !== undefined && (!/^\d{5}$/.test(port) || +port < 49152 || +port > 65535 ||
       !/^[0-9a-f]{32}$/.test(attempt))) ||
     !(['add', 'request'].includes(action) || (action === 'status' && !port) ||
@@ -22,12 +19,12 @@ if (args.length || (port !== undefined && (!/^\d{5}$/.test(port) || +port < 4915
 
 process.exitCode = 1
 const socket = createConnection('/run/busy-peasy/login.sock')
-socket.on('connect', () => {
-  socket.write([action, value, port || 0].join(' ') + '\n')
-  process.stdin.pipe(socket)
-})
+socket.on('connect', () => socket.write([action, value, port || 0].join(' ') + '\n'))
 socket.on('error', () => console.error('Check sudo access and the Busy Peasy service.'))
-socket.on('close', () => process.stdin.pause())
+
+// Without a terminal, a lost SSH connection sends no signal. Only a failed write shows it.
+process.stdout.on('error', () => process.exit(1))
+if (!process.stdout.isTTY) setInterval(() => console.log('Still waiting.'), 10_000).unref()
 
 // Only root can create entries in /run. Expose one browser socket to the invoking
 // SSH user. The private control socket and service directory stay inaccessible.
@@ -63,6 +60,13 @@ try {
     }
     if (line.startsWith('Saved account ')) cleanup()
     console.log(line)
+    if (line === 'Request ID:') {
+      const input = createInterface({ input: process.stdin })
+      socket.once('close', () => input.close())
+      const [id = ''] = await Promise.race([once(input, 'line'), once(input, 'close')])
+      input.close()
+      socket.write(id + '\n')
+    }
     if (line === 'Sync complete.' || line === 'End of accounts.') process.exitCode = 0
   }
 } catch {

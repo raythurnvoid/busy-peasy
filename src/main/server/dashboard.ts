@@ -10,7 +10,7 @@ export function forbidden(): never {
   throw new Failure(403, 'forbidden')
 }
 
-export class Owner {
+export class Dashboard {
   private pairFile: string
   private pairing?: {
     code: string
@@ -49,7 +49,7 @@ export class Owner {
   private pair(body: Body): object {
     this.sweep()
     const pending = this.pairing
-    // Other local users must not be able to cancel the owner's 128-bit code.
+    // Other local users must not be able to cancel the 128-bit code.
     if (!pending || pending.code !== body.code) forbidden()
     this.clear()
     const key = randomToken()
@@ -72,16 +72,12 @@ export class Owner {
     const device = this.device(key)
     const { policy } = this.store
     if (method === 'GET' && path === '/state') {
-      const accounts = listAccounts(this.store.db)
       return {
         access: policy.access,
         version: this.version,
         routes: this.signs.routes,
-        ownerSet: !!policy.owner,
-        ownerId: policy.owner &&
-          accounts.find((a) => this.store.grant(a.id).sub === policy.owner)?.id,
         device: device.id,
-        accounts,
+        accounts: listAccounts(this.store.db),
         missing: this.store.missing(),
         warnings: warnings(this.store, this.google),
         requests: this.signs.list(),
@@ -96,18 +92,8 @@ export class Owner {
     }
     if (method !== 'POST') forbidden()
     if (path === '/devices/code') return { code: this.generate() }
-    if (path === '/accounts/owner') {
-      const previous = body.previousId === undefined
-        ? undefined
-        : this.store.grant(id(body.previousId)).sub
-      if (previous !== policy.owner) throw new Failure(409, 'stale_owner')
-      const { sub } = this.store.grant(id(body.id))
-      this.store.change((next) => { next.owner = sub })
-      this.sweep()
-      return { saved: true }
-    }
     if (path === '/sign-in' || path.startsWith('/sign-in/'))
-      return this.signs.owner(device.id, path, body)
+      return this.signs.dashboard(device.id, path, body)
     if (path === '/calendars/forget') {
       if (
         !this.store.db.prepare('DELETE FROM missing_calendars WHERE id=?').run(id(body.id)).changes

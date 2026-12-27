@@ -3,7 +3,7 @@
 An Electron application with Svelte and TypeScript
 
 For Google calendar reads on a Linux server, see [Run without a desktop](docs/linux-server.md).
-The server has a private owner page for sign-in and client approval. It supports local MCP and HTTP.
+The server has a private dashboard for sign-in and client approval. It supports local MCP and HTTP.
 To sign in from a laptop, use [Google in your own browser over SSH](docs/google-login.md).
 The server saves the account and renews access directly. The laptop can disconnect after setup.
 The Windows app, its CLI and its Microsoft 365 support are separate.
@@ -106,7 +106,7 @@ sends (for example `Claude Code`).
 
 ```bash
 node resources/busy-peasy.mjs help                         # the methods and their params
-node resources/busy-peasy.mjs login                        # Windows local Google login after setup
+node resources/busy-peasy.mjs login                        # add a Google calendar in your browser
 node resources/busy-peasy.mjs listCalendars
 node resources/busy-peasy.mjs listEvents '{"start":"2026-11-09T00:00","end":"2026-11-16T00:00"}'
 node resources/busy-peasy.mjs createEvent '{"input":{"calendarId":1,"title":"Focus","start":"2026-11-10T09:00","end":"2026-11-10T10:00"}}'

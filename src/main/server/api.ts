@@ -26,7 +26,7 @@ const provider = { type: 'string', about: 'google' }
 const via = {
   type: 'string',
   optional: true,
-  about: 'Use ssh for a private terminal request. Omit for the paired Linux page. Legacy private, public and local need extra settings.'
+  about: 'Use ssh for a sign-in over SSH. Omit for the paired Linux page. Legacy private, public and local need extra settings.'
 }
 const method = (about: string, params = {}): object => ({ about, params, write: false })
 const methods = {
@@ -48,10 +48,10 @@ const methods = {
   getSettings: method('Read calendar settings.'),
   syncNow: method('Request a sync. Check listAccounts for completion.'),
   startSignIn: method(
-    'Add Google (provider) or reconnect (accountId). Use via ssh. Give the owner just the request ID for the trusted terminal. Poll getSignIn.',
+    'Add Google (provider) or reconnect (accountId). Use via ssh, then run login.mjs request over SSH from the laptop with the request ID. Poll getSignIn for the link.',
     { provider: { ...provider, optional: true }, accountId: { ...accountId, optional: true }, via }
   ),
-  addAccount: method('Ask the owner to add Google.', { provider, via }),
+  addAccount: method('Add Google, the same as startSignIn.', { provider, via }),
   getSignIn: method('Check every five seconds. Done means saved. Check sync separately.', {
     requestId
   }),
@@ -171,7 +171,7 @@ export function agentApi(
           'waiting',
           'Request ' +
             client.id +
-            '. Verify the private .id file and use the owner bookmark for ' +
+            '. Verify the private .id file and use the dashboard bookmark for ' +
             origin +
             '/.'
         )

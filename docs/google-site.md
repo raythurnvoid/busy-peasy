@@ -20,7 +20,7 @@ Customers need no Google Cloud project, Web credential or registered return addr
    Complete Google's required scope verification and check company restrictions. A testing grant
    [can expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration).
 3. Review the [permissions](https://developers.google.com/workspace/calendar/api/auth).
-   Both stages request `openid email`. The calendar step adds `calendar.calendarlist.readonly`.
+   The sign-in requests `openid email` and `calendar.calendarlist.readonly`.
    Linux adds `calendar.events.readonly`. Windows adds `calendar.events` and asks for the optional
    `calendar.calendars.readonly`. Each calendar scope has the prefix `https://www.googleapis.com/auth/`.
 4. Use a protected operator workspace with no real secrets in the checkout. Install the locked
@@ -58,11 +58,10 @@ Customers need no Google Cloud project, Web credential or registered return addr
   verify the host and port. The site cannot certify who owns an unfamiliar server. For Windows
   the address belongs to the enrolled Linux server. The Windows installation also authenticates
   to that server separately. Use only a trusted server.
-- The browser sends the site a hash of the origin, a random challenge, an owner check tied to that
-  challenge, the access type and the action, including the account number for reconnect. It sends
+- The browser sends the site a hash of the origin, a random challenge,
+  the access type and the action, including the account number for reconnect. It sends
   no Tailscale login header. The site can see network addresses and may be able to guess a hashed
-  value. On first setup Google must be [authoritative for the owner's email](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
-  Later sign-ins check Google's permanent account identifier.
+  value. Reconnect checks Google's permanent account identifier.
 - Google sends a short-lived authorization code and state to the fixed callback. The page clears
   the query and uses tab storage, a signed identity check and a one-time proof (PKCE). Only an
   encrypted reply passes back to the original page. The site follows no caller-supplied address.

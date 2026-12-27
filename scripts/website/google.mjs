@@ -37,16 +37,14 @@ async function body(message) {
   }
 }
 
-function scopes({ windows }, owner) {
-  const list = ['openid', 'email']
-  if (owner) return list
+function scopes({ windows }) {
   const prefix = 'https://www.googleapis.com/auth/calendar.'
-  list.push(prefix + 'calendarlist.readonly', prefix + (windows ? 'events' : 'events.readonly'))
+  const list = ['openid', 'email', prefix + 'calendarlist.readonly', prefix + (windows ? 'events' : 'events.readonly')]
   if (windows) list.push(prefix + 'calendars.readonly')
   return list
 }
 
-async function tokens(env, grant, params, owner = false) {
+async function tokens(env, grant, params) {
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000),
     body: new URLSearchParams({
@@ -59,8 +57,8 @@ async function tokens(env, grant, params, owner = false) {
   if (params.code || value.scope !== undefined) {
     const actual = new Set((value.scope || '').split(' ').map(s =>
       s === 'https://www.googleapis.com/auth/userinfo.email' ? 'email' : s))
-    const expected = scopes(grant, owner)
-    if (!owner && grant.windows) actual.add('https://www.googleapis.com/auth/calendar.calendars.readonly')
+    const expected = scopes(grant)
+    if (grant.windows) actual.add('https://www.googleapis.com/auth/calendar.calendars.readonly')
     check(expected.length === actual.size && expected.every(s => actual.has(s)), 'wrong_permissions')
   }
   return value
@@ -74,17 +72,16 @@ async function identity(env, token, nonce) {
   check(p.aud === env.GOOGLE_WEB_ID && (!p.azp || p.azp === p.aud) &&
     (!nonce || p.nonce === nonce) && typeof p.sub === 'string' && p.sub &&
     p.email_verified === true && typeof p.email === 'string' && p.email, 'identity_failed')
-  return { sub: p.sub, email: p.email.toLowerCase(), hosted: !!p.hd }
+  return { sub: p.sub, email: p.email.toLowerCase() }
 }
 
 // Only these fixed fields are accepted from the browser. No host name or return URL.
 function destination(b) {
-  const { challenge, originHash, owner, first, windows, accountId, via } = b
-  check(hex(challenge) && hex(originHash) && hex(owner) && typeof first === 'boolean' &&
+  const { challenge, originHash, windows, accountId, via } = b
+  check(hex(challenge) && hex(originHash) &&
     typeof windows === 'boolean' && (via === 'private' || via === 'public') &&
-    (accountId === null || (Number.isSafeInteger(accountId) && accountId > 0)) &&
-    (!first || (!windows && !accountId && via === 'private')))
-  return { challenge, originHash, owner, first, windows, accountId, via }
+    (accountId === null || (Number.isSafeInteger(accountId) && accountId > 0)))
+  return { challenge, originHash, windows, accountId, via }
 }
 
 async function handle(path, data, env) {
@@ -102,34 +99,21 @@ async function handle(path, data, env) {
     if (type !== 'grant') check(record.value.expires > Date.now(), 'expired')
     return record.value
   }
-  async function begin(request, expires, ownerId) {
+
+  if (path === 'begin') {
+    const request = destination(data)
     const state = random(), nonce = random(), verifier = random()
-    const owner = !ownerId
     const params = new URLSearchParams({
       client_id: env.GOOGLE_WEB_ID, redirect_uri: redirect, response_type: 'code',
-      scope: scopes(request, owner).join(' '), access_type: owner ? 'online' : 'offline',
-      prompt: owner ? 'select_account' : 'select_account consent', state, nonce,
+      scope: scopes(request).join(' '), access_type: 'offline', prompt: 'select_account consent', state, nonce,
       code_challenge_method: 'S256', code_challenge: base64url.encode(await digest(verifier))
     })
-    const ticket = await seal('attempt', { request, expires, state, nonce, verifier, ownerId })
+    const ticket = await seal('attempt', { request, expires: Date.now() + 600000, state, nonce, verifier })
     return { url: google + '/o/oauth2/v2/auth?' + params, ticket }
   }
-  const redeem = (a, code) => tokens(env, a.request, {
-    grant_type: 'authorization_code', code, code_verifier: a.verifier, redirect_uri: redirect
-  }, !a.ownerId)
-
-  if (path === 'begin') return begin(destination(data), Date.now() + 600000)
   if (path === 'finish') {
     const a = await open('attempt', data.ticket)
     check(data.state === a.state && typeof data.code === 'string' && data.code)
-    if (!a.ownerId) {
-      const result = await redeem(a, data.code)
-      const who = await identity(env, result.id_token, a.nonce)
-      const { challenge, owner, first } = a.request
-      if (first) check(who.hosted || who.email.endsWith('@gmail.com'), 'wrong_owner')
-      check(await hash(challenge + ':' + (first ? who.email : who.sub)) === owner, 'wrong_owner')
-      return begin(a.request, a.expires, who.sub)
-    }
     // Leave the single-use calendar code unspent until the requesting installation proves possession.
     return { receipt: await seal('receipt', { ...a, code: data.code }) }
   }
@@ -139,10 +123,11 @@ async function handle(path, data, env) {
     const a = await open('receipt', data.receipt)
     check(a.request.challenge === challenge &&
       JSON.stringify(a.request) === JSON.stringify(destination(data.expected)), 'wrong_destination')
-    const result = await redeem(a, a.code)
+    const result = await tokens(env, a.request, {
+      grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: redirect
+    })
     check(result.refresh_token, 'missing_grant')
     const { sub, email } = await identity(env, result.id_token, a.nonce)
-    check(!a.request.first || sub === a.ownerId, 'wrong_account')
     const refresh = await seal('grant', {
       challenge, windows: a.request.windows, sub, email, token: result.refresh_token
     })

@@ -60,9 +60,9 @@ try {
     'version',
     'jose-LICENSE.md',
     'busy-peasy.mjs',
-    'owner-page/index.html',
-    'owner-page/page.js',
-    'owner-page/page.css'
+    'dashboard/index.html',
+    'dashboard/page.js',
+    'dashboard/page.css'
   ])
     put(root + file, readFileSync(join(source, file)))
   put(root + 'node-LICENSE', readFileSync(join(dirname(process.execPath), '../LICENSE')))

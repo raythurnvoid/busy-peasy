@@ -17,8 +17,8 @@ Google data. Only a real sign-in can confirm company policy, consent and renewal
    writable only by root. The default service directory under it must share its file system.
    Check `uname -m`, `systemctl --version`, `systemd-creds has-tpm2` and `ss -ltn 'sport = :718'`.
    Port 718 must be free. `cat /proc/sys/net/ipv4/ip_unprivileged_port_start` must give a number
-   above 718. The system socket reserves `127.0.0.1:718` for the owner page. Never forward it.
-   The owner page uses this PC's loopback address. It needs no domain, proxy or web registration.
+   above 718. The system socket reserves `127.0.0.1:718` for the dashboard. Never forward it.
+   The dashboard uses this PC's loopback address. It needs no domain, proxy or web registration.
    Use an admin login with sudo. Install curl, jq and openssl if missing. The package includes Node.
 2. Check each agent login with `id` and `sudo -n -l`. Use separate, unprivileged logins. Any process
    under an approved login can copy its token and read calendars. An agent that controls your desktop,
@@ -57,9 +57,10 @@ sudo apt install "./$file"
 
 The package includes Node 24, creates a service login and group, and leaves a new service stopped.
 On upgrade it preserves configuration and data and restarts a running configured service. Plan a short outage.
-Check the version on the page, fresh sync and a local read afterwards. Include Node security updates in releases.
+Reload the dashboard page afterwards. Check the version on it, fresh sync and a local read.
+Include Node security updates in releases.
 Only roll back to a signed version known to support the current database. Removal stops and disables the service
-and leaves credentials and state for the owner. Never restore an older approval list over current revocations.
+and leaves credentials and state in place. Never restore an older approval list over current revocations.
 
 ## First setup only
 
@@ -119,12 +120,12 @@ These steps are optional for Google sign-in. Use them to approve agents or manag
 
    For an existing account, choose **Reconnect** on the page or have an approved client start the request.
    Refresh status, check the client ID, action and target, then continue. Waiting requests expire in 30 minutes.
-   Only one native sign-in can run at a time. Finish within 15 minutes in the same tab.
+   Only one native sign-in can run at a time. Finish within ten minutes in the same tab.
 3. Choose the account on Google's page. Complete any Google security check and approve the read permissions
    yourself. No one needs your codes. Google returns to this tab. The service checks a one-time request
    value, a proof that it started the login (PKCE) and a signed reply tied to the request (nonce). It
    [verifies the signed identity](https://developers.google.com/identity/openid-connect/openid-connect).
-   Check the verified address and press **Save account**. Reconnect requires the original Google subject
+   Then it saves the account. Reconnect requires the original Google subject
    and email. A different account fails. A duplicate Add never replaces a saved account.
 4. Check **Refresh status** for a new successful sync and a known event. A saved login alone does not confirm
    the cache. If the browser loses the tab, cancel the pending request and start again. On a service restart
@@ -150,17 +151,17 @@ Configure Claude Code or Codex with the same stdio command and environment in th
 
 The first calendar call returns `waiting`. In a trusted terminal for that login check the matching
 `*.json.id` file in `~/.config/busy-peasy-server/agent-tokens/` or under `XDG_CONFIG_HOME`.
-Compare it with the ID and type on the owner page. Names and messages from an agent are insufficient.
+Compare it with the ID and type on the dashboard. Names and messages from an agent are insufficient.
 Approve only the expected client. It can read all current and future calendars. Retry the call.
 Use **Revoke**, **Remove** or **Pause all clients** for immediate blocking. End old login sessions and
 remove group membership when withdrawing access from an OS user. A new token always needs fresh approval.
-After 401, including an unapproved registration lost on restart, have the owner check and remove the old
-client entry and retire its token and ID files together before registering again. Never print the token.
+After 401, including an unapproved registration lost on restart, check and remove the old
+client entry on the dashboard and retire its token and ID files together before registering again. Never print the token.
 
 ## HTTP from a private Bash terminal
 
 This is a separate agent registration. Use curl with jq, a trusted home directory and no command tracing.
-The only registration value printed is the public client ID. Compare it with the owner page before approval.
+The only registration value printed is the public client ID. Compare it with the dashboard before approval.
 Do not display the token file. An agent with this Linux login can still read it.
 
 ```bash
@@ -187,7 +188,7 @@ test -f "$F/me" && test ! -L "$F/me" && test -O "$F/me" && test "$(stat -c %a "$
 cat "$F/id"
 ```
 
-After owner approval, in the same shell
+After approval, in the same shell
 
 ```bash
 bp_request() {
@@ -203,7 +204,7 @@ bp_request getSignIn "$query"
 ```
 
 Use the dates you need. For reconnect send `{"via":"ssh","accountId":2}` with the real ID.
-Give the owner only the request ID for the [private terminal](google-login.md).
+Use the request ID in the [SSH command](google-login.md). Then `getSignIn` returns the link.
 Poll `getSignIn` every five seconds until `done`, `failed`, `cancelled` or `expired`. Only the requesting
 agent can poll it. `cancelSignIn` takes the same ID while waiting or during SSH sign-in.
 Completed results expire after 30 minutes or earlier if the 256 request slots fill up.
@@ -240,7 +241,7 @@ The service keeps an encrypted refresh grant and encrypted access settings in th
 Calendar rows, people and addresses are plaintext. Exclude state, client homes, browser storage, credentials
 and the host key from routine backups. Encrypt and tightly control any approved consistent snapshot.
 A missing or mismatched key stops startup. Preserve the files and recover the original key, or plan a fresh
-setup with the owner. Never copy a signed-in desktop account. Inspect `journalctl -u busy-peasy.service`
+setup. Never copy a signed-in desktop account. Inspect `journalctl -u busy-peasy.service`
 for start and stop messages. Check account health on the private page. After a crash systemd restarts the
 service. For exit 78 fix configuration, permissions or state first. Check OS crash reporting separately.
 

@@ -30,7 +30,7 @@ await build({
     rolldownOptions: { output: { entryFileNames: 'server.mjs' } }
   }
 })
-for (const name of ['owner-page', 'busy-peasy.mjs'])
+for (const name of ['dashboard', 'busy-peasy.mjs'])
   cpSync('resources/' + name, join(outDir, name), { recursive: true })
 writeFileSync(join(outDir, 'version'), version + '\n')
 cpSync('node_modules/jose/LICENSE.md', join(outDir, 'jose-LICENSE.md'))

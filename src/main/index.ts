@@ -237,7 +237,7 @@ if (!app.requestSingleInstanceLock()) {
         exposeToUiAutomation()
       },
       agents: () => agent?.agents() ?? [],
-      googleLogin: (id) => void login.showForOwner(id).catch(() => {
+      googleLogin: (id) => void login.showLink(id).catch(() => {
         dialog.showErrorBox('Busy Peasy', 'Could not open the Google sign-in. Check the request and try again.')
       }),
       setAgentLevel: (id, level) => agent?.setAgentLevel(id, level),

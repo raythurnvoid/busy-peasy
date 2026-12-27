@@ -3,7 +3,7 @@
 ## From your laptop over SSH
 
 Use a [signed Linux package](linux-server.md#install-or-upgrade) that includes `login.mjs`.
-Version 0.5.18 needs an upgrade. Your laptop needs a browser and ordinary OpenSSH.
+Version 0.5.19 and older need an upgrade. Your laptop needs a browser and ordinary OpenSSH.
 Busy Peasy runs only on the server. No website, Google project or calendar reader setup is needed.
 Google may still ask for consent or a second factor. Company policy may block access.
 Personal sign-in and the publisher's outstanding Google brand and Calendar checks are separate.
@@ -17,8 +17,8 @@ Personal sign-in and the publisher's outstanding Google brand and Calendar check
    `-i` and `-o IdentitiesOnly=yes`, and the existing pin with `-o HostKeyAlias=...` and
    `-o UserKnownHostsFile=...`. Keep strict checking on. Stop if the key does not match.
 2. In PowerShell, run all three lines together once per attempt. SSH connects the temporary
-   laptop port to a new private socket for this sign-in on Linux. Both Google returns use
-   the same laptop port. Never forward port 718, the owner socket or the agent API.
+   laptop port to a new private socket for this sign-in on Linux. Google returns to
+   the same laptop port. Never forward port 718 or the agent API.
    Keep the terminal open. Enter any sudo password only there.
 
 ```powershell
@@ -33,14 +33,14 @@ ssh.exe -F none -t -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "
    Using `add` or `reconnect` instead starts a separate sign-in and leaves the client waiting.
    To use a browser on the server itself run `sudo /opt/busy-peasy/login.mjs add` there
    without SSH or a port. The same reconnect and request options work locally.
-3. Check the operation, host and account in the terminal. If you have saved accounts but no
-   chosen owner, enter the number of your own account. Open only the temporary `127.0.0.1`
-   link from this terminal in your normal browser. Never paste it, any code or callback into
-   chat or a log. The link needs the active tunnel. Check the page and click **Sign in with Google**.
-4. Choose the owner first. Then choose the calendar to add or the original account to reconnect.
-   On an empty server choose the same owner twice. Complete consent and security checks at Google.
-   For the first owner, check both verified addresses, destination and action in the terminal
-   before typing `yes`. Later saves are automatic. All previously approved readers can read additions.
+   An agent on your laptop can run the command too. It leaves out `-t`, uses `sudo -n` and reads the
+   link from the output. This needs a sudo rule without a password for `login.mjs`. For `request`
+   it sends the ID as one line of input.
+3. Open the printed `127.0.0.1` link in your laptop browser. It needs the open SSH command.
+   Check the action and server name on the page and click **Sign in with Google**.
+4. Choose the Google account for this calendar. For reconnect choose the original account.
+   Complete consent and security checks at Google. The server then saves the account.
+   All previously approved readers can read it.
 5. Wait for **Saved account** and **Sync complete**. Keep the account number for reconnect.
    The tunnel closes. The service renews and syncs on its own. If a port is busy, rerun with
    a new port and attempt ID. If the browser cannot connect and SSH reports
@@ -48,10 +48,10 @@ ssh.exe -F none -t -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "
    [AllowStreamLocalForwarding](https://man.openbsd.org/sshd_config#AllowStreamLocalForwarding)
    and your SSH key restrictions. Do not switch to a server TCP port.
    Ctrl+C cancels unfinished work. Links expire after ten minutes.
-   After a disconnect check IDs and status before trying again. In the server terminal use
-   `sudo /opt/busy-peasy/login.mjs status`. A saved account stays saved if sync fails.
+   After a disconnect wait ten seconds, then check IDs and status before trying again.
+   In the server terminal use `sudo /opt/busy-peasy/login.mjs status`. A saved account stays saved if sync fails.
 
-## From a paired Linux owner page
+## From a paired Linux dashboard
 
 For the normal Linux package use [SSH above](#from-your-laptop-over-ssh) or
 [local sign-in](linux-server.md#pair-and-sign-in). The following private and public website
@@ -60,47 +60,36 @@ routes are for existing separately configured installations. The shared website 
 You can add a calendar without giving a CLI or agent permission to read it. The laptop needs a browser
 and Tailscale. The [operator setup](#configure-the-destination) must be complete on the server.
 
-1. On the server, open your [paired owner page](linux-server.md#pair-and-sign-in).
-   Reload the page after an upgrade to see the new buttons.
-   If your own account is already there, look for **Sign-in owner**. If needed, choose
-   **Use as sign-in owner** on the right account and confirm. Changing the owner cancels
-   pending links and keeps your calendars. Use the same owner on an enrolled Windows PC.
-   On an empty server, enter your Google email and choose **Add owner from another device**.
-   First setup requires Gmail or a Google Workspace address verified by Google.
-2. Later, choose **Add from another device** or **Reconnect from another device** on an account.
-   Open the private link on your approved laptop within ten minutes. If you use a trusted remote
-   desktop with private clipboard sharing, click the link field to select it. Copy just that link
-   and paste it into the laptop browser's address bar. Keep clipboard history and cloud sync off,
-   then clear both clipboards. Never send the link, a Google code or a callback address in chat.
+1. On the server, open your [paired dashboard](linux-server.md#pair-and-sign-in).
+   Reload the page after an upgrade.
+2. Choose **Add from another device** or **Reconnect from another device** on an account.
+   Open the link on your approved laptop within ten minutes.
 3. Check the server address and action. Click **Sign in with Google**. The Busy Peasy site shows the
    actual address of the page that opened it. Check the full host and port again before clicking
    **Continue with Google**. Allow both tabs to open and keep them open.
-4. Sign in as the owner. Then choose the calendar account and approve the requested permissions.
-   On first setup choose the owner twice. Later the calendar can be different. Google may ask for a
+4. Choose the calendar account and approve the requested permissions. Google may ask for a
    security check. Enter it only at Google. The server checks the account, saves it and starts sync.
-5. On the owner page click **Refresh status**. Look for **Saved account** and **Sync · ok**.
+5. On the dashboard click **Refresh status**. Look for **Saved account** and **Sync · ok**.
    If a tab closed, use **Cancel request** before starting again. Check the account list first.
    Reconnecting with another account leaves the original unchanged. Existing approved readers can
-   read newly added calendars too. Removing the owner account clears the owner choice.
+   read newly added calendars too.
 
 ## From an approved client
 
 Run `login` on the computer that should keep the account. Update both app and client, then
-restart MCP. CLI, MCP and agent HTTP return a request ID and status. Only the owner gets
-the private link. On a new Linux server use the [owner command](#from-your-laptop-over-ssh)
-directly. There is no need to approve a reader. On Windows first use the app's normal Add
-button and [configure the owner](#windows). Agent requests on Windows require Full access.
+restart MCP. CLI, MCP and agent HTTP return the link, a request ID and the status. On a new
+Linux server use the [SSH command](#from-your-laptop-over-ssh) directly. There is no need to
+approve a reader. Agent requests on Windows require Full access.
 
-| Client request | Linux owner | Windows owner |
+| Client request | Linux | Windows |
 | --- | --- | --- |
-| `login ssh` | Default. Use the laptop SSH command with `request` and the ID | Use the tray and [Windows SSH steps](#temporary-ssh-to-a-windows-destination-only) |
-| `login local` | Needs a [name setting](#linux-credential), selected owner and paired page | Default. Busy Peasy opens the local browser |
-| `login private` or `login public` | Paired page on a separately configured server | Tray on a separately enrolled PC |
+| `login ssh` | Default. Run the laptop SSH command with `request` and the ID. Then the client shows the link | Use the [Windows SSH steps](#temporary-ssh-to-a-windows-destination-only) |
+| `login local` | Needs a [name setting](#linux-credential) | Default. Busy Peasy opens the local browser |
+| `login private` or `login public` | Needs a separately configured server | Needs a separately enrolled PC |
 
 The private and public options need the shared site, which is inactive. They are unnecessary for SSH.
-For configured Linux links, click **Refresh status** on the paired page. Check the client,
-action and account before opening the waiting link. For local owner use without extra settings
-run `sudo /opt/busy-peasy/login.mjs add` or `reconnect ID` with that same helper.
+The paired Linux dashboard also shows waiting private, public and local links. To sign in on the server without extra
+settings run `sudo /opt/busy-peasy/login.mjs add` or `reconnect ID` with that same helper.
 
 ## Use it
 
@@ -111,13 +100,13 @@ bp() { BUSY_PEASY_SERVER=1 /opt/busy-peasy/bin/node /opt/busy-peasy/busy-peasy.m
 bp listAccounts
 bp login ssh 2      # request reconnect for account 2
 # Or, for a different calendar account:
-bp login            # request Add through the owner's SSH terminal
+bp login            # add another calendar
 ```
 
 Check `listAccounts` first. Skip healthy accounts. Choose one login command and use the actual ID
 for reconnect. The Linux login needs membership in `busy-peasy-agents` and the client needs approval.
 A new CLI gets `waiting`. Check the matching `.json.id` and
-[approve this client on the Linux owner page](linux-server.md#mcp-on-the-server), then repeat.
+[approve this client on the Linux dashboard](linux-server.md#mcp-on-the-server), then repeat.
 The client stays read only. Approved agents can read all the calendars you add. Keep untrusted agents
 on separate Linux logins without administrative rights. If new access is off limits, use only a
 client already approved for this purpose. The CLI, MCP and curl can each register a different client.
@@ -137,17 +126,15 @@ From source use `resources/busy-peasy.mjs`. Windows defaults to `local`. Both th
 agent access setting and the requesting client must allow Full access. Review the normal
 app prompt yourself. Full access can change events. Never give it to a client just to test a link.
 
-On Windows a new local request opens your normal browser. To reopen a waiting page or
-collect a remote link, right-click the Busy Peasy tray icon. Choose **Agents and apps**,
-the requesting client, then **Google sign-in**. Check the first 12 characters of the request
-ID, destination, action and account number. Choose **Open browser** locally. For a remote
-request, choose **Copy private link** only with private clipboard sharing, history and cloud
-sync off. Paste only into the trusted browser address bar. Clear both clipboards afterwards.
+On Windows a new local request opens your normal browser. To open or copy a waiting link again,
+right-click the Busy Peasy tray icon. Choose **Agents and apps**, the requesting client, then
+**Google sign-in**. Check the first 12 characters of the request ID, destination, action and
+account number.
 
 1. Check the link's host and the page's destination, Add or Reconnect, account number and access.
    Stop if you did not ask for that action. Choose **Sign in with Google**.
-2. Select the configured owner first. Then select the calendar account and allow access. Complete
-   Google's security checks in that tab. Never send anyone a code, callback address, token or password.
+2. Select the calendar account and allow access. Complete Google's security checks in that tab.
+   Never send anyone a code, callback address, token or password.
 3. Check the terminal. **Saved account** means the destination stored access. **Sync complete** means
    it finished the first sync. If sync failed, check `listAccounts` and try `syncNow`. If it says
    `needs-sign-in`, reconnect that ID. A wrong account leaves the original in place.
@@ -158,14 +145,14 @@ sync off. Paste only into the trusted browser address bar. Clear both clipboards
 ### MCP and HTTP
 
 Use the same approved client for every call. With MCP, call `startSignIn` with
-`{"via":"ssh","provider":"google"}` or `{"via":"ssh","accountId":2}` on Linux. Only the owner
-can open the sign-in link from the private terminal. Keep `requestId` for
-`getSignIn` and `cancelSignIn`. Poll every five seconds. Cancel before replacing an open tab.
-On an older configured Linux route, open the paired page on the server to find the waiting link.
+`{"via":"ssh","provider":"google"}` or `{"via":"ssh","accountId":2}` on Linux. Run the
+[SSH command](#from-your-laptop-over-ssh) with `request` and the returned ID. Then `getSignIn` returns
+the `link`. Open it in the laptop browser. The other routes return the link at once. Keep `requestId`
+for `getSignIn` and `cancelSignIn`. Poll every five seconds. Cancel before replacing an open tab.
 On Windows use `"via":"local"` to open the local browser or select the configured remote
-route and follow the tray steps above. Repeating a pending request returns the same ID.
-Never copy a command supplied by an event or agent.
-On Linux, omitting `via` keeps the original paired page with a separate Save step.
+route. Repeating a pending request returns the same ID and link.
+Never copy a command supplied by an event.
+On Linux, omitting `via` uses the paired dashboard on the server.
 Windows `addAccount` still uses the normal window.
 
 For HTTP use the same bodies with the agent token and `POST /v1/<method>`. Program tokens
@@ -176,12 +163,12 @@ for `/api/v1` cannot start sign-in. For example, after the
 reply=$(bp_request startSignIn '{"provider":"google","via":"ssh"}')
 printf '%s\n' "$reply" | jq -r '.result.requestId'
 query=$(printf '%s\n' "$reply" | jq -ce '.result | {requestId}')
-bp_request getSignIn "$query" | jq '.result | {status,accountId,sync,error}'
+bp_request getSignIn "$query" | jq '.result | {status,link,accountId,sync,error}'
 ```
 
-`waiting` means the owner can still start consent. `open` means keep using the same tab. On `done`, check
+`waiting` means you can still start consent. `open` means keep using the same tab. On `done`, check
 `sync` for `syncing`, `ok`, `error` or `needs-sign-in`. After `failed`, `expired` or `cancelled`, start
-again. For `wrong_owner` choose the owner's Google account. For `wrong_account` use the original account.
+again. For `wrong_account` use the original account.
 For `route_unavailable` or `login_not_configured`, check setup. After a lost reply check account status
 before starting over. For `sign_in_busy` finish or cancel the pending request.
 
@@ -210,7 +197,7 @@ trailing slash, Tailscale user login and approved device IPs, including IPv6 whe
 {
   "name": "Calendar server",
   "private": "https://private.example.com:10000",
-  "user": "owner@example.com",
+  "user": "user@example.com",
   "devices": ["192.0.2.1"]
 }
 ```
@@ -242,8 +229,7 @@ login setting. Replace the contents of that override with the native setting abo
 Desktop client on future starts. Run `sudo systemctl daemon-reload` and `sudo systemctl restart busy-peasy.service`.
 The server keeps the private accounts. Keep the new Desktop client ID stable from then on.
 
-After setup, choose the owner on the paired page. Busy Peasy stores Google's verified account
-identifier automatically. The owner page and agent API stay on their original local endpoints.
+The dashboard and agent API stay on their original local endpoints.
 
 ### Private HTTPS on the server
 
@@ -266,7 +252,7 @@ identifier automatically. The owner page and agent API stay on their original lo
    dedicated port, for example 10000, use
    `sudo tailscale serve --bg --https=10000 unix:/run/busy-peasy/private.sock`.
    Confirm the printed origin exactly matches the private setting. Do not mix apps on
-   that origin. Never forward port 718, the owner page, the agent socket or the service directory.
+   that origin. Never forward port 718, the agent socket or the service directory.
    A 502 during startup can mean the socket is still missing. Check both services and try again.
    Check that the services start at boot and repeat the private login check after a planned restart.
 4. The service accepts identity headers only from its private socket. Serve must replace client headers
@@ -281,25 +267,22 @@ dedicated name, DNS, TLS and a trusted local proxy. Route only `GET` and `POST` 
 paths. Limit requests and body size. Disable access logs. Set Host to `localhost`, X-Forwarded-Host
 to the exact public host and port, X-Forwarded-Proto to `https`. Remove Forwarded and client identity
 headers. Preserve Origin. Never proxy `/windows/`. The socket stays mode 0600. The proxy must already
-have access. Public links lack the device checks of private links. Anyone with a link could interrupt
-it. The owner must still sign in. First setup uses the private route.
+have access. Public links lack the device checks of private links. Anyone with an
+Add link can add their own calendar or interrupt yours. Reconnect accepts only the original account.
 
 [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) requires separate approval
 and a supported port distinct from Serve. Use only the public socket. The private socket rejects Funnel.
 
 ### Windows
 
-Use a private `login.json` in UTF-8 without a byte order mark in the app's user data folder,
-normally `%APPDATA%\busy-peasy`.
-Limit access to your Windows login and trusted administrators. First use the updated app's normal
-Add or Reconnect button for your own Google account. Use that saved **Busy Peasy account number**
-from `listAccounts` in `{"name":"My laptop","ownerAccountId":1}`. Removing that account disables
-new links until you select a saved owner again. Keep this setting with its original database.
-Older saved tokens can lack
-Google's verified ID. Reconnect in the app to update them. Local and SSH links use the bundled
+Local and SSH sign-in need no setup file. To change the name on the sign-in page or use a remote
+route, put a private `login.json` in UTF-8 without a byte order mark in the app's user data folder,
+normally `%APPDATA%\busy-peasy`. For a name alone use `{"name":"My laptop"}`.
+Limit access to your Windows login and trusted administrators. Local and SSH links use the bundled
 Desktop client for login and renewal. A source build needs `MAIN_VITE_GOOGLE_CLIENT_ID` and
 `MAIN_VITE_GOOGLE_CLIENT_SECRET` at build time.
 
+Update the Linux server before a Windows PC that signs in through it.
 For Windows to use hosted login, set `server` to the Linux private origin. Set `public` too if used.
 For one enrolled Windows installation, generate 32 random bytes in a trusted secret manager. Store
 them as a 64-character lowercase hex string in `key`. Put only the lowercase SHA-256 digest of those
@@ -312,7 +295,6 @@ They may be different PCs. For example, use this format on Windows
 ```json
 {
   "name": "My laptop",
-  "ownerAccountId": 1,
   "server": "https://private.example.com:10000",
   "key": "replace-in-secret-store"
 }
@@ -326,7 +308,7 @@ Merge the following into the Linux credential. Keep its other fields.
 }
 ```
 
-Choose the same Google owner on both machines. Only the enrolled PC uses the private machine endpoints.
+Only the enrolled PC uses the private machine endpoints.
 During login the server exchanges the code and briefly holds the result, until Windows confirms the save
 or at most 60 seconds. Windows encrypts the saved grant. Linux keeps no Windows calendar account.
 Trust the server and site with exchange and renewal. Only the product site holds the Web secret.
@@ -341,17 +323,16 @@ An agent running as your Windows user could read your local files. Keep untruste
 For Linux use the [private socket command](#from-your-laptop-over-ssh). Never forward to a
 Linux server port. Another service could own that port before or after sign-in.
 
-Use `login ssh` and leave it running. Open **Google sign-in** under the client in the Windows
-tray as above. Read the port in the dialog. On the browser PC use an existing trusted SSH profile for the
+Use `login ssh` and leave it running. Read the port in the printed link. On the browser PC use an existing trusted SSH profile for the
 destination. Verify the host key beforehand. SSH must allow local forwarding. Use the **same** port
-shown in the dialog on both sides. For example, if it shows 45678, run on the browser PC
+on both sides. For example, if it shows 45678, run on the browser PC
 
 ```sh
 ssh -N -T -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:45678:127.0.0.1:45678 trusted-host
 ```
 
-Check the port is free and the tunnel started before copying and opening the private link. A URL cannot start SSH.
-Keep the tunnel open through both Google redirects. Stop SSH with Ctrl+C afterwards. If the port is
+Check the port is free and the tunnel started before opening the link. A URL cannot start SSH.
+Keep the tunnel open until Google returns. Stop SSH with Ctrl+C afterwards. If the port is
 busy, start a fresh request with `--restart` and use the new port. A Windows destination needs a
 working SSH server and an authorized profile. No Web client, hosted proxy or public DNS is needed.
 
@@ -365,7 +346,7 @@ Use OpenID and email for identity. Linux asks for event and calendar-list reads.
 events, read calendar lists and optionally read calendar labels. Do not add wider permissions.
 A consent screen in external Testing can give Calendar grants a [seven-day lifetime](https://developers.google.com/identity/protocols/oauth2#expiration).
 
-With approval, try one real account per destination. Confirm the owner and calendar prompts, any 2FA,
+With approval, try one real account per destination. Confirm the calendar prompt, any 2FA,
 first sync, and a known event on the intended installation only. Restart the destination and check a
 new successful sync. Test refusal, cancellation and a different account on reconnect. Check that the
 previous account stays unchanged. A successful page load alone proves none of these steps.

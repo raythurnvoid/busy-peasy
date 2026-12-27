@@ -15,9 +15,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { readBody } from '../agent'
 import { openDb } from '../db/db'
 import { agentApi } from './api'
+import { Dashboard, forbidden } from './dashboard'
 import { Google } from './google'
 import { Links, type LoginSettings } from './links'
-import { forbidden, Owner } from './owner'
 import { SignIns, type Body } from './sign-in'
 import { Failure, randomToken, Store } from './store'
 import { terminal } from './terminal'
@@ -160,12 +160,12 @@ async function start(): Promise<void> {
   const signs = new SignIns(store, google, config, links)
   const privateLogin = links?.serve(runtime, 'private')
   const publicLogin = links?.serve(runtime, 'public')
-  const owner = new Owner(store, google, signs, runtime, SERVER_VERSION)
+  const dashboard = new Dashboard(store, google, signs, runtime, SERVER_VERSION)
   const token = randomToken()
   const files = new Map(
     ['/index.html', '/page.js', '/page.css'].map((file) => [
       file,
-      readFileSync(new URL('./owner-page' + file, import.meta.url))
+      readFileSync(new URL('./dashboard' + file, import.meta.url))
     ])
   )
   // systemd owns the protected loopback port even while the service restarts.
@@ -181,7 +181,7 @@ async function start(): Promise<void> {
       if (path === '/' || path === '/oauth/google/callback') return files.get('/index.html')!
       if (files.has(path)) return files.get(path)!
     }
-    return owner.handle(path, req.method!, one(req, 'x-busy-peasy-owner'), await body(req))
+    return dashboard.handle(path, req.method!, one(req, 'x-busy-peasy-dashboard'), await body(req))
   })
   const address = page.address()
   if (!address || typeof address === 'string' || address.address !== '127.0.0.1') throw new Error()
@@ -211,16 +211,16 @@ async function start(): Promise<void> {
   )
   chmodSync(info + '.new', 0o640)
   renameSync(info + '.new', info)
-  const sweep = setInterval(() => owner.sweep(), 10_000)
+  const sweep = setInterval(() => dashboard.sweep(), 10_000)
   const sync = setInterval(() => google.sync(), 120_000)
   process.on('SIGHUP', () => {
-    owner.generate()
+    dashboard.generate()
   })
   function shutdown(): void {
     clearInterval(sweep)
     clearInterval(sync)
     google.stop()
-    owner.clear()
+    dashboard.clear()
     admin.close()
     rmSync(info, { force: true })
     for (const server of [agent, page, privateLogin, publicLogin]) {

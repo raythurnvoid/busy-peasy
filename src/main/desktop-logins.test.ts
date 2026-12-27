@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync, writeFileSync } from 'node:fs'
 import { clipboard, dialog, safeStorage, shell } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deleteAccount, getAccount, listAccounts, upsertAccount } from './db/accounts'
@@ -15,16 +16,19 @@ const settings = vi.hoisted(() => {
   vi.stubEnv('MAIN_VITE_GOOGLE_CLIENT_SECRET', 'fixture-secret')
   return {
     server: 'https://private.example.com',
-    ownerAccountId: undefined as number | undefined,
     public: 'https://public.example.com',
     name: 'Laptop',
-    owner: 'owner',
+    // Version 0.5.19 needed one of these two fields.
+    owner: 'retired',
+    ownerAccountId: 99,
     key: 'a'.repeat(64)
   }
 })
 vi.mock('node:fs', async (original) => ({
   ...(await original<typeof import('node:fs')>()),
-  readFileSync: () => JSON.stringify(settings)
+  existsSync: vi.fn(() => true),
+  readFileSync: () => JSON.stringify(settings),
+  writeFileSync: vi.fn()
 }))
 vi.mock('electron', () => ({
   app: { getPath: () => 'fixture' },
@@ -40,7 +44,6 @@ vi.mock('electron', () => ({
 }))
 vi.mock('./server/google', async (original) => ({
   ...(await original<typeof import('./server/google')>()),
-  verifyOwner: vi.fn(),
   exchange: vi.fn(),
   renew: async (_: unknown, grant: unknown) => ({
     grant,
@@ -65,11 +68,8 @@ async function start(via: string, accountId?: number): Promise<LoginState> {
     'A',
     accountId ? { via, accountId } : { via, provider: 'google' }
   ) as LoginState
-  expect(!state.link, 'Windows start never returns a private link').toBe(true)
-  if (via !== 'local') await login.showForOwner('A')
-  const link = via === 'local' ? vi.mocked(shell.openExternal).mock.lastCall?.[0] : vi.mocked(clipboard.writeText).mock.lastCall?.[0]
-  expect(!!link, 'the Windows owner can continue sign-in').toBe(true)
-  return { ...state, link }
+  expect(state.link, 'start returns the link').toMatch(/\/signin\/[a-f0-9]{64}$/)
+  return state
 }
 const poll = ({ requestId }: LoginState): Promise<LoginState & { sync?: string }> =>
   login.call('getSignIn', 'A', { requestId }) as Promise<LoginState & { sync?: string }>
@@ -83,13 +83,12 @@ async function finish(request: LoginState): Promise<Response> {
       headers: { 'content-type': 'application/json', origin: new URL(link).origin },
       body: JSON.stringify({ tab, reply })
     })
-  const code = async (res: Response): Promise<string> =>
-    '?code=fixture&state=' + new URL((await res.json()).url).searchParams.get('state')
-  return send(await code(await send(await code(await send()))))
+  const google = new URL((await (await send()).json()).url).searchParams
+  expect(google.get('scope'), 'the first Google page asks for the calendar').toContain('calendar.events')
+  return send('?code=fixture&state=' + google.get('state'))
 }
 
 afterEach(() => {
-  settings.ownerAccountId = undefined
   login.cancel()
   db.exec('DELETE FROM accounts')
   vi.restoreAllMocks()
@@ -97,18 +96,32 @@ afterEach(() => {
 })
 
 describe('Windows Google login', () => {
-  it('keeps the URL out of retries and polls and only reopens from the tray', async () => {
-    const { requestId } = await start('local')
-    const retry = await login.call('startSignIn', 'A', { via: 'local', provider: 'google' }) as LoginState
-    expect(retry.requestId).toBe(requestId)
-    expect('link' in retry || 'link' in await poll(retry)).toBe(false)
+  it('returns the same link from start, retry and poll until it is cancelled', async () => {
+    const { requestId, link } = await start('local')
+    expect((await start('local')).link, 'retry returns the same link').toBe(link)
+    expect((await poll({ requestId } as LoginState)).link, 'poll returns the same link').toBe(link)
+    await expect(login.call('getSignIn', 'B', { requestId })).rejects.toThrow('request_not_found')
     expect(shell.openExternal).toHaveBeenCalledTimes(1)
-    await login.showForOwner('A')
+    expect(shell.openExternal).toHaveBeenLastCalledWith(link)
+    await login.showLink('A')
     expect(shell.openExternal).toHaveBeenCalledTimes(2)
     expect('link' in await login.call('cancelSignIn', 'A', { requestId })).toBe(false)
-    await login.showForOwner('A')
+    await login.showLink('A')
     expect(shell.openExternal).toHaveBeenCalledTimes(2)
     expect(clipboard.writeText).not.toHaveBeenCalled()
+  })
+  it.each(['local', 'ssh'])('adds the first account over %s with no login.json', async (via) => {
+    vi.mocked(existsSync).mockReturnValueOnce(false)
+    vi.mocked(exchange).mockResolvedValue(grant)
+    const request = await start(via)
+    expect((await finish(request)).status).toBe(200)
+    expect(await poll(request), 'saved without a setup file').toMatchObject({ status: 'done', sync: 'ok' })
+    expect(listAccounts(db)).toHaveLength(1)
+    expect(writeFileSync, 'never write the settings file').not.toHaveBeenCalled()
+  })
+  it('refuses a remote route with no login.json', async () => {
+    vi.mocked(existsSync).mockReturnValueOnce(false)
+    await expect(start('private')).rejects.toThrow('login_not_configured')
   })
   it('does not copy a cancelled or replaced SSH request from a stale dialog', async () => {
     const params = { via: 'ssh', provider: 'google' }
@@ -119,20 +132,19 @@ describe('Windows Google login', () => {
       await login.call('startSignIn', 'A', params)
       return { response: 1, checkboxChecked: false }
     })
-    await login.showForOwner('A')
+    await login.showLink('A')
     expect(vi.mocked(clipboard.writeText).mock.calls.length, 'stale tray dialog cannot copy a link').toBe(0)
   })
-  it('uses the saved owner and stops when the owner is removed', async () => {
+  it('stops a reconnect when its account is removed and still allows Add', async () => {
     vi.mocked(exchange).mockResolvedValue(grant)
     const request = await start('local')
     expect((await finish(request)).status).toBe(200)
     const id = (await poll(request)).accountId!
-    settings.ownerAccountId = id
     const reconnect = await start('local', id)
     deleteAccount(db, id)
     login.removed(id)
     expect((await poll(reconnect)).status).toBe('cancelled')
-    await expect(start('local')).rejects.toThrow('owner_not_configured')
+    expect((await finish(await start('local'))).status).toBe(200)
   })
   it('does not re-add a removed account through a pending Add', async () => {
     vi.mocked(exchange).mockResolvedValue(grant)
@@ -210,9 +222,10 @@ describe('Windows Google login', () => {
     expect((await finish(request)).status).toBe(409)
     expect(getAccount(db, accountId)!.secret).toEqual(new Uint8Array(old))
   })
-  it.each(['private', 'public'] as const)(
-    'collects a %s login only on the private channel, then renews',
-    async (via) => {
+  it.each([['private', 0], ['public', 0], ['public', 1]] as const)(
+    'collects a %s login only on the private channel with %i saved accounts, then renews',
+    async (via, existing) => {
+      if (existing) upsertAccount(db, 'google', 'other@example.com', Buffer.from('other'), Date.now())
       const origin = via === 'private' ? settings.server : settings.public
       const requestId = '1'.repeat(64)
       const state = {
@@ -230,7 +243,8 @@ describe('Windows Google login', () => {
         .spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(Response.json(state))
         .mockRejectedValueOnce(new TypeError('connection reset'))
-        .mockResolvedValueOnce(Response.json({ ...state, status: 'done', result }))
+        .mockResolvedValueOnce(Response.json({ ...state, status: 'open', link: undefined }))
+        .mockResolvedValueOnce(Response.json({ ...state, status: 'done', link: undefined, result }))
         .mockResolvedValueOnce(Response.json({}))
         .mockResolvedValueOnce(
           Response.json({
@@ -240,25 +254,30 @@ describe('Windows Google login', () => {
           })
         )
       const request = await start(via)
-      expect(request.requestId === requestId, 'keep the Windows relay ID private').toBe(false)
-      expect(request.link === state.link).toBe(true)
-      expect('link' in await poll(request)).toBe(false)
+      expect(request.link).toBe(state.link)
+      expect((await poll(request)).link, 'poll returns the relay link').toBe(state.link)
+      expect(Object.keys(JSON.parse(String(broker.mock.calls[0][1]?.body))).sort(), 'start sends no retired field')
+        .toEqual(['callerId', 'name', 'provider', 'via'])
+      await vi.waitFor(async () => expect((await poll(request)).status).toBe('open'), { timeout: 4500 })
+      expect((await poll(request)).link, 'an open link is not offered again').toBeUndefined()
       await vi.waitFor(async () => expect((await poll(request)).status).toBe('done'), {
         timeout: 4500
       })
       const saved = await poll(request)
       expect(saved.sync).toBe('ok')
+      expect(listAccounts(db), 'the relay Add is saved').toHaveLength(existing + 1)
       expect(JSON.stringify(saved)).not.toContain('refresh')
       const id = saved.accountId!
       expect(await withGoogle(db, id, (deps) => deps.getAccessToken())).toBe('renewed')
       expect(Buffer.from(getAccount(db, id)!.secret!).toString()).toContain('changed')
       expect(broker.mock.calls.map(([url]) => url)).toEqual(
-        ['start', 'poll', 'poll', 'ack', 'renew'].map(
+        ['start', 'poll', 'poll', 'poll', 'ack', 'renew'].map(
           (route) => settings.server + '/windows/' + route
         )
       )
       for (const [, init] of broker.mock.calls) expect(init?.redirect).toBe('error')
-    }
+    },
+    10000
   )
   it('refuses a broker link to an unexpected site', async () => {
     const requestId = '1'.repeat(64)

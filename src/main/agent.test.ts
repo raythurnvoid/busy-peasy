@@ -164,7 +164,7 @@ describe('startAgent', () => {
     const login = { call: vi.fn(async () => ({})), cancel: vi.fn() }
     start('full', login)
     const read = await allowedAgent('read', 'Reader')
-    const full = await allowedAgent('full', 'Owner')
+    const full = await allowedAgent('full', 'Editor')
     for (const method of ['startSignIn', 'getSignIn', 'cancelSignIn']) {
       const body = method === 'startSignIn' ? { via: 'private', provider: 'google' } : { requestId: 'private-id' }
       const route = '/v1/' + method
@@ -1272,29 +1272,31 @@ describe('busy-peasy.mjs', () => {
   const cliPath = join(process.cwd(), 'resources/busy-peasy.mjs')
   const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, BUSY_PEASY_AGENT: '' })
 
-  it('never prints the private URL or matching request ID from an older app', async () => {
-    const secret = 'a'.repeat(64)
-    const login = { call: vi.fn(async () => ({ requestId: secret, link: 'http://127.0.0.1:1234/signin/' + secret })), cancel: vi.fn() }
+  it('gives the sign-in link to a Full client over the CLI and MCP', async () => {
+    const link = 'http://127.0.0.1:1234/signin/' + 'a'.repeat(64)
+    const login = { call: vi.fn(async () => ({ requestId: 'id', link })), cancel: vi.fn() }
     const answers = heldAsk()
     start('full', login)
     await apiFile()
+    const env = { ...childEnv(), BUSY_PEASY_AGENT: 'link test', BUSY_PEASY_WAIT_MS: '10000' }
     const invoke = (method: string): Promise<{ stdout: string; stderr: string }> =>
-      promisify(execFile)(process.execPath, [cliPath, '--dev', method, '{"via":"local","provider":"google"}'], {
-        env: { ...childEnv(), BUSY_PEASY_AGENT: 'old app test', BUSY_PEASY_WAIT_MS: '10000' }
-      }).catch((e) => e)
+      promisify(execFile)(process.execPath, [cliPath, '--dev', method, '{"via":"local","provider":"google"}'], { env }).catch((e) => e)
     const run = invoke('startSignIn')
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     answers[0]('full')
-    const result = await run
-    expect(result.stdout === '' && result.stderr.includes('Update Busy Peasy'), 'older app URL and ID stay private').toBe(true)
+    expect((await run).stdout, 'the CLI prints the link').toContain(link)
     const spaced = await invoke('startSignIn ')
     expect(spaced.stdout === '' && spaced.stderr.includes('Invalid method'), 'reject a method the URL parser would trim').toBe(true)
     expect(login.call).toHaveBeenCalledTimes(1)
+    const params = { name: 'getSignIn', arguments: { requestId: 'id' } }
+    expect(JSON.stringify(await mcp({ method: 'tools/call', params }, env)), 'MCP returns the link').toContain(link)
   }, 10000)
 
   it('the desktop login CLI waits for Full approval and reports a saved account before a sync failure', async () => {
     const answers = heldAsk()
-    const login = { call: vi.fn().mockResolvedValueOnce({ requestId: 'id' })
+    const link = 'http://127.0.0.1:1234/signin/' + 'a'.repeat(64)
+    const login = { call: vi.fn().mockResolvedValueOnce({ requestId: 'id', link })
+      .mockResolvedValueOnce({ status: 'waiting', link })
       .mockResolvedValueOnce({ status: 'done', accountId: 7, sync: 'error' }), cancel: vi.fn() }
     start('full', login)
     await apiFile()
@@ -1304,10 +1306,10 @@ describe('busy-peasy.mjs', () => {
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     expect(login.call).not.toHaveBeenCalled()
     answers[0]('full')
-    await expect(run).rejects.toMatchObject({
-      stdout: expect.stringContaining('Saved account 7. Checking first sync.'),
-      stderr: expect.stringContaining('Sync failed.')
-    })
+    const result = await run.catch((e) => e)
+    expect(result.stdout, 'login prints the link once').toBe(
+      'Open this link on this computer to add a Google account:\n' + link + '\nSaved account 7. Checking first sync.\n')
+    expect(result.stderr).toContain('Sync failed.')
     expect(login.call.mock.calls[0][2]).toEqual({ provider: 'google', via: 'local' })
   }, 10000)
 
@@ -1332,8 +1334,8 @@ describe('busy-peasy.mjs', () => {
   })
 
   // Sends one message to a new MCP process and gives its result.
-  async function mcp(message: object): Promise<{ instructions?: string; tools?: { name: string }[] }> {
-    const child = spawn(process.execPath, [cliPath, 'mcp', '--dev'], { env: childEnv() })
+  async function mcp(message: object, env = childEnv()): Promise<{ instructions?: string; tools?: { name: string }[] }> {
+    const child = spawn(process.execPath, [cliPath, 'mcp', '--dev'], { env })
     try {
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }) + '\n')
       const { value } = await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()

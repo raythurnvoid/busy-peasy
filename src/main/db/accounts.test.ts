@@ -24,17 +24,17 @@ describe('accounts', () => {
     if (dir) rmSync(dir, { recursive: true, force: true })
   })
 
-  it('never gives a removed owner number to another login after restart', () => {
+  it('never gives a removed account number to another login after restart', () => {
     dir = mkdtempSync(join(tmpdir(), 'busy-peasy-'))
-    const file = join(dir, 'owner.db')
+    const file = join(dir, 'removed.db')
     const before = openDb(file)
-    const owner = upsertAccount(before, 'google', 'one@example.com', null, 1)
-    deleteAccount(before, owner)
+    const removed = upsertAccount(before, 'google', 'one@example.com', null, 1)
+    deleteAccount(before, removed)
     before.close()
     const after = openDb(file)
     try {
       upsertAccount(after, 'google', 'two@example.com', null, 2)
-      expect(getAccount(after, owner)).toBeNull()
+      expect(getAccount(after, removed)).toBeNull()
     } finally {
       after.close()
     }

@@ -2,7 +2,7 @@
 // Run as a non-root Linux user. The build directory may be an unpacked Debian package.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import {
   existsSync,
@@ -54,7 +54,7 @@ const control = (options = {}) => write('d/fake', JSON.stringify(options))
 let service
 let output = ''
 let registration
-let owner
+let pairKey
 let mcp
 const key = randomBytes(32)
 const markers = ['marker-', 'mock-client-secret', '@example.com', key.toString('hex')]
@@ -146,7 +146,7 @@ const page = (route, body, headers) =>
   http('page', route, body, {
     host: new URL(origin).host,
     origin,
-    'x-busy-peasy-owner': owner,
+    'x-busy-peasy-dashboard': pairKey,
     ...headers
   })
 async function dashboard(route = '/state', body, status = 200) {
@@ -265,7 +265,8 @@ async function site(path, body, status = 200) {
   return data
 }
 
-async function browser(login, destination = settings.name, actualOrigin, ownerEmail) {
+async function browser(login, destination = settings.name, actualOrigin) {
+  assert.ok(login.link, 'the caller gets a link')
   const { origin, pathname } = new URL(login.link)
   const tab = randomUUID()
   const send = async (data, extra, route = pathname) => {
@@ -290,15 +291,21 @@ async function browser(login, destination = settings.name, actualOrigin, ownerEm
     if (actualOrigin) first.data.originHash = createHash('sha256').update(actualOrigin).digest('hex')
     first.data = await site('begin', first.data)
   }
-  const answer = (url, sub) => {
-    const args = new URL(url).searchParams
-    const redirect = args.get('redirect_uri')
-    assert.equal(redirect, (hosted ? product + '/google' : origin) + '/callback')
-    assert.equal(args.get('code_challenge_method'), 'S256')
+  const args = new URL(first.data.url).searchParams
+  const scopes = args.get('scope').split(' ').map((s) => s.split('/').at(-1))
+  assert.ok(
+    scopes.includes(destination === settings.windows.name ? 'calendar.events' : 'calendar.events.readonly'),
+    'the first Google page asks for the calendar'
+  )
+  assert.equal(args.get('access_type'), 'offline')
+  assert.equal(args.get('prompt'), 'select_account consent')
+  assert.equal(args.get('code_challenge_method'), 'S256')
+  const redirect = args.get('redirect_uri')
+  assert.equal(redirect, (hosted ? product + '/google' : origin) + '/callback')
+  const answer = (sub, email = sub + '@example.com') => {
     const code = JSON.stringify({
       sub,
-      email: sub === 'owner' && ownerEmail ? ownerEmail : sub === 'other-owner' ? 'owner@example.com' : sub + '@example.com',
-      bad: { hd: 'example.com' },
+      email,
       client: args.get('client_id'),
       scopes: args.get('scope'),
       challenge: args.get('code_challenge'),
@@ -316,39 +323,50 @@ async function browser(login, destination = settings.name, actualOrigin, ownerEm
         })
     }
   }
-  const auth = answer(first.data.url, 'owner')
-  assert.equal(new URL(first.data.url).searchParams.get('scope'), 'openid email')
-  const finish = (step, who, status) =>
-    site('finish', { ticket: step.ticket, ...answer(step.url, who) }, status)
   return {
     send,
-    auth: hosted ? { tab, receipt: 'invalid' } : auth,
-    async wrong() {
-      const { error } = await finish(first.data, 'other-owner', 409)
-      assert.equal(error, 'wrong_owner')
-      return { tab, error }
-    },
-    async consent(sub) {
-      if (!hosted) assert.equal((await send(undefined, {}, '/callback' + auth.reply)).status, 200)
-      const next = hosted ? { status: 200, data: await finish(first.data, 'owner') } : await send(auth)
-      assert.equal(next.status, 200)
-      const params = new URL(next.data.url).searchParams
-      assert.equal(params.get('access_type'), 'offline')
-      assert.equal(params.get('prompt'), 'select_account consent')
-      assert.equal(
-        params.get('scope').includes('calendar.events.readonly'),
-        destination !== settings.windows.name
-      )
-      if (!hosted) return answer(next.data.url, sub)
+    auth: hosted ? { tab, receipt: 'invalid' } : answer('one'),
+    async consent(sub, email) {
+      const reply = answer(sub, email)
+      if (!hosted) {
+        assert.equal((await send(undefined, {}, '/callback' + reply.reply)).status, 200)
+        return reply
+      }
       if (!sub) return { tab, error: 'consent_failed' }
-      const result = await finish(next.data, sub)
+      const result = await site('finish', { ticket: first.data.ticket, ...reply })
       assert.deepEqual(Object.keys(result), ['receipt'])
       return { tab, ...result }
     }
   }
 }
 
-async function privateTerminal(command, requestId, selected) {
+// One wrong Google ID, one wrong address, then the original account.
+const reconnects = (sub) => [['other', sub + '@example.com'], [sub, 'other@example.com'], [sub]]
+const secret = (id) => {
+  const db = new DatabaseSync(join(env.STATE_DIRECTORY, 'calendar.db'))
+  const { secret } = db.prepare('SELECT secret FROM accounts WHERE id=?').get(id)
+  db.close()
+  return Buffer.from(secret).toString('hex')
+}
+
+// Reads the encrypted server settings, or writes them back with one more field.
+function policy(extra) {
+  const db = new DatabaseSync(path('d/calendar.db'))
+  const aad = Buffer.from(JSON.stringify(['BPK1', env.GOOGLE_CLIENT_ID, 'policy']))
+  const data = Buffer.from(db.prepare('SELECT policy FROM server').get().policy)
+  const cipher = createDecipheriv('aes-256-gcm', key, data.subarray(4, 16)).setAAD(aad).setAuthTag(data.subarray(16, 32))
+  const value = JSON.parse(cipher.update(data.subarray(32), undefined, 'utf8') + cipher.final('utf8'))
+  if (extra) {
+    const nonce = randomBytes(12)
+    const seal = createCipheriv('aes-256-gcm', key, nonce).setAAD(aad)
+    const text = Buffer.concat([seal.update(JSON.stringify({ ...value, ...extra })), seal.final()])
+    db.prepare('UPDATE server SET policy=?').run(Buffer.concat([Buffer.from('BPK1'), nonce, seal.getAuthTag(), text]))
+  }
+  db.close()
+  return value
+}
+
+async function privateTerminal(command, requestId) {
   const socket = createConnection(path('r/login.sock'))
   let text = ''
   socket.on('data', (data) => { text += data })
@@ -358,63 +376,59 @@ async function privateTerminal(command, requestId, selected) {
     await waitFor(() => text.includes('Request ID:'), 'private request prompt')
     socket.write(requestId + '\n')
   }
-  if (selected) {
-    await waitFor(() => text.includes('Choose your Google owner'), 'owner number')
-    socket.write(selected + '\n')
-  }
   await waitFor(() => text.includes('/signin/') || text.includes('Forward google-') || socket.destroyed, 'terminal reply')
   const link = text.match(/http:\/\/127\.0\.0\.1:\d+\/signin\/[0-9a-f]{64}/)?.[0]
   if (link) markers.push(link)
   return { link, socket, closed, text: () => text }
 }
 
-async function firstOwner() {
+async function terminalLogin() {
   const saved = env.STATE_DIRECTORY
   mkdirSync(path('new'))
   env.STATE_DIRECTORY = path('new')
   write('new/fake', '{}')
   await boot()
-  assert.equal(mode('r/login.sock'), 0o600, 'calendar readers cannot use the owner socket')
+  assert.equal(mode('r/login.sock'), 0o600, 'calendar readers cannot use the terminal socket')
   const invalid = await privateTerminal('add  718')
-  assert.ok(!invalid.link && invalid.text().includes('invalid_request'), 'never forward the owner page')
-  const local = async () => {
-    const t = await privateTerminal('add  0')
+  assert.ok(!invalid.link && invalid.text().includes('invalid_request'), 'never forward the dashboard')
+  const login = async (command, sub, email) => {
+    const t = await privateTerminal(command)
     const b = await browser({ via: 'local', link: t.link }, hostname().slice(0, 48))
-    return { t, b }
-  }
-  const mismatch = await local()
-  assert.equal((await mismatch.b.send(await mismatch.b.consent('other'))).status, 409,
-    'the first calendar must match the verified owner')
-  await mismatch.t.closed
-  for (const answer of ['no', 'yes']) {
-    const { t, b } = await local()
-    const result = b.send(await b.consent('owner'))
-    await waitFor(() => t.text().includes('Type yes:'), 'private confirmation')
-    assert.ok(t.text().includes('Set owner@example.com as owner'))
-    t.socket.write(answer + '\n')
-    assert.equal((await result).status, answer === 'yes' ? 200 : 409, 'only yes saves the first owner')
+    const { status } = await b.send(await b.consent(sub, email))
     await t.closed
     await assert.rejects(fetch(t.link))
+    return { status, text: t.text() }
+  }
+  // Nothing is typed. The first Add has an empty server, the second one a saved account.
+  for (const [i, sub] of ['one', 'two'].entries()) {
+    const { status, text } = await login('add  0', sub)
+    assert.equal(status, 200, 'one Google sign-in saves the calendar')
+    assert.ok(text.endsWith('Saved account ' + (i + 1) + '. Checking first sync.\nSync complete.\n'))
+  }
+  const before = secret(1)
+  for (const [sub, email] of reconnects('one')) {
+    const { status, text } = await login('reconnect 1 0', sub, email)
+    assert.equal(status, email ? 409 : 200, 'terminal reconnect needs the same Google account')
+    assert.ok(text.includes(email ? 'Stopped: wrong_account' : 'Saved account 1.'))
+    if (email) assert.equal(secret(1), before)
   }
   service.kill('SIGHUP')
   await waitFor(() => existsSync(path('r/pair-code')), 'new pairing')
-  owner = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
+  pairKey = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
   const state = await dashboard()
-  assert.equal(state.ownerId, 1)
-  assert.equal(state.accounts[0].status, 'ok')
-  assert.ok((await privateTerminal('status  0')).text().includes('#1 owner@example.com ok'))
+  assert.deepEqual(state.accounts.map((a) => a.status), ['ok', 'ok'])
+  assert.ok((await privateTerminal('status  0')).text().includes('#1 one@example.com ok\n#2 two@example.com ok'))
   assert.deepEqual(state.clients, [])
-  owner = undefined
+  pairKey = undefined
   await stop()
   env.STATE_DIRECTORY = saved
-  console.log('PASS local terminal, verified first owner, explicit confirmation, no agent, fresh sync')
+  console.log('PASS local terminal Add on an empty and a used server, no input, same account on reconnect, no agent, fresh sync')
 }
 
-async function terminalRequest({ requestId, ...state }) {
-  assert.equal(state.link, undefined, 'SSH request has no browser link')
+async function terminalRequest({ requestId }) {
   const t = await privateTerminal('request  0', requestId)
-  assert.ok(t.link, 'owner can claim the waiting request')
-  assert.ok(t.link && !t.link.includes(requestId), 'private URL independent of request ID')
+  assert.ok(t.link, 'the terminal can claim the waiting request')
+  assert.ok(!t.link.includes(requestId), 'link independent of request ID')
   return t
 }
 
@@ -425,40 +439,24 @@ async function links(agent, rpc) {
       assert.equal((await proxy(via, route)).status, 403)
   }
   const add = { provider: 'google', via: 'private' }
-  const original = callback(await dashboard('/sign-in', { provider: 'google' }), 'owner')
-  await submit(original)
-  const { accountId: ownerId } = await dashboard('/sign-in/confirm', {
-    requestId: original.requestId, tab: original.tab, state: original.state
-  })
-  await agent('startSignIn', add, 409)
-  const setup = await privateTerminal('add  0', undefined, ownerId)
-  const changed = await browser({ via: 'local', link: setup.link }, hostname().slice(0, 48),
-    undefined, 'changed@example.com')
-  const changedResult = await changed.send(changed.auth)
-  setup.socket.destroy()
-  await setup.closed
-  assert.equal(changedResult.status, 409, 'first owner must still have the selected address')
-  await dashboard('/accounts/owner', { id: ownerId })
-  await agent('accounts/owner', { id: ownerId }, 404)
-  const ownerRequest = async (result) =>
-    (await dashboard()).requests.find((q) => q.requestId === result.requestId)
-  const request = async (body = add) => {
-    const result = (await agent('startSignIn', body)).result
-    if (body.via) assert.ok(!result.link, 'agent start never returns a private link')
-    return result
-  }
-  const get = async (r) => {
-    const result = (await agent('getSignIn', { requestId: r.requestId })).result
-    if (result.via) assert.ok(!result.link, 'agent poll never returns a private link')
-    return result
-  }
-  let r = await request()
-  assert.equal((await request()).requestId, r.requestId)
-  const alias = (await agent('addAccount', add)).result
-  assert.ok(!alias.link && alias.requestId === r.requestId, 'Add alias returns only status and ID')
-  assert.equal((await get(r)).status, 'waiting')
-  const ownerView = await ownerRequest(r)
-  assert.ok(ownerView.link.startsWith(settings.private + '/signin/') && !ownerView.link.includes(r.requestId))
+  const request = async (body = add) => (await agent('startSignIn', body)).result
+  const get = async (r) => (await agent('getSignIn', { requestId: r.requestId })).result
+  let r = await request({ ...add, via: 'public' })
+  let b = await browser(r)
+  assert.equal((await b.send(await b.consent('web'))).status, 200, 'public Add works on an empty server')
+  await waitFor(async () => (await get(r)).sync === 'ok', 'first public sync')
+  assert.equal((await dashboard()).accounts.length, 1)
+  await dashboard('/accounts/remove', { id: (await get(r)).accountId })
+  const original = callback(await dashboard('/sign-in', { provider: 'google' }))
+  const { accountId: nativeId } = await submit(original)
+  const same = (state, link = r.link) =>
+    assert.deepEqual([state.requestId, state.link, state.status], [r.requestId, link, 'waiting'], 'the caller gets the same link')
+  r = await request()
+  assert.ok(r.link.startsWith(settings.private + '/signin/') && !r.link.includes(r.requestId))
+  same(await request())
+  same((await agent('addAccount', add)).result)
+  same(await get(r))
+  same((await dashboard()).requests.find((q) => q.requestId === r.requestId))
   for (const extra of [
     { 'x-forwarded-for': '192.0.2.8' },
     { 'tailscale-user-login': 'other' },
@@ -467,27 +465,27 @@ async function links(agent, rpc) {
     { 'x-forwarded-proto': 'http' }
   ]) {
     assert.equal(
-      (await proxy('private', new URL(ownerView.link).pathname, undefined, extra)).status,
+      (await proxy('private', new URL(r.link).pathname, undefined, extra)).status,
       403,
       'private proxy identity required'
     )
   }
-  assert.equal((await proxy('public', new URL(ownerView.link).pathname)).status, 403)
-  await rpc('getSignIn', { requestId: r.requestId }, true)
-  let b = await browser(ownerView)
+  assert.equal((await proxy('public', new URL(r.link).pathname)).status, 403)
+  assert.match(await rpc('getSignIn', { requestId: r.requestId }, true), /request_not_found/, 'another client cannot read the link')
+  b = await browser(r)
   assert.equal((await get(r)).status, 'open')
+  assert.equal((await get(r)).link, undefined, 'an open link is not offered again')
   assert.equal((await b.send(b.auth, { origin: settings.public })).status, 400)
   assert.equal((await b.send({ ...b.auth, tab: randomUUID() })).status, 400, 'wrong browser')
-  assert.equal((await b.send({ ...b.auth, reply: b.auth.reply + '&state=wrong' })).status, 400)
-  assert.equal((await b.send(await b.wrong())).status, 409, 'same owner email with a different Google ID')
-  assert.equal((await get(r)).error, 'wrong_owner')
+  assert.equal((await b.send({ ...b.auth, reply: 'wrong' })).status, 400)
+  await agent('cancelSignIn', { requestId: r.requestId })
   r = await request()
-  b = await browser(await ownerRequest(r), settings.name, 'https://other.example.com')
+  b = await browser(r, settings.name, 'https://other.example.com')
   assert.equal((await b.send(await b.consent('web'))).status, 409, 'changed browser destination refused')
   assert.equal((await get(r)).error, 'wrong_destination')
   const second = await browser(await dashboard('/sign-in/private', { provider: 'google' }))
   r = await request({ ...add, via: 'public' })
-  b = await browser(await ownerRequest(r))
+  b = await browser(r)
   const privateAnswer = await second.consent('web')
   const publicAnswer = await b.consent('web')
   assert.equal((await second.send({ ...privateAnswer, receipt: publicAnswer.receipt })).status, 409)
@@ -495,45 +493,46 @@ async function links(agent, rpc) {
   assert.equal((await get(r)).error, 'wrong_destination')
   assert.equal((await dashboard()).accounts.length, 1)
   console.log('PASS actual origin checked, two simultaneous hosts cannot swap replies')
-  r = await request()
-  b = await browser(await ownerRequest(r))
-  const cancelled = await b.consent('web')
-  assert.ok(!(await agent('cancelSignIn', { requestId: r.requestId })).result.link)
-  assert.equal((await b.send(cancelled)).status, 409)
-  r = await request()
-  b = await browser(await ownerRequest(r))
-  const expired = await b.consent('web')
-  control({ offset: 11 * 60_000 })
-  assert.equal((await b.send(expired)).status, 409)
-  assert.equal((await get(r)).status, 'expired')
-  control()
-  r = await request()
-  b = await browser(await ownerRequest(r))
-  assert.equal((await b.send(await b.consent(null))).status, 409)
-  assert.equal((await get(r)).error, 'consent_failed')
-  const pending = await register('Remote test')
-  await approve(pending.id)
-  r = (await call(pending.token, 'startSignIn', add)).result
-  b = await browser(await ownerRequest(r))
-  const revoked = await b.consent('web')
-  control({ delayGrant: true })
-  const finishing = b.send(revoked)
-  await sleep(60)
-  await dashboard('/agents/remove', { id: pending.id, program: false })
-  assert.equal((await finishing).status, 409, 'removed caller cannot finish')
-  control()
-  assert.deepEqual((await agent('listAccounts')).result.map(a => a.id), [ownerId])
-  console.log(
-    'PASS isolated sign-in sockets, proxy and owner checks, tab, state, expiry, cancellation and denial'
-  )
+  for (const via of ['private', 'public']) {
+    r = await request({ ...add, via })
+    b = await browser(r)
+    const cancelled = await b.consent('web')
+    assert.ok(!(await agent('cancelSignIn', { requestId: r.requestId })).result.link)
+    assert.equal((await b.send(cancelled)).status, 409, 'a cancelled link cannot save')
+    r = await request({ ...add, via })
+    b = await browser(r)
+    const expired = await b.consent('web')
+    control({ offset: 10 * 60_000 })
+    assert.equal((await b.send(expired)).status, 409, 'an expired link cannot save')
+    assert.equal((await get(r)).status, 'expired')
+    control()
+    r = await request({ ...add, via })
+    b = await browser(r)
+    assert.equal((await b.send(await b.consent(null))).status, 409)
+    assert.equal((await get(r)).error, 'consent_failed')
+    const pending = await register('Remote test')
+    await approve(pending.id)
+    r = (await call(pending.token, 'startSignIn', { ...add, via })).result
+    b = await browser(r)
+    const revoked = await b.consent('web')
+    control({ delayGrant: true })
+    const finishing = b.send(revoked)
+    await sleep(60)
+    await dashboard('/agents/remove', { id: pending.id, program: false })
+    assert.equal((await finishing).status, 409, 'removed caller cannot finish')
+    control()
+    assert.deepEqual((await agent('listAccounts')).result.map(a => a.id), [nativeId])
+    console.log('PASS ' + via + ' proxy, caller, tab, expiry, cancellation, denial and revocation')
+  }
   const ssh = { ...add, via: 'ssh' }
   const paired = await request({ provider: 'google' })
   const wrongRoute = await privateTerminal('request  0', paired.requestId)
   await agent('cancelSignIn', { requestId: paired.requestId })
   await wrongRoute.closed
-  assert.ok(wrongRoute.text().includes('stale_request'), 'a paired request must keep its Save step')
+  assert.ok(wrongRoute.text().includes('stale_request'), 'a paired request needs the paired browser')
   const setupRequest = await request(ssh)
   const setupSocket = await privateTerminal('request  54887', setupRequest.requestId)
+  assert.equal(setupRequest.link ?? (await get(setupRequest)).link, undefined, 'no link before SSH is ready')
   const file = setupSocket.text().match(/Forward (google-[0-9a-f]{24}\.sock)/)?.[1]
   assert.ok(file && mode('r/' + file) === 0o600, 'private SSH browser socket')
   await agent('cancelSignIn', { requestId: setupRequest.requestId })
@@ -548,6 +547,8 @@ async function links(agent, rpc) {
   assert.equal(r.requestId, retry.requestId)
   await rpc('cancelSignIn', { requestId: r.requestId }, true)
   let t = await terminalRequest(r)
+  same(await get(r), t.link)
+  same(await request(ssh), t.link)
   await agent('cancelSignIn', { requestId: r.requestId })
   await t.closed
   await assert.rejects(fetch(t.link))
@@ -570,13 +571,16 @@ async function links(agent, rpc) {
   const lines = createInterface({ input: command.stdout })[Symbol.asyncIterator]()
   try {
     const first = (await lines.next()).value
-    assert.ok(/^Private terminal request: [a-f0-9]{64}$/.test(first), 'Linux CLI defaults to SSH')
+    assert.match(first, /^Google sign-in request: [a-f0-9]{64}$/)
+    assert.match((await lines.next()).value, /login\.mjs request over SSH/, 'Linux CLI defaults to SSH')
     const requestId = first.split(' ').at(-1)
-    const ticket = await rpc('getSignIn', { requestId })
-    t = await terminalRequest(ticket)
+    t = await terminalRequest({ requestId })
+    assert.equal((await lines.next()).value, 'Open this link in your browser to add a Google account:')
+    assert.equal((await lines.next()).value, t.link, 'the CLI prints the SSH link when it is ready')
     b = await browser({ via: 'ssh', link: t.link }, hostname().slice(0, 48))
     assert.equal((await b.send(await b.consent('terminal'))).status, 200)
     await t.closed
+    assert.match((await lines.next()).value, /^Saved account \d+\./, 'the CLI prints the link once')
     assert.equal((await exit)[0], 0)
     const result = await rpc('getSignIn', { requestId })
     assert.equal(result.sync, 'ok')
@@ -584,15 +588,14 @@ async function links(agent, rpc) {
   } finally {
     if (command.exitCode === null) command.kill()
   }
-  console.log('PASS approved Linux CLI defaults to SSH, owner completes, same MCP client checks sync')
+  console.log('PASS approved Linux CLI defaults to SSH, shows the link, same MCP client checks sync')
   for (const via of ['private', 'public', 'ssh', 'local']) {
     const sub = ['ssh', 'local'].includes(via) ? 'tunnel' : 'web'
     const start = await rpc('startSignIn', { ...add, via })
-    assert.equal(start.link, undefined, 'MCP omits private sign-in links')
-    assert.equal((await rpc('getSignIn', { requestId: start.requestId })).link, undefined)
-    b = via === 'ssh'
-      ? await browser({ via, link: (await terminalRequest(start)).link }, hostname().slice(0, 48))
-      : await browser(await ownerRequest(start))
+    const link = via === 'ssh' ? (await terminalRequest(start)).link : start.link
+    assert.ok(link)
+    assert.equal((await rpc('getSignIn', { requestId: start.requestId })).link, link, 'MCP returns the link')
+    b = await browser({ via, link }, via === 'ssh' ? hostname().slice(0, 48) : undefined)
     if (via === 'ssh' || via === 'local')
       assert.equal((await b.send({ ...b.auth, tab: randomUUID() })).status, 400, 'wrong native browser')
     const answer = await b.consent(sub)
@@ -600,21 +603,23 @@ async function links(agent, rpc) {
     if (['ssh', 'local'].includes(via)) await assert.rejects(b.send(answer))
     else assert.equal((await b.send(answer)).status, 409, 'replay refused')
     const status = await rpc('getSignIn', { requestId: start.requestId })
-    assert.equal(status.status, 'done', 'automatic save without owner page')
+    assert.equal(status.status, 'done', 'saved without the dashboard')
     await waitFor(
       async () => (await rpc('getSignIn', { requestId: start.requestId })).sync === 'ok',
       'fresh remote sync'
     )
     const accountId = status.accountId
-    for (const identity of ['other', sub]) {
+    const before = secret(accountId)
+    for (const [identity, email] of reconnects(sub)) {
       r = await request({ accountId, via })
       b = via === 'ssh'
         ? await browser({ via, link: (await terminalRequest(r)).link }, hostname().slice(0, 48))
-        : await browser(await ownerRequest(r))
-      const reply = await b.send(await b.consent(identity))
-      if (identity === 'other') {
-        assert.equal(reply.status, 409)
+        : await browser(r)
+      const reply = await b.send(await b.consent(identity, email))
+      if (email) {
+        assert.equal(reply.status, 409, via + ' reconnect needs the same Google account')
         assert.equal((await get(r)).error, 'wrong_account')
+        assert.equal(secret(accountId), before)
       } else {
         assert.equal(reply.status, 200)
         assert.equal((await get(r)).accountId, accountId)
@@ -644,11 +649,11 @@ async function links(agent, rpc) {
     403
   )
   for (const via of ['private', 'public']) {
-    const body = { ...add, via, name: settings.windows.name, owner: 'owner', callerId: 'a'.repeat(64) }
+    const body = { ...add, via, name: settings.windows.name, callerId: 'a'.repeat(64) }
     assert.equal((await windows('start', { ...body, name: settings.name })).status, 403)
-    assert.equal((await windows('start', { ...body, owner: 'other@example.com' })).status, 403)
-    const start = await windows('start', body)
-    assert.equal(start.status, 200)
+    // Version 0.5.19 on Windows still sends an owner.
+    const start = await windows('start', { ...body, owner: 'retired' })
+    assert.equal(start.status, 200, 'the retired Windows field is ignored')
     assert.equal((await windows('start', { ...body, callerId: 'b'.repeat(64) })).status, 409)
     const retry = await windows('start', body)
     assert.equal(retry.status, 200, 'recover a lost Windows start reply')
@@ -695,12 +700,12 @@ async function links(agent, rpc) {
     control({ revoked: true })
     assert.equal((await windows('renew', grant)).data.error, 'needs_sign_in')
     control()
-    assert.deepEqual((await agent('listAccounts')).result.map(a => a.id), [ownerId], 'no Windows save on Linux')
+    assert.deepEqual((await agent('listAccounts')).result.map(a => a.id), [nativeId], 'no Windows save on Linux')
   }
   console.log(
     'PASS Windows private channel, retry until saved, sealed renewal, revocation and no Linux save'
   )
-  const closed = await ownerRequest(await rpc('startSignIn', add))
+  const closed = await rpc('startSignIn', add)
   const previous = await browser(closed)
   const cli = spawn(
     runtime,
@@ -713,10 +718,8 @@ async function links(agent, rpc) {
     output += data
   })
   try {
-    const first = (await out.next()).value
-    assert.ok(/^Google sign-in request: [a-f0-9]{64}$/.test(first), 'approved CLI prints only the ID')
-    assert.match((await out.next()).value, /paired Linux owner page/)
-    const { link } = await ownerRequest({ requestId: first.split(' ').at(-1) })
+    assert.equal((await out.next()).value, 'Open this link in your browser to add a Google account:')
+    const link = (await out.next()).value
     assert.ok(link !== closed.link)
     assert.equal((await previous.send(previous.auth)).status, 409, 'old tab cancelled')
     b = await browser({ link, via: 'private' })
@@ -726,15 +729,13 @@ async function links(agent, rpc) {
     assert.equal((await out.next()).value, 'Sync complete.')
     assert.equal((await exited)[0], 0)
     const id = Number(saved.split(' ')[2].slice(0, -1))
-    assert.equal((await dashboard()).ownerSet, true)
-    await agent('accounts/google-id', { id }, 404)
     const status = (value) =>
       waitFor(async () => (await agent('listAccounts')).result.find(a => a.id === id)?.status === value, value)
     await stop()
     control({ siteDown: true })
     await boot()
     await status('error')
-    await waitFor(async () => (await dashboard()).accounts.find(a => a.id === ownerId)?.status === 'ok', 'native account independent of site')
+    await waitFor(async () => (await dashboard()).accounts.find(a => a.id === nativeId)?.status === 'ok', 'native account independent of site')
     control()
     await agent('syncNow')
     await status('ok')
@@ -756,17 +757,19 @@ async function links(agent, rpc) {
   }
   console.log('PASS new sign-in after 257 cancellations')
   const undelivered = await windows('start', {
-    ...add, name: settings.windows.name, owner: 'owner', callerId: 'a'.repeat(64)
+    ...add, name: settings.windows.name, callerId: 'a'.repeat(64)
   })
   b = await browser(undelivered.data, settings.windows.name)
   control({ refreshScope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly' })
   assert.equal((await b.send(await b.consent('web'))).status, 200)
   control()
-  await dashboard('/accounts/remove', { id: ownerId })
-  const delivery = await windows('poll', { requestId: undelivered.data.requestId })
-  assert.equal(!!delivery.data.result, false, 'owner removal clears undelivered Windows result')
-  console.log('PASS Windows retry isolated by caller and owner removal clears delivery')
-  assert.equal((await dashboard()).ownerSet, false)
+  await dashboard('/accounts/remove', { id: nativeId })
+  const delivery = async () => !!(await windows('poll', { requestId: undelivered.data.requestId })).data.result
+  assert.equal(await delivery(), true, 'removing a Linux account keeps the Windows result')
+  control({ offset: 61_000 })
+  assert.equal(await delivery(), false, 'an uncollected Windows result is dropped after a minute')
+  control()
+  console.log('PASS Windows retry isolated by caller, uncollected result dropped')
 }
 
 async function freshPrivate() {
@@ -792,40 +795,31 @@ async function freshPrivate() {
   const pair = async () => {
     service.kill('SIGHUP')
     await waitFor(() => existsSync(path('r/pair-code')), 'new pairing')
-    owner = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
+    pairKey = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
   }
-  const action = { provider: 'google', email: 'owner@example.com' }
+  const action = { provider: 'google' }
   const start = () => dashboard('/sign-in/private', action)
   await dashboard('/sign-in/private', action, 403)
   await pair()
   const initial = await dashboard()
   assert.deepEqual(initial.accounts, [])
   assert.deepEqual(initial.clients, [])
-  assert.deepEqual(initial.routes, { native: false, private: true, links: true })
+  assert.deepEqual(initial.routes, { native: false, private: true })
   await dashboard('/sign-in', { provider: 'google' }, 409)
-  await dashboard('/sign-in/private', { provider: 'google' }, 409)
-  const stolen = await browser(await start())
-  await dashboard('/sign-in/private', { ...action, email: 'different@example.com' }, 409)
-  const other = await stolen.consent('other')
-  assert.equal((await stolen.send(other)).status, 409, 'first calendar must be the verified owner')
-  assert.equal((await dashboard()).ownerSet, false)
-  const wrong = await browser(await dashboard('/sign-in/private', { ...action, email: 'different@example.com' }))
-  assert.equal((await wrong.send(await wrong.wrong())).status, 409, 'other opener cannot claim setup')
   const unpaired = await browser(await start())
-  const late = await unpaired.consent('owner')
+  const late = await unpaired.consent('one')
   await dashboard('/devices/remove', { id: initial.device })
-  assert.equal((await unpaired.send(late)).status, 409, 'unpaired owner cannot save')
+  assert.equal((await unpaired.send(late)).status, 409, 'an unpaired browser cannot save')
   await pair()
   assert.deepEqual((await dashboard()).accounts, [])
   const login = await start()
   const b = await browser(login)
-  const answer = await b.consent('owner')
-  assert.equal((await b.send(answer)).status, 200, 'paired owner can save without a reader')
+  const answer = await b.consent('one')
+  assert.equal((await b.send(answer)).status, 200, 'a paired browser can save without a reader')
   const query = { requestId: login.requestId }
   const status = () => dashboard('/sign-in/status', query)
-  await waitFor(async () => (await status()).sync === 'ok', 'owner first sync')
+  await waitFor(async () => (await status()).sync === 'ok', 'first sync')
   const accountId = (await status()).accountId
-  assert.equal((await dashboard()).ownerSet, true)
   await stop()
   const hostedLogin = read('credentials/login')
   write('credentials/login', JSON.stringify({ name: settings.name }))
@@ -834,25 +828,13 @@ async function freshPrivate() {
   await refuse('removing the private setting cannot enroll a Desktop client either')
   write('credentials/login', hostedLogin)
   await boot('hosted-only login still works after restoring the setting')
-  assert.deepEqual((await dashboard()).routes, { native: false, private: true, links: true })
-  assert.equal((await dashboard()).ownerId, accountId)
+  assert.deepEqual((await dashboard()).routes, { native: false, private: true })
   await waitFor(async () => (await dashboard()).accounts[0]?.status === 'ok', 'fresh host restart')
   const again = await browser(await dashboard('/sign-in/private', { accountId }))
-  assert.equal((await again.send(await again.consent('owner'))).status, 200)
+  assert.equal((await again.send(await again.consent('one'))).status, 200)
   assert.equal((await dashboard()).accounts.length, 1)
-  assert.equal((await dashboard()).ownerId, accountId, 'identify the sign-in owner after restart')
-  const second = await dashboard('/sign-in/private', { provider: 'google' })
-  const otherAccount = await browser(second)
-  assert.equal((await otherAccount.send(await otherAccount.consent('web'))).status, 200)
-  const { accountId: secondId } = await dashboard('/sign-in/status', { requestId: second.requestId })
-  const pending = await browser(await dashboard('/sign-in/private', { accountId }))
-  const receipt = await pending.consent('owner')
-  await dashboard('/accounts/owner', { id: secondId }, 409)
-  await dashboard('/accounts/owner', { id: secondId, previousId: accountId })
-  assert.equal((await dashboard()).ownerId, secondId)
-  await dashboard('/accounts/owner', { id: accountId, previousId: accountId }, 409)
-  await dashboard('/accounts/owner', { id: accountId, previousId: secondId })
-  assert.equal((await pending.send(receipt)).status, 409, 'changing owner cancels old links even after switching back')
+  const second = await browser(await start())
+  assert.equal((await second.send(await second.consent('web'))).status, 200)
   assert.equal((await dashboard()).accounts.length, 2)
   assert.deepEqual((await dashboard()).clients, [])
   await stop()
@@ -860,14 +842,14 @@ async function freshPrivate() {
   write('credentials/google-client-secret', 'mock-client-secret')
   await boot('private server starts after adding Desktop credentials')
   await waitFor(async () => (await dashboard()).accounts[0]?.status === 'ok', 'hosted grant after Desktop setup')
-  assert.deepEqual((await dashboard()).routes, { native: true, private: true, links: true })
+  assert.deepEqual((await dashboard()).routes, { native: true, private: true })
   await stop()
   env.GOOGLE_CLIENT_ID = 'different-client'
   await refuse('cannot replace the enrolled Desktop client')
   console.log('PASS private-only database accepts first Desktop client, rejects changing it')
-  owner = undefined
+  pairKey = undefined
   Object.assign(env, native)
-  console.log('PASS clean private owner add, fresh sync, restart and reconnect without Desktop or reader, wrong opener and unpair blocked')
+  console.log('PASS clean private Add, fresh sync, restart and reconnect without Desktop or reader, unpair blocked')
 }
 
 async function test() {
@@ -903,7 +885,7 @@ async function test() {
     write('c/google-client-secret', 'mock-client-secret')
     console.log('PASS native package restart with and without a name')
   }
-  await firstOwner()
+  await terminalLogin()
   await boot()
   assert.ok(!existsSync(path('r/private.sock')) && !existsSync(path('r/public.sock')))
   await stop()
@@ -935,28 +917,28 @@ async function test() {
   assert.equal(mode('r/pair-code'), 0o600)
   const code = read('r/pair-code').trim()
   markers.push(code)
-  owner = (await dashboard('/pair', { code })).key
-  markers.push(owner)
+  pairKey = (await dashboard('/pair', { code })).key
+  markers.push(pairKey)
   await dashboard('/pair', { code }, 403)
   for (const [header, value] of [
     ['x-forwarded-host', 'other'],
     ['origin', undefined],
     ['origin', 'https://other.example.com'],
     ['host', 'other'],
-    ['x-busy-peasy-owner', undefined],
+    ['x-busy-peasy-dashboard', undefined],
     ['content-type', 'text/plain']
   ])
     assert.equal(
       (await page('/access', { access: 'read' }, { [header]: value })).status,
       403,
-      'owner rejects ' + header
+      'dashboard rejects ' + header
     )
   const extra = (await dashboard('/devices/code', {})).code
   const paired = await dashboard('/pair', { code: extra })
-  const outstanding = await page('/devices/code', {}, { 'x-busy-peasy-owner': paired.key })
+  const outstanding = await page('/devices/code', {}, { 'x-busy-peasy-dashboard': paired.key })
   await dashboard('/devices/remove', { id: (await dashboard()).devices[1].id })
   const unpairedCode = (await page('/pair', { code: outstanding.data.code })).status
-  assert.equal((await page('/state', undefined, { 'x-busy-peasy-owner': paired.key })).status, 403)
+  assert.equal((await page('/state', undefined, { 'x-busy-peasy-dashboard': paired.key })).status, 403)
   const late = (await dashboard('/devices/code', {})).code
   control({ offset: 601000 })
   await dashboard('/pair', { code: late }, 403)
@@ -966,7 +948,7 @@ async function test() {
   const afterFailedGuesses = await page('/pair', { code: blocked })
   if (afterFailedGuesses.status === 200)
     await dashboard('/devices/remove', { id: (await dashboard()).devices[1].id })
-  console.log('PASS pair once, expiry, unpair, Host, forwarded headers, Origin, JSON and owner key')
+  console.log('PASS pair once, expiry, unpair, Host, forwarded headers, Origin, JSON and pairing key')
   const nonce = randomBytes(32).toString('hex')
   const hello = await http('agent', '/api/v1/hello', { nonce })
   assert.equal(
@@ -1082,7 +1064,7 @@ async function test() {
   const declined = callback(await dashboard('/sign-in', add))
   assert.equal((await submit({ ...declined, code: null }, 409)).code, 'consent_failed')
   const timed = await dashboard('/sign-in', add)
-  control({ offset: 16 * 60_000 })
+  control({ offset: 10 * 60_000 })
   await receive(callback(timed), 400)
   await dashboard('/sign-in/finish', callback(timed), 409)
   control()
@@ -1107,14 +1089,11 @@ async function test() {
   await assert.rejects(receive(response), /fetch failed/)
   await submit({ ...finish, tab: 'wrong' }, 409)
   await submit({ ...finish, state: 'wrong' }, 409)
-  assert.equal((await submit(finish)).email, 'one@example.com')
-  await submit(finish, 409)
-  assert.deepEqual((await agent('listAccounts')).result, [], 'no save before confirm')
+  assert.deepEqual((await agent('listAccounts')).result, [], 'the wrong tab cannot save')
   control({ stall: 'one' })
-  const confirm = ({ requestId, tab }, status) =>
-    dashboard('/sign-in/confirm', { requestId, tab }, status)
-  const saved = await confirm(finish)
-  assert.equal(saved.status, 'done')
+  const saved = await submit(finish)
+  assert.equal(saved.status, 'done', 'the paired page saves after one Google sign-in')
+  await submit(finish, 409)
   assert.equal((await get()).accountId, saved.accountId)
   const accountId = saved.accountId
   const warnings = async () =>
@@ -1130,14 +1109,18 @@ async function test() {
     'stalled request'
   )
   console.log(
-    'PASS stdio MCP fresh home, ID file, sign-in isolation, state, tab, single use, explicit save and first-sync warning'
+    'PASS stdio MCP fresh home, ID file, sign-in isolation, state, tab, single use, one-step save and first-sync warning'
   )
   await stop()
   write('c/data-key', randomBytes(32))
   await refuse('replacement key')
   write('c/data-key', key)
   control()
+  // Version 0.5.19 saved an owner. Everything else must survive the upgrade.
+  const old = policy({ owner: 'one' })
   await boot()
+  old.clients = old.clients.filter((c) => c.level !== 'pending')
+  assert.deepEqual(policy(), old, 'an upgrade drops only the retired owner')
   await status('ok')
   await rpc('getSignIn', { requestId: login.requestId }, true)
   await call(retry.token, 'listAccounts', {}, 401)
@@ -1260,22 +1243,18 @@ async function test() {
   control()
   const missing = (await warnings())?.includes('calendar-unavailable')
   const badGrant = await reconnect()
-  await submit(badGrant)
   control({ revoked: true })
-  const rejected = await page('/sign-in/confirm', {
-    requestId: badGrant.requestId,
-    tab: badGrant.tab
-  })
+  const rejected = await submit(badGrant, 409)
   await sleep(80)
   const kept = (await agent('listAccounts')).result[0].status
   assert.deepEqual(
-    { unpairedCode, boundary, queued, missing, rejected: rejected.status, kept },
+    { unpairedCode, boundary, queued, missing, rejected: rejected.code, kept },
     {
       unpairedCode: 403,
       boundary: 'Boundary',
       queued: 'Updated',
       missing: true,
-      rejected: 409,
+      rejected: 'renewal_failed',
       kept: 'ok'
     },
     'review regressions'
@@ -1297,9 +1276,7 @@ async function test() {
   await status('ok')
   assert.equal((await dashboard()).missing.length, 0)
   control({ wrongRefresh: true })
-  const changed = await reconnect()
-  await submit(changed)
-  assert.equal((await confirm(changed, 409)).code, 'renewal_failed', 'renewed subject must match')
+  assert.equal((await submit(await reconnect(), 409)).code, 'renewal_failed', 'renewed subject must match')
   await status('ok')
   console.log(
     'PASS renewal before replacement, refreshed identity, window edge, lost and restored calendars, unpair invalidates code, queued sync'
@@ -1315,7 +1292,9 @@ async function test() {
     'wrong_account',
     'stable ID must match even with the same email'
   )
-  await confirm(wrong, 409)
+  await dashboard('/sign-in/finish', wrong, 409)
+  const wrongEmail = callback(await startLogin((await ask()).requestId), 'one', {}, 'other@example.com')
+  assert.equal((await submit(wrongEmail, 409)).code, 'wrong_account', 'the address must match too')
   assert.deepEqual((await agent('listAccounts')).result, before)
   assert.equal((await events(14, 15))[0].id, meeting.id)
   const duplicate = await dashboard('/sign-in', add)
@@ -1327,9 +1306,7 @@ async function test() {
   control({ scope: 'openid email' })
   assert.equal((await submit(await reconnect(), 409)).code, 'wrong_permissions')
   control({ widerGrant: true })
-  const broad = await reconnect()
-  await submit(broad)
-  assert.equal((await confirm(broad, 409)).code, 'renewal_failed', 'reject write scope on refresh')
+  assert.equal((await submit(await reconnect(), 409)).code, 'renewal_failed', 'reject write scope on refresh')
   await status('ok')
   console.log('PASS added write scope on renewal rejected, original account still connected')
   control({ delayGrant: true })
@@ -1339,20 +1316,15 @@ async function test() {
   await dashboard('/sign-in/cancel', { requestId: cancelled.requestId })
   await lateResult
   control({ delayRefresh: true })
-  const paused = await reconnect()
-  await submit(paused)
-  const lateSave = confirm(paused, 409)
+  const lateSave = submit(await reconnect(), 409)
   await waitFor(() => read('d/actions').includes('delayed-renewal'), 'delayed renewal')
   await dashboard('/access', { access: 'off' })
   assert.equal((await lateSave).code, 'stale_request')
   await dashboard('/access', { access: 'read' })
   assert.deepEqual((await agent('listAccounts')).result, before, 'revocation blocks pending save')
-  await confirm(cancelled, 409)
-  control()
-  const right = await reconnect()
-  await submit(right)
+  await dashboard('/sign-in/finish', cancelled, 409)
   control({ stall: 'one' })
-  assert.equal((await confirm(right)).accountId, accountId)
+  assert.equal((await submit(await reconnect())).accountId, accountId)
   assert.ok(
     (await warnings())?.includes('sync-pending'),
     'recent previous sync does not confirm new grant'
@@ -1360,8 +1332,7 @@ async function test() {
   assert.equal((await limited(range(14, 15))).result.incomplete, true, 'program partial flag')
   assert.equal((await rpc('listEvents', range(14, 15))).warnings[0].code, 'sync-pending')
   const second = await dashboard('/sign-in', add)
-  await submit(callback(second, 'two'))
-  const secondId = (await confirm(second)).accountId
+  const secondId = (await submit(callback(second, 'two'))).accountId
   await status('ok', secondId)
   assert.ok((await warnings()).includes('sync-pending'))
   const marker = new DatabaseSync(path('d/calendar.db'))
@@ -1414,9 +1385,7 @@ async function test() {
   assert.equal((await rpc('listEvents', range(12, 13))).warnings[0].code, 'needs-sign-in')
   control()
   const request = await rpc('startSignIn', { accountId: secondId })
-  const retryLogin = callback(await startLogin(request.requestId), 'two')
-  await submit(retryLogin)
-  await confirm(retryLogin)
+  await submit(callback(await startLogin(request.requestId), 'two'))
   await status('ok', secondId)
   control({ unauthorized: true })
   await agent('syncNow')
@@ -1437,9 +1406,8 @@ async function test() {
   assert.match(await rpc('listAccounts', {}, true), /unauthorized/)
   assert.equal((await dashboard()).clients.length, count)
   const throttle = await dashboard('/sign-in', add)
-  await submit(callback(throttle, 'three'))
   control({ throttle: true })
-  const throttled = (await confirm(throttle)).accountId
+  const throttled = (await submit(callback(throttle, 'three'))).accountId
   await waitFor(
     async () => (await dashboard()).accounts.find((a) => a.id === throttled).status === 'error',
     'rate limit'

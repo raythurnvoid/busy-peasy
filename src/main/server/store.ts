@@ -39,7 +39,6 @@ export interface Device {
 }
 
 interface Policy {
-  owner?: string
   desktopClient?: string
   access: 'read' | 'off'
   clients: Client[]
@@ -83,7 +82,7 @@ export class Store {
     if (this.policy.desktopClient && this.policy.desktopClient !== clientId) throw new Error('Wrong Desktop client')
     for (const account of listAccounts(db)) this.grant(account.id)
     // Drop inaccessible events immediately. Remember the gap until Google returns the calendar
-    // or the owner confirms it is gone. A later loss must get a new confirmation ID.
+    // or the user confirms it is gone. A later loss must get a new confirmation ID.
     db.exec(`
       -- SQLite can reuse the largest ID after a deletion. An old agent link must stay invalid.
       CREATE TABLE IF NOT EXISTS event_sequence (id INTEGER PRIMARY KEY, last_id INTEGER NOT NULL);
@@ -127,6 +126,8 @@ export class Store {
         END;
     `)
     this.change((policy) => {
+      // Drop the retired 0.5.19 sign-in setting when rewriting the policy.
+      if ('owner' in policy) delete policy.owner
       if (row?.hosted && clientId) policy.desktopClient = clientId
       policy.clients = policy.clients.filter((c) => c.level !== 'pending')
       policy.devices = policy.devices.filter((d) => d.expiresAt > Date.now())
@@ -195,7 +196,7 @@ export class Store {
     }
   }
 
-  save(grant: Grant, target?: number, firstOwner?: string): number {
+  save(grant: Grant, target?: number): number {
     return tx(this.db, () => {
       this.check(grant, target)
       let id = target
@@ -210,7 +211,6 @@ export class Store {
       }
       this.rotate(id, grant)
       setAccountStatus(this.db, id, 'syncing', null)
-      if (firstOwner) this.change((policy) => { policy.owner = firstOwner })
       return id
     })
   }
@@ -226,8 +226,7 @@ export class Store {
   }
 
   remove(id: number): void {
-    if (this.grant(id).sub === this.policy.owner)
-      this.change((policy) => { delete policy.owner })
+    this.grant(id)
     deleteAccount(this.db, id)
   }
 

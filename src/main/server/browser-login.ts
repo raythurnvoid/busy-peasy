@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { begin, exchange, renew, verifyOwner, type OAuthClient, type Renewal } from './google'
+import { begin, exchange, renew, type OAuthClient, type Renewal } from './google'
 import { Failure, randomToken, requireValid } from './store'
 import { exchangeHosted, prepare, site } from './hosted'
 
@@ -16,13 +16,6 @@ export interface LoginState extends Target {
   error?: string
   expiresAt: number
   link?: string
-}
-
-// Keep the original URL for the paired page, desktop owner or private relay.
-export function agentState(state: LoginState): Omit<LoginState, 'link'> {
-  const result = { ...state }
-  delete result.link
-  return result
 }
 
 export function target(body: Record<string, unknown>): Target {
@@ -78,7 +71,7 @@ async function run() {
     const reply = location.search
     history.replaceState(null, '', '/callback')
     const { path, tab } = JSON.parse(sessionStorage.getItem('login'))
-    message.textContent = 'Check your terminal if Busy Peasy asks you to confirm the first owner.'
+    message.textContent = 'Checking the calendar account and testing access.'
     await send(path, { tab, reply })
   } else {
     const button = document.querySelector('button')
@@ -163,8 +156,7 @@ export class BrowserLogin {
   error?: string
   savedId?: number
   private server?: Server
-  private firstOwner?: { sub: string; email: string }
-  private attempt?: { oauth: ReturnType<typeof begin>; tab: string; owner: boolean; source: string }
+  private attempt?: { oauth: ReturnType<typeof begin>; tab: string; source: string }
   private hosted?: { request: ReturnType<typeof prepare>; tab: string; source: string }
   private timer = setTimeout(() => this.end('expired'), 10 * 60_000).unref()
 
@@ -173,12 +165,10 @@ export class BrowserLogin {
     readonly destination: string,
     private origin: string,
     private client: OAuthClient,
-    private owner: string | undefined,
     private allowed: () => boolean,
-    private save: (result: Renewal, check: () => void) => Promise<number | undefined>,
-    private ownerEmail?: string
+    private save: (result: Renewal, check: () => void) => Promise<number | undefined>
   ) {
-    // Older Windows relays expect the same ID. The desktop keeps that ID private.
+    // Older Windows relays expect the same ID. The desktop gives its clients another request ID.
     this.browserId = client.windows && origin ? this.requestId : randomToken()
   }
 
@@ -237,7 +227,7 @@ export class BrowserLogin {
       status: this.status,
       error: this.error,
       expiresAt: this.expiresAt,
-      link: this.active ? this.origin + '/signin/' + this.browserId : undefined
+      ...(this.status === 'waiting' && { link: this.origin + '/signin/' + this.browserId })
     }
   }
 
@@ -260,10 +250,7 @@ export class BrowserLogin {
       return page(
         res,
         action + ' on ' + this.destination,
-        access +
-          (!this.owner || this.owner.includes('@') ? ' Select your owner account twice.' :
-            ' First choose the owner’s Google account. Then choose the calendar account.') +
-          ' Only proceed if you requested this change.',
+        access + ' Choose the Google account for this calendar. Only proceed if you requested this change.',
         !this.server
       )
     }
@@ -272,10 +259,10 @@ export class BrowserLogin {
     this.check()
     requireValid(typeof tab === 'string' && /^[0-9a-f-]{36}$/.test(tab))
     if (!this.server) {
-      requireValid(reply === undefined && this.owner)
+      requireValid(reply === undefined)
       if (this.status === 'waiting') {
         requireValid(receipt === undefined && error === undefined)
-        const request = prepare(this.origin, this.target.via, this.target.accountId, !!this.client.windows, this.owner)
+        const request = prepare(this.origin, this.target.via, this.target.accountId, !!this.client.windows)
         this.hosted = { request, tab, source }
         this.status = 'open'
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(request.expected))
@@ -285,7 +272,7 @@ export class BrowserLogin {
       requireValid(a && tab === a.tab && source === a.source && (typeof receipt === 'string' || typeof error === 'string'))
       this.hosted = undefined
       try {
-        if (error) throw new Failure(409, error === 'wrong_owner' ? error : 'consent_failed')
+        if (error) throw new Failure(409, 'consent_failed')
         const grant = await exchangeHosted(a.request, String(receipt))
         this.check()
         await this.complete(grant, res)
@@ -295,17 +282,15 @@ export class BrowserLogin {
       }
       return
     }
-    const start = (owner: boolean): void => {
-      const oauth = begin({ ...this.client, ownerOnly: owner }, this.origin + '/callback')
-      this.attempt = { oauth, tab, owner, source }
+    if (reply === undefined) {
+      requireValid(this.status === 'waiting')
+      const oauth = begin(this.client, this.origin + '/callback')
+      this.attempt = { oauth, tab, source }
       this.status = 'open'
       res
         .writeHead(200, { 'Content-Type': 'application/json' })
         .end(JSON.stringify({ url: oauth.url }))
-    }
-    if (reply === undefined) {
-      requireValid(this.status === 'waiting')
-      return start(true)
+      return
     }
     const a = this.attempt
     requireValid(a && tab === a.tab && source === a.source && typeof reply === 'string')
@@ -319,18 +304,8 @@ export class BrowserLogin {
     try {
       const code = args.get('code')
       if (!code) throw new Failure(409, 'consent_failed')
-      if (a.owner) {
-        const identity = await verifyOwner(this.client, code, a.oauth, this.owner)
-        this.check()
-        if (this.ownerEmail && this.ownerEmail !== identity.email) throw new Failure(409, 'wrong_owner')
-        if (this.owner === undefined) this.firstOwner = identity
-        return start(false)
-      }
       const grant = await exchange(this.client, code, a.oauth)
       this.check()
-      if (this.firstOwner &&
-          (grant.sub !== this.firstOwner.sub || grant.email !== this.firstOwner.email))
-        throw new Failure(409, 'wrong_account')
       await this.complete(grant, res)
     } catch (error) {
       this.end('failed', error instanceof Failure ? error.code : 'verification_failed')
