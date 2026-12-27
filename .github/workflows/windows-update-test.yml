@@ -51,7 +51,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          pnpm exec electron-builder --win --publish never -c.extraMetadata.version=${{ steps.start.outputs.version }}
+          pnpm exec electron-builder --win --publish never '--config.extraMetadata.version=${{ steps.start.outputs.version }}'
       - name: Let Windows record process starts
         run: |
           auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
