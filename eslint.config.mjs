@@ -21,5 +21,14 @@ export default defineConfig(
       'svelte/no-unused-svelte-ignore': 'off'
     }
   },
-  eslintConfigPrettier
+  eslintConfigPrettier,
+  // This CommonJS verifier is shared byte for byte with the other Windows apps.
+  {
+    files: ['src/main/windows-update.cjs'],
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+      '@typescript-eslint/explicit-function-return-type': 'off',
+      'prettier/prettier': 'off'
+    }
+  }
 )

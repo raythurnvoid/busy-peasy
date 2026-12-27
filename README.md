@@ -174,7 +174,28 @@ The log contains a UTC time and a short message.
 
 ### Release
 
-Bump `version` in `package.json`, push, then run the **Release** workflow in GitHub Actions. It publishes the Windows
-installer as a GitHub release. Installed apps download it in the background and install it on the next quit, or right
+Bump `version` in `package.json` and push the reviewed change to main. Run the **Release** workflow on main.
+With **Publish** off it only checks and builds. With it on, CI creates a hidden draft. The Linux job still
+signs and attaches its package there. Wait for the run to finish. On the trusted Windows publisher, open
+PowerShell 7 in a clean checkout at the approved commit. Use a new output folder outside the repo. Run
+`node scripts/windows/publish.mjs <run-id> <full-commit-sha> <absolute-output-folder>` with GitHub CLI access.
+It checks the source, Windows build, archive and installer, signs the manifest, checks the uploaded files
+and publishes the draft. The three Linux files must stay unchanged. A Windows-only release requires a
+failed Linux job with no Linux files attached.
+
+If an upload stops, keep the draft hidden. Check the run, draft ID, tag, target commit and files with
+the release owner. Retry only after the owner confirms the same approved build, no published tag,
+no Windows files on the draft and the expected Linux files for that run. Use a new output folder.
+Never publish the draft by hand or use electron-builder to publish.
+
+The Windows publisher uses a separate P-256 key protected by Windows DPAPI for that user in
+`LocalApplicationData/ElectronUpdateSigning/busy-peasy/windows-v1.dpapi`. Keep that Windows profile
+and the key secure. Development and CI do not need it. Never replace a missing key. Stop and recover
+the original identity separately. If recovery fails, existing clients need a trusted manual upgrade
+to change the public key in `src/main/windows-update.pem`.
+
+Older clients can read the signed `latest.yml`. Their first upgrade still relies on the existing GitHub
+and checksum checks. Only the new client enforces the signature. This does not sign the installer for
+Windows SmartScreen. Installed apps download updates in the background and install on the next quit, or right
 away with **Restart to update** in Settings, the update card, or the tray. The app checks at startup, every 4 hours,
 and when you open Settings. It logs update checks in `%APPDATA%\busy-peasy\updater.log`.

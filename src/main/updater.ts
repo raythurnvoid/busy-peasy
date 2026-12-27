@@ -1,8 +1,11 @@
 import { app } from 'electron'
-import { autoUpdater } from 'electron-updater'
+import * as updates from 'electron-updater'
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateCheck } from '../shared/api'
+import { WindowsUpdater } from './windows-updater'
+
+const autoUpdater = process.platform === 'win32' ? new WindowsUpdater() : updates.autoUpdater
 
 // Updates come from this repo's GitHub releases: the "publish" block in electron-builder.yml, which the build writes
 // into app-update.yml. Dev runs have no app-update.yml, so only the installed app checks.

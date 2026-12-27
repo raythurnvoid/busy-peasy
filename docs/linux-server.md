@@ -248,7 +248,8 @@ On Linux amd64 with Node 24, pnpm and dpkg, run `pnpm build:server`, `pnpm test:
 `pnpm package:server`. The test uses disposable data and a fake Google provider. Only the release runner
 installs the package for its smoke test. The Linux publish job needs the protected `linux-release`
 environment with `LINUX_SIGNING_KEY` (Ed25519 PEM). Distribute the public key separately. Windows releases
-can publish even if the Linux checks fail. Linux publication waits for both jobs. To check both builds
+can publish even if the Linux checks fail. The Linux job attaches its files to the hidden draft before
+the [local Windows publisher](../README.md#release) makes it public. To check both builds
 without publishing, run the Release workflow manually with **Publish** off.
 
 The Linux release build requires the same `MAIN_VITE_GOOGLE_CLIENT_ID` and

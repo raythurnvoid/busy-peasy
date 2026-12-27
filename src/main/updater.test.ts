@@ -6,6 +6,13 @@ const { app, updater } = vi.hoisted(() => ({
 }))
 vi.mock('electron', () => ({ app }))
 vi.mock('electron-updater', () => ({ autoUpdater: updater }))
+vi.mock('./windows-updater', () => ({
+  WindowsUpdater: class {
+    constructor() {
+      return updater
+    }
+  }
+}))
 vi.mock('node:fs', () => ({ appendFileSync: vi.fn(), writeFileSync: vi.fn() }))
 
 beforeEach(() => {

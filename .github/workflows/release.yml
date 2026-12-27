@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the Windows installer and publishes it as a GitHub release for the version in package.json. Installed apps
-# read latest.yml from that release to auto-update (src/main/updater.ts). Bump the version in package.json first.
+# Build the installer and optionally prepare a hidden draft. The local Windows publisher verifies
+# the build, signs latest.yml and publishes the draft. See README.md.
 #
 # The build reads the Google sign-in keys from the repo secrets MAIN_VITE_GOOGLE_CLIENT_ID and
 # MAIN_VITE_GOOGLE_CLIENT_SECRET (the same names as in the local .env).
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the GitHub release
+        description: Prepare a draft and attach the signed Linux package
         type: boolean
         default: true
 
@@ -47,6 +47,9 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Check the local publisher with test keys
+        run: node --test scripts/windows/publish.test.mjs
+
       - name: Test the keys
         run: pnpm test:keyboard
 
@@ -73,13 +76,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: windows
-          path: dist
-      # The draft comes first, so the release exists before any upload and stays hidden until every file is there.
-      - name: Publish the release
-        if: inputs.publish
+      - name: Create the draft for the local publisher
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -87,9 +84,7 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           tag="v$version"
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --draft --title "$version" --target "$GITHUB_SHA"
-          gh release upload "$tag" dist/*-setup.exe dist/*-setup.exe.blockmap dist/latest.yml --clobber
-          gh release edit "$tag" --draft=false --latest
+          gh release create "$tag" --draft --title "$version" --target "$GITHUB_SHA"
 
   linux:
     runs-on: ubuntu-24.04

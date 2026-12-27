@@ -4,3 +4,5 @@
 # The app writes this text as the agent skill (src/main/skill.ts). Same bytes on every checkout, also on the Windows
 # release runner.
 src/main/agent-skill.md text eol=lf
+src/main/windows-update.cjs text eol=lf
+src/main/windows-update-fixtures.json text eol=lf
