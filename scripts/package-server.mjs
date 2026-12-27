@@ -52,6 +52,8 @@ try {
   put('usr/lib/systemd/system/busy-peasy.service', readFileSync(join(assets, 'busy-peasy.service')))
   put('usr/lib/systemd/system/busy-peasy.socket', readFileSync(join(assets, 'busy-peasy.socket')))
   const root = 'opt/busy-peasy/'
+  put(root + 'login.mjs', readFileSync(join(assets, 'login.mjs'), 'utf8').replaceAll('\r\n', '\n'), 0o755)
+  put(root + 'native.conf', readFileSync(join(assets, 'native.conf')))
   put(root + 'private.conf', readFileSync(join(assets, 'private.conf')))
   for (const file of [
     'server.mjs',

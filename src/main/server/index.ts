@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import {
   chmodSync,
   existsSync,
@@ -8,6 +9,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { createServer as createSocketServer } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { readBody } from '../agent'
@@ -18,8 +20,11 @@ import { Links } from './links'
 import { forbidden, Owner } from './owner'
 import { SignIns, type Body } from './sign-in'
 import { Failure, randomToken, Store } from './store'
+import { terminal } from './terminal'
 
 declare const SERVER_VERSION: string
+declare const DESKTOP_CLIENT_ID: string
+declare const DESKTOP_CLIENT_SECRET: string
 
 function setting(name: string): string {
   const value = process.env[name]
@@ -128,14 +133,15 @@ async function start(): Promise<void> {
   new Intl.DateTimeFormat('en', { timeZone: setting('TZ') })
   const credentials = setting('CREDENTIALS_DIRECTORY')
   const hasLogin = existsSync(join(credentials, 'login'))
-  const hostedOnly = hasLogin && !process.env.GOOGLE_CLIENT_ID && !existsSync(join(credentials, 'google-client-secret'))
+  const override = !!process.env.GOOGLE_CLIENT_ID || existsSync(join(credentials, 'google-client-secret'))
+  const hostedOnly = hasLogin && !override
   const config = {
     origin: '',
-    clientId: hostedOnly ? '' : setting('GOOGLE_CLIENT_ID'),
-    clientSecret: hostedOnly ? '' : credential('google-client-secret').toString().trim()
+    clientId: hostedOnly ? '' : override ? setting('GOOGLE_CLIENT_ID') : DESKTOP_CLIENT_ID,
+    clientSecret: hostedOnly ? '' : override ? credential('google-client-secret').toString().trim() : DESKTOP_CLIENT_SECRET
   }
   const key = credential('data-key')
-  if ((!hostedOnly && !config.clientSecret) || key.length !== 32) throw new Error()
+  if ((!hostedOnly && (!config.clientId || !config.clientSecret)) || key.length !== 32) throw new Error()
 
   // Hold a separate lock across migrations, socket cleanup and the whole run.
   const lock = new DatabaseSync(join(state, 'lock'))
@@ -184,6 +190,17 @@ async function start(): Promise<void> {
     one(req, 'authorization')
     return api(req, await body(req))
   })
+  const path = join(runtime, 'login.sock')
+  if (existsSync(path)) {
+    if (!lstatSync(path).isSocket()) throw new Error()
+    rmSync(path)
+  }
+  const admin = createSocketServer((socket) => {
+    terminal(socket, runtime, signs, config, store, google).catch(() => socket.destroy())
+  })
+  admin.listen(path)
+  await once(admin, 'listening')
+  chmodSync(path, 0o600)
   const info = join(runtime, 'agent-api.json')
   writeFileSync(
     info + '.new',
@@ -202,6 +219,7 @@ async function start(): Promise<void> {
     clearInterval(sync)
     google.stop()
     owner.clear()
+    admin.close()
     rmSync(info, { force: true })
     for (const server of [agent, page, privateLogin, publicLogin]) {
       if (!server) continue

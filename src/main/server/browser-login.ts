@@ -70,6 +70,7 @@ async function run() {
     const reply = location.search
     history.replaceState(null, '', '/callback')
     const { path, tab } = JSON.parse(sessionStorage.getItem('login'))
+    message.textContent = 'Check your terminal if Busy Peasy asks you to confirm the first owner.'
     await send(path, { tab, reply })
   } else {
     const button = document.querySelector('button')
@@ -146,12 +147,15 @@ export function rejectLogin(res: ServerResponse, error: unknown): void {
 }
 
 export class BrowserLogin {
+  readonly finished = new AbortController()
   readonly requestId = randomToken()
+  readonly browserId: string
   readonly expiresAt = Date.now() + 10 * 60_000
   status: LoginState['status'] = 'waiting'
   error?: string
   savedId?: number
   private server?: Server
+  private firstOwner?: { sub: string; email: string }
   private attempt?: { oauth: ReturnType<typeof begin>; tab: string; owner: boolean; source: string }
   private hosted?: { request: ReturnType<typeof prepare>; tab: string; source: string }
   private timer = setTimeout(() => this.end('expired'), 10 * 60_000).unref()
@@ -161,12 +165,16 @@ export class BrowserLogin {
     readonly destination: string,
     private origin: string,
     private client: OAuthClient,
-    private owner: string,
+    private owner: string | undefined,
     private allowed: () => boolean,
-    private save: (result: Renewal, check: () => void) => Promise<number | undefined>
-  ) {}
+    private save: (result: Renewal, check: () => void) => Promise<number | undefined>,
+    private ownerEmail?: string
+  ) {
+    // Older Windows relays expect the same ID. The desktop keeps that ID private.
+    this.browserId = client.windows && origin ? this.requestId : randomToken()
+  }
 
-  async listen(): Promise<void> {
+  async listen(forward?: { port: number; path: string }): Promise<void> {
     const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, (req, res) => {
       res.setHeader('Connection', 'close')
       if (req.headers.host !== new URL(this.origin).host || req.headersDistinct.host?.length !== 1)
@@ -176,12 +184,14 @@ export class BrowserLogin {
     this.server = server
     server.setTimeout(20_000)
     try {
-      server.listen(0, '127.0.0.1')
+      if (forward) server.listen(forward.path)
+      else server.listen(0, '127.0.0.1')
       await once(server, 'listening')
       this.check()
       const address = server.address()
-      if (!address || typeof address === 'string') throw new Error()
-      this.origin = 'http://127.0.0.1:' + address.port
+      const port = typeof address === 'string' ? forward?.port : address?.port
+      if (!port) throw new Error()
+      this.origin = 'http://127.0.0.1:' + port
     } catch {
       this.end('failed', 'callback_unavailable')
       throw new Failure(503, 'callback_unavailable')
@@ -201,6 +211,7 @@ export class BrowserLogin {
   end(status: 'done' | 'cancelled' | 'failed' | 'expired', error?: string): void {
     if (!this.active) return
     this.status = status
+    this.finished.abort()
     this.error = error
     this.attempt = undefined
     this.hosted = undefined
@@ -218,7 +229,7 @@ export class BrowserLogin {
       status: this.status,
       error: this.error,
       expiresAt: this.expiresAt,
-      link: this.active ? this.origin + '/signin/' + this.requestId : undefined
+      link: this.active ? this.origin + '/signin/' + this.browserId : undefined
     }
   }
 
@@ -229,7 +240,7 @@ export class BrowserLogin {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     if (this.server && req.method === 'GET' && req.url?.startsWith('/callback?'))
       return page(res, 'Checking Google’s reply', 'Keep this tab open.')
-    requireValid(req.url === '/signin/' + this.requestId)
+    requireValid(req.url === '/signin/' + this.browserId)
     if (req.method === 'GET') {
       const action = this.target.accountId
         ? 'Reconnect account ' + this.target.accountId
@@ -242,7 +253,7 @@ export class BrowserLogin {
         res,
         action + ' on ' + this.destination,
         access +
-          (this.owner.includes('@') ? ' Select your owner account twice.' :
+          (!this.owner || this.owner.includes('@') ? ' Select your owner account twice.' :
             ' First choose the owner’s Google account. Then choose the calendar account.') +
           ' Only proceed if you requested this change.',
         !this.server
@@ -253,7 +264,7 @@ export class BrowserLogin {
     this.check()
     requireValid(typeof tab === 'string' && /^[0-9a-f-]{36}$/.test(tab))
     if (!this.server) {
-      requireValid(reply === undefined)
+      requireValid(reply === undefined && this.owner)
       if (this.status === 'waiting') {
         requireValid(receipt === undefined && error === undefined)
         const request = prepare(this.origin, this.target.via, this.target.accountId, !!this.client.windows, this.owner)
@@ -301,12 +312,17 @@ export class BrowserLogin {
       const code = args.get('code')
       if (!code) throw new Failure(409, 'consent_failed')
       if (a.owner) {
-        await verifyOwner(this.client, code, a.oauth, this.owner)
+        const identity = await verifyOwner(this.client, code, a.oauth, this.owner)
         this.check()
+        if (this.ownerEmail && this.ownerEmail !== identity.email) throw new Failure(409, 'wrong_owner')
+        if (this.owner === undefined) this.firstOwner = identity
         return start(false)
       }
       const grant = await exchange(this.client, code, a.oauth)
       this.check()
+      if (this.firstOwner &&
+          (grant.sub !== this.firstOwner.sub || grant.email !== this.firstOwner.email))
+        throw new Failure(409, 'wrong_account')
       await this.complete(grant, res)
     } catch (error) {
       this.end('failed', error instanceof Failure ? error.code : 'verification_failed')
@@ -315,6 +331,7 @@ export class BrowserLogin {
   }
 
   private async complete(grant: Renewal['grant'], res: ServerResponse): Promise<void> {
+    res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
     const result = await renew(this.client, grant, AbortSignal.timeout(20_000))
     this.check()
     this.savedId = await this.save(result, () => this.check())

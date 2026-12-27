@@ -140,13 +140,14 @@ export async function verifyOwner(
   config: OAuthClient,
   code: string,
   attempt: ReturnType<typeof begin>,
-  owner: string
-): Promise<void> {
+  owner: string | undefined
+): Promise<Pick<Grant, 'sub' | 'email'>> {
   const client = { ...config, ownerOnly: true }
   const value = await redeem(client, code, attempt)
   if (!value.id_token) throw new Failure(403, 'wrong_owner')
   const user = await verify(client, value.id_token, attempt.nonce)
-  if (user.sub !== owner) throw new Failure(403, 'wrong_owner')
+  if (owner !== undefined && user.sub !== owner) throw new Failure(403, 'wrong_owner')
+  return user
 }
 
 export async function exchange(

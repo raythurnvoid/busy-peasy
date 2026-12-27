@@ -172,7 +172,7 @@ export class Links {
           }
           return
         }
-        const id = this.store.save(result.grant, accountId, !pinned)
+        const id = this.store.save(result.grant, accountId, pinned ? undefined : result.grant.sub)
         this.google.connect(id, result.access)
         return id
       }
@@ -297,7 +297,7 @@ export class Links {
             if (!this.settings.devices?.includes(source)) throw forbidden()
           }
           const id = req.url?.match(/^\/signin\/([a-f0-9]{64})$/)?.[1]
-          const login = id && this.requests.get(id)?.login
+          const login = id && [...this.requests.values()].find((r) => r.login.browserId === id)?.login
           if (!login || login.target.via !== route) throw forbidden()
           await login.handle(req, res, source)
         } catch (e) {

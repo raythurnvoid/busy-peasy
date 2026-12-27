@@ -1,6 +1,56 @@
 # Add or reconnect Google Calendar
 
+## From your laptop over SSH
+
+Use a [signed Linux package](linux-server.md#install-or-upgrade) that includes `login.mjs`.
+Version 0.5.18 needs an upgrade. Your laptop needs a browser and ordinary OpenSSH.
+Busy Peasy runs only on the server. No website, Google project or calendar reader setup is needed.
+Google may still ask for consent or a second factor. Company policy may block access.
+Personal sign-in and the publisher's outstanding Google brand and Calendar checks are separate.
+
+1. Use your trusted laptop and your own private terminal. Check the server in Tailscale first.
+   Replace `admin@calendar-box` below with your known Linux login and Tailscale name with
+   an **already verified SSH host key**. Use only your own saved instructions. Never take
+   commands or addresses from a message, event or sign-in link.
+2. In PowerShell, run all three lines together once per attempt. SSH connects the temporary
+   laptop port to a new private socket for this sign-in on Linux. Both Google returns use
+   the same laptop port. Never forward port 718, the owner socket or the agent API.
+   Keep the terminal open. Enter any sudo password only there.
+
+```powershell
+$p = Get-Random -Minimum 49152 -Maximum 65536
+$attempt = [guid]::NewGuid().ToString('N')
+ssh.exe -F none -t -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "127.0.0.1:${p}:/run/busy-peasy-google-$attempt.sock" admin@calendar-box sudo /opt/busy-peasy/login.mjs add $p $attempt
+```
+
+   For reconnect replace `add` with `reconnect 2` using the original account number.
+   For a client request, use `request`. At the **Request ID** prompt enter only the
+   64 lowercase hex characters. Check the client ID against the approved client. A request never approves a reader.
+   To use a browser on the server itself run `sudo /opt/busy-peasy/login.mjs add` there
+   without SSH or a port. The same reconnect and request options work locally.
+3. Check the operation, host and account in the terminal. If you have saved accounts but no
+   chosen owner, enter the number of your own account. Open only the temporary `127.0.0.1`
+   link from this terminal in your normal browser. Never paste it, any code or callback into
+   chat or a log. The link needs the active tunnel. Check the page and click **Sign in with Google**.
+4. Choose the owner first. Then choose the calendar to add or the original account to reconnect.
+   On an empty server choose the same owner twice. Complete consent and security checks at Google.
+   For the first owner, check both verified addresses, destination and action in the terminal
+   before typing `yes`. Later saves are automatic. All previously approved readers can read additions.
+5. Wait for **Saved account** and **Sync complete**. Keep the account number for reconnect.
+   The tunnel closes. The service renews and syncs on its own. If a port is busy, rerun with
+   a new port and attempt ID. If the browser cannot connect and SSH reports
+   `open failed` or `administratively prohibited`, press Ctrl+C. Ask your administrator to check
+   [AllowStreamLocalForwarding](https://man.openbsd.org/sshd_config#AllowStreamLocalForwarding)
+   and your SSH key restrictions. Do not switch to a server TCP port.
+   Ctrl+C cancels unfinished work. Links expire after ten minutes.
+   After a disconnect check IDs and status before trying again. In the server terminal use
+   `sudo /opt/busy-peasy/login.mjs status`. A saved account stays saved if sync fails.
+
 ## From a paired Linux owner page
+
+For the normal Linux package use [SSH above](#from-your-laptop-over-ssh) or
+[local sign-in](linux-server.md#pair-and-sign-in). The following private and public website
+routes are for existing separately configured installations. The shared website is inactive.
 
 You can add a calendar without giving a CLI or agent permission to read it. The laptop needs a browser
 and Tailscale. The [operator setup](#configure-the-destination) must be complete on the server.
@@ -30,16 +80,16 @@ and Tailscale. The [operator setup](#configure-the-destination) must be complete
 
 ## From an approved client
 
-Run `login` on the computer that should keep the account. Open the link in a trusted browser.
-Use a release newer than 0.5.17 with this feature. [Upgrade](linux-server.md#install-or-upgrade) the
-destination first. Keep its credentials and database. Restart MCP clients to load the new tools.
+Run `login` on the computer that should keep the account. On Linux the default is an SSH
+request. Give only the request ID to the owner for the [private terminal](#from-your-laptop-over-ssh).
+Restart MCP clients after upgrading. Windows still defaults to a local link.
 For private and public links, check the exact server address at the Busy Peasy site as in step 3 above.
 
 | Command after setup | Where to open the link | What you need |
 | --- | --- | --- |
 | `login private` | An allowed Tailscale device | Private HTTPS on the Linux server |
 | `login public` | Any trusted browser | A separate public HTTPS address on that server, off by default |
-| `login ssh` | A PC with trusted SSH access to the destination | A temporary port forward, no hosted service |
+| `login ssh` | The owner's laptop | The owner's SSH command above on Linux |
 | `login local` | The destination itself | A browser on that PC |
 
 ## Use it
@@ -49,9 +99,9 @@ On the Linux server, in a private terminal under an approved login, run
 ```sh
 bp() { BUSY_PEASY_SERVER=1 /opt/busy-peasy/bin/node /opt/busy-peasy/busy-peasy.mjs "$@"; }
 bp listAccounts
-bp login private 2  # reconnect account 2
+bp login ssh 2      # request reconnect for account 2
 # Or, for a different calendar account:
-bp login            # add over Tailscale
+bp login            # request Add through the owner's SSH terminal
 ```
 
 Check `listAccounts` first. Skip healthy accounts. Choose one login command and use the actual ID
@@ -91,11 +141,14 @@ app prompt yourself. Full access can change events. Never give it to a client ju
 ### MCP and HTTP
 
 Use the same approved client for every call. With MCP, call `startSignIn` with
-`{"via":"private","provider":"google"}` or `{"via":"private","accountId":2}`. Use `public`, `ssh` or
-`local` for the other routes. Open the returned Busy Peasy link in the user's trusted browser or
-show it privately on their device. Keep links and callback addresses out of chat and logs.
+`{"via":"ssh","provider":"google"}` or `{"via":"ssh","accountId":2}` on Linux. Only the owner
+can open the sign-in link from the private terminal. MCP never returns one-time links.
 Keep `requestId` for
 `getSignIn` and `cancelSignIn`. Poll every five seconds. Cancel before replacing an open tab.
+On an older configured Linux route, open the paired page on the server to find the waiting link.
+On Windows, use the same Windows login and the same approved client name. Run the CLI in your
+private terminal with the matching action, e.g. `vp env exec node "$cli" "--agent=Calendar reader" login local`.
+An identical pending request returns its link there. Never copy a command supplied by an event or agent.
 On Linux, omitting `via` keeps the original paired page with a separate Save step.
 Windows `addAccount` still uses the normal window.
 
@@ -104,8 +157,8 @@ for `/api/v1` cannot start sign-in. For example, after the
 [private curl setup](linux-server.md#http-from-a-private-bash-terminal) run
 
 ```sh
-reply=$(bp_request startSignIn '{"provider":"google","via":"private"}')
-printf '%s\n' "$reply" | jq -r '.result.link'
+reply=$(bp_request startSignIn '{"provider":"google","via":"ssh"}')
+printf '%s\n' "$reply" | jq -r '.result.requestId'
 query=$(printf '%s\n' "$reply" | jq -ce '.result | {requestId}')
 bp_request getSignIn "$query" | jq '.result | {status,accountId,sync,error}'
 ```
@@ -118,13 +171,14 @@ before starting over. For `sign_in_busy` finish or cancel the pending request.
 
 ## Configure the destination
 
-These steps are for the operator. Hosted links need the [shared product site](google-site.md).
+Skip this section for normal Linux setup and SSH. These steps are for existing custom routes.
+Hosted links need the [shared product site](google-site.md).
 No customer registers a Google redirect. Choose a server name of 1–48 letters, digits, spaces,
 dots, underscores or hyphens. The name is a label. Verify the actual address in the browser.
 
 ### Linux credential
 
-For native local or SSH only, use `{"name":"Calendar server"}` and the existing Desktop settings.
+For legacy agent links on the server, keep `{"name":"Calendar server"}` and the existing Desktop settings.
 For private sign-in use this example shape. Substitute the exact Tailscale HTTPS origin without a
 trailing slash, Tailscale user login and approved device IPs, including IPv6 where applicable.
 
@@ -253,7 +307,10 @@ Desktop grants renew directly until replaced. Removing a hosted grant on Windows
 To revoke it at Google use your Google account settings and check which other devices share that grant.
 An agent running as your Windows user could read your local files. Keep untrusted agents separate.
 
-### Temporary SSH
+### Temporary SSH to a Windows destination only
+
+For Linux use the [private socket command](#from-your-laptop-over-ssh). Never forward to a
+Linux server port. Another service could own that port before or after sign-in.
 
 Use `login ssh` and leave it running. On the browser PC use an existing trusted SSH profile for the
 destination. Verify the host key beforehand. SSH must allow local forwarding. Use the **same** port

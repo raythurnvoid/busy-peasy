@@ -15,8 +15,8 @@ import {
   writeFileSync
 } from 'node:fs'
 import { request } from 'node:http'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { createConnection, createServer } from 'node:net'
+import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -265,7 +265,7 @@ async function site(path, body, status = 200) {
   return data
 }
 
-async function browser(login, destination = settings.name, actualOrigin) {
+async function browser(login, destination = settings.name, actualOrigin, ownerEmail) {
   const { origin, pathname } = new URL(login.link)
   const tab = randomUUID()
   const send = async (data, extra, route = pathname) => {
@@ -297,7 +297,7 @@ async function browser(login, destination = settings.name, actualOrigin) {
     assert.equal(args.get('code_challenge_method'), 'S256')
     const code = JSON.stringify({
       sub,
-      email: sub === 'other-owner' ? 'owner@example.com' : sub + '@example.com',
+      email: sub === 'owner' && ownerEmail ? ownerEmail : sub === 'other-owner' ? 'owner@example.com' : sub + '@example.com',
       bad: { hd: 'example.com' },
       client: args.get('client_id'),
       scopes: args.get('scope'),
@@ -337,7 +337,7 @@ async function browser(login, destination = settings.name, actualOrigin) {
       assert.equal(params.get('prompt'), 'select_account consent')
       assert.equal(
         params.get('scope').includes('calendar.events.readonly'),
-        destination === settings.name
+        destination !== settings.windows.name
       )
       if (!hosted) return answer(next.data.url, sub)
       if (!sub) return { tab, error: 'consent_failed' }
@@ -346,6 +346,76 @@ async function browser(login, destination = settings.name, actualOrigin) {
       return { tab, ...result }
     }
   }
+}
+
+async function privateTerminal(command, requestId, selected) {
+  const socket = createConnection(path('r/login.sock'))
+  let text = ''
+  socket.on('data', (data) => { text += data })
+  const closed = once(socket, 'close')
+  socket.write(command + '\n')
+  if (requestId) {
+    await waitFor(() => text.includes('Request ID:'), 'private request prompt')
+    socket.write(requestId + '\n')
+  }
+  if (selected) {
+    await waitFor(() => text.includes('Choose your Google owner'), 'owner number')
+    socket.write(selected + '\n')
+  }
+  await waitFor(() => text.includes('/signin/') || text.includes('Forward google-') || socket.destroyed, 'terminal reply')
+  const link = text.match(/http:\/\/127\.0\.0\.1:\d+\/signin\/[0-9a-f]{64}/)?.[0]
+  if (link) markers.push(link)
+  return { link, socket, closed, text: () => text }
+}
+
+async function firstOwner() {
+  const saved = env.STATE_DIRECTORY
+  mkdirSync(path('new'))
+  env.STATE_DIRECTORY = path('new')
+  write('new/fake', '{}')
+  await boot()
+  assert.equal(mode('r/login.sock'), 0o600, 'calendar readers cannot use the owner socket')
+  const invalid = await privateTerminal('add  718')
+  assert.ok(!invalid.link && invalid.text().includes('invalid_request'), 'never forward the owner page')
+  const local = async () => {
+    const t = await privateTerminal('add  0')
+    const b = await browser({ via: 'local', link: t.link }, hostname().slice(0, 48))
+    return { t, b }
+  }
+  const mismatch = await local()
+  assert.equal((await mismatch.b.send(await mismatch.b.consent('other'))).status, 409,
+    'the first calendar must match the verified owner')
+  await mismatch.t.closed
+  for (const answer of ['no', 'yes']) {
+    const { t, b } = await local()
+    const result = b.send(await b.consent('owner'))
+    await waitFor(() => t.text().includes('Type yes:'), 'private confirmation')
+    assert.ok(t.text().includes('Set owner@example.com as owner'))
+    t.socket.write(answer + '\n')
+    assert.equal((await result).status, answer === 'yes' ? 200 : 409, 'only yes saves the first owner')
+    await t.closed
+    await assert.rejects(fetch(t.link))
+  }
+  service.kill('SIGHUP')
+  await waitFor(() => existsSync(path('r/pair-code')), 'new pairing')
+  owner = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
+  const state = await dashboard()
+  assert.equal(state.ownerId, 1)
+  assert.equal(state.accounts[0].status, 'ok')
+  assert.ok((await privateTerminal('status  0')).text().includes('#1 owner@example.com ok'))
+  assert.deepEqual(state.clients, [])
+  owner = undefined
+  await stop()
+  env.STATE_DIRECTORY = saved
+  console.log('PASS local terminal, verified first owner, explicit confirmation, no agent, fresh sync')
+}
+
+async function terminalRequest({ requestId, ...state }) {
+  assert.equal(state.link, undefined, 'SSH request has no browser link')
+  const t = await privateTerminal('request  0', requestId)
+  assert.ok(t.link, 'owner can claim the waiting request')
+  assert.ok(t.link && !t.link.includes(requestId), 'private URL independent of request ID')
+  return t
 }
 
 async function links(agent, rpc) {
@@ -361,13 +431,20 @@ async function links(agent, rpc) {
     requestId: original.requestId, tab: original.tab, state: original.state
   })
   await agent('startSignIn', add, 409)
+  const setup = await privateTerminal('add  0', undefined, ownerId)
+  const changed = await browser({ via: 'local', link: setup.link }, hostname().slice(0, 48),
+    undefined, 'changed@example.com')
+  const changedResult = await changed.send(changed.auth)
+  setup.socket.destroy()
+  await setup.closed
+  assert.equal(changedResult.status, 409, 'first owner must still have the selected address')
   await dashboard('/accounts/owner', { id: ownerId })
   await agent('accounts/owner', { id: ownerId }, 404)
   const request = async (body = add) => (await agent('startSignIn', body)).result
   const get = async (r) => (await agent('getSignIn', { requestId: r.requestId })).result
   let r = await request()
   assert.equal((await request()).requestId, r.requestId)
-  assert.equal(r.link, settings.private + '/signin/' + r.requestId)
+  assert.ok(r.link.startsWith(settings.private + '/signin/') && !r.link.includes(r.requestId))
   for (const extra of [
     { 'x-forwarded-for': '192.0.2.8' },
     { 'tailscale-user-login': 'other' },
@@ -434,10 +511,75 @@ async function links(agent, rpc) {
   console.log(
     'PASS isolated sign-in sockets, proxy and owner checks, tab, state, expiry, cancellation and denial'
   )
+  const ssh = { ...add, via: 'ssh' }
+  const paired = await request({ provider: 'google' })
+  const wrongRoute = await privateTerminal('request  0', paired.requestId)
+  await agent('cancelSignIn', { requestId: paired.requestId })
+  await wrongRoute.closed
+  assert.ok(wrongRoute.text().includes('stale_request'), 'a paired request must keep its Save step')
+  const setupRequest = await request(ssh)
+  const setupSocket = await privateTerminal('request  54887', setupRequest.requestId)
+  const file = setupSocket.text().match(/Forward (google-[0-9a-f]{24}\.sock)/)?.[1]
+  assert.ok(file && mode('r/' + file) === 0o600, 'private SSH browser socket')
+  await agent('cancelSignIn', { requestId: setupRequest.requestId })
+  await waitFor(() => setupSocket.socket.destroyed, 'cancel before SSH readiness')
+  assert.ok(!existsSync(path('r/' + file)), 'cancel closes the browser socket')
+  const retry = await request(ssh)
+  const interrupted = await privateTerminal('request  54887', retry.requestId)
+  interrupted.socket.destroy()
+  await waitFor(() => !readdirSync(path('r')).some(name => name.startsWith('google-')), 'cleanup before retry')
+  assert.equal((await get(retry)).status, 'waiting', 'a failed handoff can use the same request ID')
+  r = await request(ssh)
+  assert.equal(r.requestId, retry.requestId)
+  await rpc('cancelSignIn', { requestId: r.requestId }, true)
+  let t = await terminalRequest(r)
+  await agent('cancelSignIn', { requestId: r.requestId })
+  await t.closed
+  await assert.rejects(fetch(t.link))
+  assert.equal((await get(r)).status, 'cancelled')
+  assert.ok((await privateTerminal('request  0', r.requestId)).text().includes('stale_request'))
+  r = await request(ssh)
+  t = await terminalRequest(r)
+  await dashboard('/access', { access: 'off' })
+  await t.closed
+  await assert.rejects(fetch(t.link))
+  await dashboard('/access', { access: 'read' })
+  assert.equal((await get(r)).status, 'cancelled')
+  r = await request(ssh)
+  control({ offset: 31 * 60_000 })
+  assert.equal((await get(r)).status, 'expired')
+  control()
+  console.log('PASS private SSH request, caller isolation, cancellation, revocation and expiry')
+  const command = spawn(runtime, [join(source, 'busy-peasy.mjs'), '--agent=Test', 'login'], { env })
+  const exit = once(command, 'exit')
+  const lines = createInterface({ input: command.stdout })[Symbol.asyncIterator]()
+  try {
+    const first = (await lines.next()).value
+    assert.ok(/^Private terminal request: [a-f0-9]{64}$/.test(first), 'Linux CLI defaults to SSH')
+    const requestId = first.split(' ').at(-1)
+    const ticket = await rpc('getSignIn', { requestId })
+    t = await terminalRequest(ticket)
+    b = await browser({ via: 'ssh', link: t.link }, hostname().slice(0, 48))
+    assert.equal((await b.send(await b.consent('terminal'))).status, 200)
+    await t.closed
+    assert.equal((await exit)[0], 0)
+    const result = await rpc('getSignIn', { requestId })
+    assert.equal(result.sync, 'ok')
+    await dashboard('/accounts/remove', { id: result.accountId })
+  } finally {
+    if (command.exitCode === null) command.kill()
+  }
+  console.log('PASS approved Linux CLI defaults to SSH, owner completes, same MCP client checks sync')
+  const ownerRequest = async (result) =>
+    (await dashboard()).requests.find((q) => q.requestId === result.requestId)
   for (const via of ['private', 'public', 'ssh', 'local']) {
     const sub = ['ssh', 'local'].includes(via) ? 'tunnel' : 'web'
     const start = await rpc('startSignIn', { ...add, via })
-    b = await browser(start)
+    assert.equal(start.link, undefined, 'MCP omits private sign-in links')
+    assert.equal((await rpc('getSignIn', { requestId: start.requestId })).link, undefined)
+    b = via === 'ssh'
+      ? await browser({ via, link: (await terminalRequest(start)).link }, hostname().slice(0, 48))
+      : await browser(await ownerRequest(start))
     if (via === 'ssh' || via === 'local')
       assert.equal((await b.send({ ...b.auth, tab: randomUUID() })).status, 400, 'wrong native browser')
     const answer = await b.consent(sub)
@@ -453,7 +595,9 @@ async function links(agent, rpc) {
     const accountId = status.accountId
     for (const identity of ['other', sub]) {
       r = await request({ accountId, via })
-      b = await browser(r)
+      b = via === 'ssh'
+        ? await browser({ via, link: (await terminalRequest(r)).link }, hostname().slice(0, 48))
+        : await browser(r)
       const reply = await b.send(await b.consent(identity))
       if (identity === 'other') {
         assert.equal(reply.status, 409)
@@ -543,11 +687,11 @@ async function links(agent, rpc) {
   console.log(
     'PASS Windows private channel, retry until saved, sealed renewal, revocation and no Linux save'
   )
-  const closed = await rpc('startSignIn', add)
+  const closed = await ownerRequest(await rpc('startSignIn', add))
   const previous = await browser(closed)
   const cli = spawn(
     runtime,
-    [join(source, 'busy-peasy.mjs'), '--agent=Test', 'login', '--restart'],
+    [join(source, 'busy-peasy.mjs'), '--agent=Test', 'login', 'private', '--restart'],
     { env }
   )
   const exited = once(cli, 'exit')
@@ -708,6 +852,7 @@ async function test() {
     await refuse('wrong key length ' + n)
   }
   write('c/data-key', key)
+  await firstOwner()
   await boot()
   assert.ok(!existsSync(path('r/private.sock')) && !existsSync(path('r/public.sock')))
   await stop()
@@ -721,8 +866,8 @@ async function test() {
   await boot()
   await refuse('exclusive lock')
   assert.deepEqual(
-    ['r/agent.sock', 'r/agent-api.json', 'd/calendar.db'].map(mode),
-    [0o660, 0o640, 0o600],
+    ['r/agent.sock', 'r/agent-api.json', 'd/calendar.db', 'r/login.sock'].map(mode),
+    [0o660, 0o640, 0o600, 0o600],
     'socket and file modes'
   )
   for (const route of ['/', '/page.js', '/page.css', '/oauth/google/callback?code=marker-test']) {

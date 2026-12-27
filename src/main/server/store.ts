@@ -191,7 +191,7 @@ export class Store {
     }
   }
 
-  save(grant: Grant, target?: number, firstOwner = false): number {
+  save(grant: Grant, target?: number, firstOwner?: string): number {
     return tx(this.db, () => {
       this.check(grant, target)
       let id = target
@@ -206,7 +206,7 @@ export class Store {
       }
       this.rotate(id, grant)
       setAccountStatus(this.db, id, 'syncing', null)
-      if (firstOwner) this.change((policy) => { policy.owner = grant.sub })
+      if (firstOwner) this.change((policy) => { policy.owner = firstOwner })
       return id
     })
   }

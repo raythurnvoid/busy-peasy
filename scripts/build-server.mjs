@@ -3,6 +3,11 @@ import { join, resolve } from 'node:path'
 import { build } from 'vite'
 
 const outDir = resolve(process.argv[2] || 'dist/server')
+// The same public Desktop client as the Windows app. Never use Web credentials here.
+const clientId = process.env.MAIN_VITE_GOOGLE_CLIENT_ID || ''
+const clientSecret = process.env.MAIN_VITE_GOOGLE_CLIENT_SECRET || ''
+if (process.env.REQUIRE_DESKTOP_CLIENT && (!clientId || !clientSecret))
+  throw new Error('Missing Google Desktop client build inputs')
 const version =
   process.argv[3] === '--upgrade-fixture'
     ? '0.0.0'
@@ -11,7 +16,11 @@ await build({
   configFile: false,
   envDir: false,
   publicDir: false,
-  define: { SERVER_VERSION: JSON.stringify(version) },
+  define: {
+    SERVER_VERSION: JSON.stringify(version),
+    DESKTOP_CLIENT_ID: JSON.stringify(clientId),
+    DESKTOP_CLIENT_SECRET: JSON.stringify(clientSecret)
+  },
   ssr: { noExternal: ['jose'] },
   build: {
     ssr: 'src/main/server/index.ts',

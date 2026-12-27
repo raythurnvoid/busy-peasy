@@ -160,10 +160,13 @@ async function load() {
         date(r.expiresAt)
     )
     const target = { requestId: r.requestId }
-    if (r.via) {
+    if (r.via === 'ssh') show(card, 'p', 'Private terminal request ' + r.requestId)
+    else if (r.via) {
       show(card, 'p', 'Sign-in link · ' + r.via)
-      if (r.caller === 'owner:' + state.device && r.status === 'waiting') {
-        show(card, 'p', 'Open this link on your trusted Tailscale device. Keep it out of chat.')
+      if ((client || r.caller === 'owner:' + state.device) && r.status === 'waiting') {
+        show(card, 'p', r.via === 'local'
+          ? 'Open this link on this computer. Keep it out of chat.'
+          : 'Open this link on your trusted device. Keep it out of chat.')
         const link = show(card, 'input')
         link.readOnly = true
         link.value = r.link

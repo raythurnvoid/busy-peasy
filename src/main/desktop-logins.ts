@@ -13,6 +13,7 @@ interface Job {
   previous?: Uint8Array
   local?: BrowserLogin
   state?: State
+  relayId?: string
   cancelled: boolean
   syncing?: boolean
 }
@@ -45,7 +46,7 @@ export class DesktopLogins {
     else if (job.state && ['waiting', 'open'].includes(job.state.status)) {
       job.state.status = 'cancelled'
       job.state.link = undefined
-      await serverLogin(job.settings, 'cancel', { requestId: job.state.requestId }).catch(() => {})
+      await serverLogin(job.settings, 'cancel', { requestId: job.relayId }).catch(() => {})
     }
   }
 
@@ -69,7 +70,7 @@ export class DesktopLogins {
     const check = (): void => {
       if (job.cancelled || Date.now() >= state.expiresAt) throw new Failure(409, 'stale_request')
     }
-    const { requestId } = state
+    const requestId = job.relayId
     try {
       while (!job.cancelled) {
         await sleep(1500)
@@ -177,8 +178,10 @@ export class DesktopLogins {
         name: settings.name,
         owner: settings.owner
       })
+      if (!/^[0-9a-f]{64}$/.test(reply.requestId)) throw new Failure(409, 'invalid_login')
+      job.relayId = reply.requestId
       const state: State = {
-        requestId: reply.requestId,
+        requestId: hash(reply.requestId),
         via: reply.via,
         accountId: reply.accountId,
         status: reply.status,
@@ -189,12 +192,11 @@ export class DesktopLogins {
       job.state = state
       if (
         job.cancelled ||
-        !/^[0-9a-f]{64}$/.test(state.requestId) ||
         !Number.isFinite(state.expiresAt) ||
         state.via !== t.via ||
         state.accountId !== t.accountId ||
         state.status !== 'waiting' ||
-        state.link !== origin + '/signin/' + state.requestId
+        state.link !== origin + '/signin/' + job.relayId
       )
         throw new Failure(409, 'invalid_login')
       void this.receive(job, state)

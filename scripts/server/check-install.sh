@@ -44,6 +44,9 @@ ADMIN
 wait_ready
 sudo useradd -M -G busy-peasy-agents bp-test
 if sudo -u nobody test -w "$socket"; then exit 1; fi
+if sudo -u bp-test test -w /run/busy-peasy/login.sock; then exit 1; fi
+sudo test -S /run/busy-peasy/login.sock
+sudo test -x /opt/busy-peasy/login.mjs
 test "$(sudo -u bp-test curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:718/state)" = 403
 if sudo -u bp-test test -r /var/lib/busy-peasy/calendar.db; then exit 1; fi
 if sudo -u bp-test test -r /run/credentials/busy-peasy.service/data-key; then exit 1; fi

@@ -135,6 +135,7 @@ describe('Windows Google login', () => {
     vi.mocked(exchange).mockResolvedValue(grant)
     const request = await start(via)
     expect(await (await fetch(request.link!)).text()).toContain('on Laptop')
+    expect(request.link?.endsWith(request.requestId), 'Windows request ID cannot open the browser').toBe(false)
     await expect(login.call('getSignIn', 'B', { requestId: request.requestId })).rejects.toThrow(
       'request_not_found'
     )
@@ -206,6 +207,7 @@ describe('Windows Google login', () => {
           })
         )
       const request = await start(via)
+      expect(request.requestId === requestId, 'keep the Windows relay ID private').toBe(false)
       await vi.waitFor(async () => expect((await poll(request)).status).toBe('done'), {
         timeout: 4500
       })

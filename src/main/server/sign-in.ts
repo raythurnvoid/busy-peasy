@@ -1,7 +1,8 @@
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { begin, exchange, renew, type Config, type Google } from './google'
-import { target } from './browser-login'
+import { getAccount } from '../db/accounts'
+import { target, type BrowserLogin } from './browser-login'
 import type { Links } from './links'
 import { Failure, randomToken, requireValid, type Grant, type Store } from './store'
 
@@ -13,6 +14,8 @@ interface Request {
   status: 'waiting' | 'open' | 'done' | 'failed' | 'cancelled' | 'expired'
   expiresAt: number
   error?: string
+  ssh?: boolean
+  direct?: BrowserLogin
   attempt?: {
     device: string
     tab: string
@@ -35,6 +38,7 @@ const stale = (): Failure => new Failure(409, 'stale_request')
 
 export class SignIns {
   private requests = new Map<string, Request>()
+  terminal?: { login: BrowserLogin; owner?: string }
   constructor(
     private store: Store,
     private google: Google,
@@ -43,6 +47,8 @@ export class SignIns {
   ) {}
 
   private end(r: Request, status: Request['status'], error?: string): void {
+    r.direct?.end(status === 'expired' ? 'expired' : 'cancelled')
+    r.direct = undefined
     r.status = status
     r.error = error
     r.attempt?.server.close()
@@ -53,7 +59,10 @@ export class SignIns {
 
   sweep(): void {
     this.links?.sweep()
+    if (this.terminal && this.terminal.owner !== this.store.policy.owner)
+      this.terminal.login.end('cancelled')
     for (const r of this.requests.values()) {
+      if (r.direct && !r.direct.active) this.finish(r, r.direct)
       if (Date.now() >= r.expiresAt) {
         if (active(r)) this.end(r, 'expired')
         else this.requests.delete(r.requestId)
@@ -78,7 +87,8 @@ export class SignIns {
       status,
       expiresAt,
       error,
-      link: this.config.origin + '/'
+      ...(r.ssh ? { via: 'ssh' } : { link: this.config.origin + '/' }),
+      sync: status === 'done' && accountId ? getAccount(this.store.db, accountId)?.status : undefined
     }
   }
 
@@ -92,7 +102,7 @@ export class SignIns {
     ]
   }
 
-  private create(caller: string, body: Body): Request {
+  private create(caller: string, body: Body, ssh = false): Request {
     requireValid(
       Object.keys(body).length === 1 && (body.provider === 'google' || 'accountId' in body)
     )
@@ -100,7 +110,7 @@ export class SignIns {
     if (accountId !== undefined) this.store.grant(accountId)
     for (const r of this.requests.values()) {
       if (active(r) && r.caller === caller) {
-        if (r.accountId === accountId) return r
+        if (r.accountId === accountId && !!r.ssh === ssh) return r
         throw new Failure(409, 'sign_in_busy')
       }
     }
@@ -113,6 +123,7 @@ export class SignIns {
     const r: Request = {
       requestId: randomToken(),
       caller,
+      ssh,
       accountId,
       status: 'waiting',
       expiresAt: Date.now() + 30 * minute
@@ -121,10 +132,35 @@ export class SignIns {
     return r
   }
 
+  claim(requestId: string): Request {
+    this.sweep()
+    const r = this.requests.get(requestId)
+    if (!r?.ssh || r.status !== 'waiting' ||
+        !this.store.policy.clients.some((c) => c.id === r.caller && c.level === 'read'))
+      throw stale()
+    return r
+  }
+
+  finish(r: Request, login: BrowserLogin): void {
+    if (r.direct !== login) return
+    if (r.status === 'waiting') {
+      // The command failed before handing the link to the owner. Allow a retry.
+      r.direct = undefined
+      return
+    }
+    if (login.savedId) r.accountId = login.savedId
+    this.end(r, login.status, login.error)
+  }
+
   async agent(caller: string, method: string, body: Body): Promise<object> {
     this.sweep()
     if (method === 'addAccount') requireValid(body.provider === 'google')
     if (method === 'startSignIn' || method === 'addAccount') {
+      if (body.via === 'ssh') {
+        if (!this.config.clientId) throw new Failure(409, 'google_not_configured')
+        const { accountId } = target(body)
+        return this.view(this.create(caller, accountId ? { accountId } : { provider: 'google' }, true))
+      }
       if ('via' in body) {
         if (!this.links) throw new Failure(409, 'route_unavailable')
         return (await this.links.start(caller, target(body))).view()
@@ -138,7 +174,7 @@ export class SignIns {
     const r = this.requests.get(body.requestId)
     if (!r || r.caller !== caller) throw new Failure(404, 'request_not_found')
     if (method === 'cancelSignIn') {
-      if (r.status !== 'waiting') throw stale()
+      if (r.status !== 'waiting' && !r.direct) throw stale()
       this.end(r, 'cancelled')
     }
     return this.view(r)
@@ -232,7 +268,7 @@ export class SignIns {
         throw new Failure(409, 'sign_in_busy')
       const r =
         'requestId' in body ? this.requests.get(String(body.requestId)) : this.create(device, body)
-      if (!r || r.status !== 'waiting') throw stale()
+      if (!r || r.ssh || r.status !== 'waiting') throw stale()
       return this.open(r, device)
     }
     const r = this.requests.get(String(body.requestId))
@@ -290,6 +326,7 @@ export class SignIns {
   }
 
   removed(id: number): void {
+    this.terminal?.login.end('cancelled')
     this.links?.sweep(id)
     for (const r of this.requests.values())
       if (r.accountId === id && active(r)) this.end(r, 'cancelled')

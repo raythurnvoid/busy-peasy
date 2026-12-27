@@ -76,7 +76,7 @@ globalThis.fetch = async (input, init) => {
     if (web && init.redirect !== 'manual') throw new TypeError('Expected manual Web token redirects')
     if (
       params.get('client_secret') !== (web ? 'mock-web-secret' : 'mock-client-secret') ||
-      (!web && params.get('client_id') !== process.env.GOOGLE_CLIENT_ID)
+      (!web && params.get('client_id') !== (process.env.GOOGLE_CLIENT_ID ?? 'mock-native.apps.googleusercontent.com'))
     )
       return reply({}, 400)
     if (params.has('code')) {

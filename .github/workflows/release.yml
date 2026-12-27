@@ -105,6 +105,10 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm typecheck:node
       - run: pnpm build:server
+        env:
+          REQUIRE_DESKTOP_CLIENT: '1'
+          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_ID }}
+          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_SECRET }}
       - run: pnpm package:server
       - name: Install, check access, restart and upgrade on a disposable runner
         run: bash scripts/server/check-install.sh

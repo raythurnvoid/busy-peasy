@@ -2,9 +2,9 @@
 
 The server runs without a desktop. It syncs Google calendars at startup and every two minutes.
 Agents use local MCP. Scripts can use HTTP over a Unix socket, a file only approved Linux users can open.
-To approve a client or use the original sign-in, open a browser on the Linux PC itself. You can use its remote desktop.
-Close the browser or log out after setup. The service keeps running.
-For optional Google sign-in from another PC, see [Google login](google-login.md). Client approval stays here.
+For [Google sign-in](google-login.md), use a private admin terminal and your laptop browser.
+You need no agent or server desktop for this. Approving a new reader still uses the paired browser
+on the server. You can close it after setup. The service keeps running.
 The server has no event changes, Microsoft 365, scheduling tools, reminders or screen controls.
 
 **Before deployment** check the host, separate Linux logins and Google client. Local tests use fake
@@ -12,7 +12,9 @@ Google data. Only a real sign-in can confirm company policy, consent and renewal
 
 ## Prepare the host
 
-1. Use an amd64 Debian-family host with systemd 250 or later and a normal desktop browser.
+1. Use an amd64 Debian-family host with systemd 250 or later. For remote login, check SSH over Tailscale.
+   Use ordinary OpenSSH with local forwarding to Unix sockets. Keep `/run` root-owned and
+   writable only by root. The default service directory under it must share its file system.
    Check `uname -m`, `systemctl --version`, `systemd-creds has-tpm2` and `ss -ltn 'sport = :718'`.
    Port 718 must be free. `cat /proc/sys/net/ipv4/ip_unprivileged_port_start` must give a number
    above 718. The system socket reserves `127.0.0.1:718` for the owner page. Never forward it.
@@ -23,13 +25,10 @@ Google data. Only a real sign-in can confirm company policy, consent and renewal
    browser, admin terminal or service can approve itself. Stop if it shares your login, can control containers,
    bind privileged ports or run admin commands. Keep browser debugging off. Use a separate admin desktop
    with no shared session, profile or clipboard with the agents. Read only still permits disclosure of meetings.
-3. Pick one setup with the operator. Neither requires a personal Google project.
-   - **Private links** use Tailscale and the [Busy Peasy site](google-site.md). The server needs no
-     Desktop credentials. The owner's browser on the server starts the link. The laptop signs in.
-   - **Native login** on the server or over SSH uses a [Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app)
-     client supplied by the operator. The package does not include that client. Keep existing settings
-     on upgrades. The client uses a temporary `http://127.0.0.1:<port>/callback`. It renews directly
-     with Google. The operator can enable private links too.
+3. Signed releases with `/opt/busy-peasy/login.mjs` include the publisher's Google
+   [Desktop client](https://developers.google.com/identity/protocols/oauth2/native-app).
+   No Google project, developer settings or shared login site are needed. Keep existing credentials,
+   client ID, service settings and key on upgrade. The database depends on them.
 4. Ask for `openid email` and only the two Google [Calendar read scopes](https://developers.google.com/workspace/calendar/api/auth)
    `https://www.googleapis.com/auth/calendar.events.readonly` and
    `https://www.googleapis.com/auth/calendar.calendarlist.readonly`. Check publishing and verification.
@@ -65,6 +64,8 @@ and leaves credentials and state for the owner. Never restore an older approval 
 ## First setup only
 
 Use a private admin terminal. Never replace keys on a configured server.
+Keep the system host key on persistent storage. Without a TPM, the default setup can
+fail if `/var/lib/systemd` is a temporary memory file system.
 [systemd credentials](https://www.freedesktop.org/software/systemd/man/latest/systemd-creds.html)
 protect files at rest. A backup with the host secret may also unlock them. Keep credentials, private
 settings and calendar data out of ordinary backups.
@@ -76,22 +77,19 @@ cd /etc/busy-peasy
 test ! -e /var/lib/busy-peasy/calendar.db
 test ! -e data-key.cred
 test ! -e env
+test ! -e google-client-secret.cred
+test ! -e login.cred
+test ! -e /etc/systemd/system/busy-peasy.service.d
+zone=$(timedatectl show -p Timezone --value)
+test -n "$zone" && test -f "/usr/share/zoneinfo/$zone" || exit 1
 head -c 32 /dev/urandom | systemd-creds encrypt --name=data-key - data-key.cred
-echo TZ=Europe/London > env
+printf 'TZ=%s\n' "$zone" > env
+install -Dm644 /opt/busy-peasy/native.conf /etc/systemd/system/busy-peasy.service.d/native.conf
 ADMIN
 ```
 
-Set your own time zone in root-only `/etc/busy-peasy/env`. Choose the settings before starting.
-
-- **Private only**. Keep just `TZ`. Create the [login credential and install the private service settings](google-login.md#linux-credential).
-- **Native**. Have the operator add `GOOGLE_CLIENT_ID` to the same file. Supply the matching Desktop
-  secret value alone in a temporary root-only file on `/run`. Run
-  `sudo systemd-creds encrypt --name=google-client-secret /run/google-client-secret /etc/busy-peasy/google-client-secret.cred`.
-  Remove that input after successful encryption. Never put secrets in command arguments, chat or
-  history. Native logins on the paired page work with these settings. CLI links, including local and
-  SSH, also need the [login credential](google-login.md#linux-credential) and a selected owner.
-  When adding native support later, replace the private-only override with the one-line login entry
-  under `[Service]`. Keep the data key and database. After enabling a Desktop client keep that ID stable.
+This uses the server time zone. If you want another, set e.g. `TZ=Europe/London` in
+`/etc/busy-peasy/env` before starting. Keep that file readable only by root.
 
 ```bash
 sudo systemctl daemon-reload
@@ -99,12 +97,14 @@ sudo systemctl enable --now busy-peasy.service
 systemctl is-active busy-peasy.service busy-peasy.socket
 ```
 
-For private links finish the [Tailscale checks](google-login.md#private-https-on-the-server).
-Ensure an unpaired browser requires a code. If startup failed, stop here.
+If startup failed, stop here. Otherwise [add or reconnect Google](google-login.md) from your laptop.
+For a server with no readers, that completes setup.
 Only if you want an agent, use `sudo usermod -aG busy-peasy-agents approved-linux-login` and start
 a fresh login session. Each new client still needs separate approval.
 
 ## Pair and sign in
+
+These steps are optional for Google sign-in. Use them to approve agents or manage the server.
 
 1. Log into the Linux desktop yourself, including any remote desktop security check. Type
    `http://127.0.0.1:718/` there and bookmark it. Avoid links from agents. In a private admin terminal run
@@ -112,8 +112,7 @@ a fresh login session. Each new client still needs separate approval.
    Enter it only on the saved page. It works once for ten minutes. Requesting another code cancels the first.
    A tab key lasts 12 hours. Remember a private browser for up to 30 days only on a trusted desktop.
    Use **Pair another browser** or **Unpair** on the page.
-2. With private access, follow [sign in from a laptop](google-login.md#from-a-paired-linux-owner-page).
-   No agent approval is needed. The remaining steps here describe the native setup.
+2. To sign in on the server desktop instead, use the local controls.
    - To add Google first, choose **Add Google account**. You can approve your first MCP client after saving.
    - To set up MCP first, follow [MCP on the server](#mcp-on-the-server). After approval, `listEvents` warns
      `no-accounts`. The client can call `startSignIn` with `{"provider":"google"}`.
@@ -197,15 +196,16 @@ bp_request() {
 }
 bp_request listAccounts '{}'
 bp_request listEvents '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}'
-reply=$(bp_request startSignIn '{"provider":"google"}')
+reply=$(bp_request startSignIn '{"via":"ssh","provider":"google"}')
 printf '%s\n' "$reply" | jq .result
 query=$(printf '%s\n' "$reply" | jq -ce '.result | {requestId}')
 bp_request getSignIn "$query"
 ```
 
-Use the dates you need. For reconnect send `{"accountId":2}` with the actual account ID instead.
+Use the dates you need. For reconnect send `{"via":"ssh","accountId":2}` with the real ID.
+Give the owner only the request ID for the [private terminal](google-login.md).
 Poll `getSignIn` every five seconds until `done`, `failed`, `cancelled` or `expired`. Only the requesting
-agent sees it. `cancelSignIn` takes the same ID while waiting. After Continue the owner can cancel.
+agent can poll it. `cancelSignIn` takes the same ID while waiting or during SSH sign-in.
 Completed results expire after 30 minutes or earlier if the 256 request slots fill up.
 After `request_not_found` check the account and sync status before asking again.
 `addAccount` accepts the same provider as `startSignIn`. Without `via`, the link opens on the Linux desktop only.
@@ -251,6 +251,8 @@ environment with `LINUX_SIGNING_KEY` (Ed25519 PEM). Distribute the public key se
 can publish even if the Linux checks fail. Linux publication waits for both jobs. To check both builds
 without publishing, run the Release workflow manually with **Publish** off.
 
-Before enabling real accounts, test denied access and the exact callback in the Linux desktop browser
-with an approved test registration. Check add, rejection of a different account, reconnect, offline recovery,
+The Linux release build requires the same `MAIN_VITE_GOOGLE_CLIENT_ID` and
+`MAIN_VITE_GOOGLE_CLIENT_SECRET` public Desktop inputs as Windows. Keep Web credentials
+and signing keys out of the package. Test denied access and the exact callback over SSH in the
+laptop browser. Check add, rejection of a different account, reconnect, offline recovery,
 boot, two renewals and a known event. Keep passwords and all codes out of reports and logs.
