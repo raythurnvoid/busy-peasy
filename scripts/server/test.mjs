@@ -1294,8 +1294,15 @@ async function test() {
   await submit({ ...finish, tab: 'wrong' }, 409)
   await submit({ ...finish, state: 'wrong' }, 409)
   assert.deepEqual((await agent('listAccounts')).result, [], 'the wrong tab cannot save')
+  control({ stall: 'one', delayGrant: true })
+  const exchanges = () => read('d/actions').split('delayed-grant').length - 1
+  const beforeExchange = exchanges()
+  const saving = submit(finish)
+  await waitFor(() => exchanges() > beforeExchange, 'the first exchange')
+  await submit(finish, 409)
+  const saved = await saving
+  assert.equal(exchanges(), beforeExchange + 1, 'two clicks exchange the Google code only once')
   control({ stall: 'one' })
-  const saved = await submit(finish)
   assert.equal(saved.status, 'done', 'the paired page saves after one Google sign-in')
   await submit(finish, 409)
   assert.equal((await get()).accountId, saved.accountId)

@@ -87,7 +87,10 @@ globalThis.fetch = async (input, init) => {
         return reply({ error: 'invalid_grant' }, 400)
       }
       if (params.get('redirect_uri') !== code.redirect) return reply({}, 400)
-      if (mode.delayGrant) await sleep(350)
+      if (mode.delayGrant) {
+        log('delayed-grant')
+        await sleep(350)
+      }
       return grant(params.get('code'), params.get('code_verifier'))
     }
     const refresh = params.get('refresh_token')
