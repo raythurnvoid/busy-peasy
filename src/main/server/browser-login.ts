@@ -219,14 +219,19 @@ export class BrowserLogin {
   }
 
   // The pasted address, or the callback of a browser on this computer. The first one wins.
-  async reply(args: URLSearchParams): Promise<void> {
+  async reply(args: URLSearchParams, redirect?: string): Promise<void> {
     this.check()
     const a = this.attempt
     if (!a) throw new Failure(409, 'busy_address')
-    if (args.get('state') !== a.oauth.state) throw new Failure(400, 'old_address')
+    const code = args.get('code')
+    if (
+      args.getAll('state').length !== 1 || !args.get('state') ||
+      args.getAll('code').length + args.getAll('error').length !== 1 || !(code || args.get('error'))
+    ) throw new Failure(400, 'cut_address')
+    if (args.get('state') !== a.oauth.state || (redirect && redirect !== a.oauth.redirect))
+      throw new Failure(400, 'old_address')
     this.attempt = undefined
     try {
-      const code = args.get('code')
       if (!code) throw new Failure(409, 'consent_failed')
       const grant = await exchange(this.client, code, a.oauth).catch((error) => {
         // A cut-off code. The whole address can still follow.
@@ -353,13 +358,7 @@ export class BrowserLogin {
     }
     const a = this.attempt
     requireValid(a && tab === a.tab && source === a.source && typeof reply === 'string')
-    const args = new URLSearchParams(reply)
-    requireValid(
-      args.getAll('state').length === 1 &&
-        args.get('state') === a.oauth.state &&
-        args.getAll('code').length + args.getAll('error').length === 1
-    )
-    await this.reply(args)
+    await this.reply(new URLSearchParams(reply))
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
   }
 

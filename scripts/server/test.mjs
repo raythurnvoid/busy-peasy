@@ -537,20 +537,29 @@ async function emailLogins() {
   // Wrong pastes. The sign-in stays open for the right one.
   const next = await start(two)
   const address = lastPage(next, 'two')
+  const cut = 'This address is not complete. Copy the whole address of the last page and try again.'
+  const stale = 'This address belongs to another link. Open the newest link, log in, copy the address of its last page and try again.'
   const wrong = [
     ['', 'Nothing was pasted. Copy the address of the last page and try again.'],
     [next, 'This is still a Google page. Finish the login there. The address of the last page starts with http://127.0.0.1. Copy that one and try again.'],
     ['I logged in', 'This is not the address of the last page. That one starts with http://127.0.0.1. Copy it and try again.'],
-    [address.split('&')[0], 'This address is not complete. Copy the whole address of the last page and try again.', ' Put it in single quotes.'],
-    [lastPage(old, 'two'), 'This address belongs to another link. Open the newest link, log in, copy the address of its last page and try again.'],
+    [address.split('&')[0], cut, ' Put it in single quotes.'],
+    [lastPage(old, 'two'), stale],
     [address.slice(0, address.indexOf('code=') + 30), 'Google did not accept this address. Check that you copied all of it from the last page and try again.']
   ]
   for (const [paste, text, more = ''] of wrong) await fails([two, paste], text + more + '\n', 'wrong paste')
+  for (const suffix of ['&error=access_denied', '&code=second', '&state=second'])
+    await fails([two, address + suffix], cut + ' Put it in single quotes.\n', 'ambiguous reply')
+  await fails([two, address.replace('/callback', '/other')], stale + '\n', 'wrong callback')
+  await fails([two, address.replace('state=', 'state=wrong')], stale + '\n', 'wrong state')
   const spoiled = ' "' + address.slice(7).replace(/(.{90})/g, '$1 \n') + '"\n'
   await connected(two, spoiled, 'quotes, spaces, line breaks and no http://')
 
   // A browser on this computer needs no paste.
   const local = await start(two)
+  const partial = lastPage(local, 'two').split('&')[0]
+  for (const suffix of ['', '&code=', '&error='])
+    assert.ok((await (await fetch(partial + suffix)).text()).includes(cut), 'an incomplete local reply keeps the login open')
   const reply = await fetch(lastPage(local, 'two'))
   assert.match(await reply.text(), /<h1>Calendar saved<\/h1>/, 'the callback finishes the sign-in')
   await fails([two, lastPage(local, 'two')], 'This address was already used, and the account is saved. An address works only once.\n', 'the first reply wins')
@@ -560,6 +569,10 @@ async function emailLogins() {
   google({ failEvents: true })
   await fails([two, lastPage(await start(two), 'two')],
     'Connected two@example.com. The first sync failed. The account is saved, and the server tries again every two minutes.\n', 'no false sync')
+  google({ unauthorized: true })
+  await fails([two, lastPage(await start(two), 'two')],
+    'Connected two@example.com. The account is saved. Google refused calendar access. Sign in again.' + again(two), 'a rejected sync needs another login')
+  assert.match(await accounts(), /two@example\.com needs-sign-in/)
   google()
 
   // As a person runs it, in a real terminal. The prompt waits for the paste.
@@ -619,6 +632,11 @@ async function emailLogins() {
   google({ offset: 21 * 60_000 })
   await dashboard()
   await fails([one, pending], 'No sign-in is open for one@example.com.' + again(one), 'old login results are forgotten')
+  google({ stall: 'one' })
+  const syncing = login(one, lastPage(await start(one), 'one'))
+  await waitFor(() => read('mail/actions').includes('stall'), 'first sync started')
+  await dashboard('/accounts/remove', { id: 1 })
+  assert.deepEqual(await syncing, { code: 1, text: 'Connected one@example.com. The account was removed during sync.\n' })
   google()
   pairKey = undefined
 
@@ -634,7 +652,9 @@ async function emailLogins() {
   chmodSync(path('r/login.sock'), 0o600)
 
   await stop()
-  await fails([one], 'Busy Peasy is not running on this server. Start it with: sudo systemctl start busy-peasy\n')
+  await fails([one], 'Busy Peasy is not running on this server.\n' +
+    'New install? Finish setup first: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#first-setup-only\n' +
+    'Already set up? Run: sudo systemctl start busy-peasy\n', 'setup on a new server')
   env.STATE_DIRECTORY = saved
   console.log('PASS login with an email: two commands, a terminal paste, a local browser, reconnect, every refusal and wrong paste')
 }

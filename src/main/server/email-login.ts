@@ -9,16 +9,13 @@ import type { SignIns } from './sign-in'
 import { explain, Failure, type Store } from './store'
 
 // The address of the last page. A chat can add quotes, spaces and line breaks to it.
-function lastPage(text: string): URLSearchParams {
+function paste(login: BrowserLogin, text: string): Promise<void> {
   const clean = text.replace(/[\s"'`<>“”‘’]/g, '')
   if (!clean) throw new Failure(400, 'empty_address')
   const url = URL.parse(/^https?:/i.test(clean) ? clean : 'http://' + clean)
   if (url && /(^|\.)google\.[a-z.]+$/.test(url.hostname)) throw new Failure(400, 'google_address')
   if (url?.hostname !== '127.0.0.1') throw new Failure(400, 'other_address')
-  const args = url.searchParams
-  if (!args.get('state') || !(args.get('code') || args.get('error')))
-    throw new Failure(400, 'cut_address')
-  return args
+  return login.reply(url.searchParams, url.origin + url.pathname)
 }
 
 // Serves `busy-peasy login EMAIL [ADDRESS]`. Without an address it makes a new link. The sign-in stays
@@ -45,9 +42,13 @@ export async function emailLogin(
     say('Connected ' + email + '.')
     const status = (): string | undefined => getAccount(store.db, login.savedId!)?.status
     for (let i = 0; status() === 'syncing' && i < 240; i++) await sleep(250)
-    if (status() === 'ok') return say(' Calendar synced.\n', { code: 0 })
-    if (status() === 'syncing')
+    const result = status()
+    if (result === 'ok') return say(' Calendar synced.\n', { code: 0 })
+    if (result === 'syncing')
       return say(' The first sync is still running. It goes on by itself.\n', { code: 0 })
+    if (result === 'needs-sign-in')
+      return fail(' The account is saved. Google refused calendar access. Sign in again.', true)
+    if (!result) return fail(' The account was removed during sync.')
     fail(' The first sync failed. The account is saved, and the server tries again every two minutes.')
   }
 
@@ -59,7 +60,7 @@ export async function emailLogin(
       if (!last) return fail('No sign-in is open for ' + email + '.', true)
       if (last.savedId) throw new Failure(409, 'used_address')
       try {
-        await last.reply(lastPage(request.address))
+        await paste(last, request.address)
       } catch (error) {
         // The sign-in is still open after a wrong paste. A shell cuts an address without quotes.
         const { code, message } = error as Failure
@@ -89,7 +90,7 @@ export async function emailLogin(
     say(text + ' and paste it here:\n', { ask: true })
     input.on('line', async (line) => {
       try {
-        await login.reply(lastPage(line))
+        await paste(login, line)
       } catch (error) {
         if (login.active) say((error as Error).message + '\n', { ask: true })
       }

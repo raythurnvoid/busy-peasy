@@ -511,7 +511,12 @@ async function emailLogin(email, address) {
     await once(socket, 'connect')
   } catch (e) {
     if (e.code === 'EACCES') return withSudo(email, address === undefined ? [] : [address], terminal)
-    throw new Error('Busy Peasy is not running on this server. Start it with: sudo systemctl start busy-peasy', { cause: e })
+    throw new Error(
+      'Busy Peasy is not running on this server.\n' +
+      'New install? Finish setup first: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#first-setup-only\n' +
+      'Already set up? Run: sudo systemctl start busy-peasy',
+      { cause: e }
+    )
   }
   socket.on('error', () => socket.destroy())
   let input

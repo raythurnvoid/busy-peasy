@@ -2,6 +2,10 @@
 
 ## On the Linux server
 
+On a new server, [install the Linux package](linux-server.md#install-or-upgrade) and
+[finish the first setup](linux-server.md#first-setup-only) once. This creates the key that protects
+your calendars and starts Busy Peasy. Skip first setup on an upgrade.
+
 Run this on the server with the email of the Google account.
 
 ```text
@@ -56,8 +60,10 @@ After a wrong paste it does not. Then your link is still open and you only copy 
 | You logged in as (another email) | Nothing was saved. Use a new link and choose the right account at Google. |
 | Not every calendar box was ticked | Nothing was saved. Use a new link and tick them all. |
 | Access was not allowed at Google | You or your company refused the access. Nothing was saved. |
+| The first sync is still running | The account is saved. The server keeps syncing after the command ends. |
 | The first sync failed | The account is saved. The server tries again every two minutes. |
-| Busy Peasy is not running on this server | Start it with `sudo systemctl start busy-peasy`. |
+| Google refused calendar access | The account is saved. Run the login command again. The server cannot retry on its own. |
+| Busy Peasy is not running on this server | On a new server, [finish setup](linux-server.md#first-setup-only). On a configured server, run `sudo systemctl start busy-peasy`. |
 
 ## From your laptop over SSH
 
