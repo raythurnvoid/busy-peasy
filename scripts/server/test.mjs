@@ -394,22 +394,31 @@ async function terminalLogin() {
   const login = async (command, sub, email) => {
     const t = await privateTerminal(command)
     const b = await browser({ via: 'local', link: t.link }, hostname().slice(0, 48))
-    const { status } = await b.send(await b.consent(sub, email))
+    const { status, data } = await b.send(await b.consent(sub, email))
     await t.closed
     await assert.rejects(fetch(t.link))
-    return { status, text: t.text() }
+    return { status, message: data.message, text: t.text() }
   }
   // Nothing is typed. The first Add has an empty server, the second one a saved account.
   for (const [i, sub] of ['one', 'two'].entries()) {
     const { status, text } = await login('add  0', sub)
     assert.equal(status, 200, 'one Google sign-in saves the calendar')
-    assert.ok(text.endsWith('Saved account ' + (i + 1) + '. Checking first sync.\nSync complete.\n'))
+    const saved = 'Saved account ' + (i + 1) + ', ' + sub + '@example.com. Checking first sync.\nSync complete.\n'
+    assert.ok(text.endsWith(saved), 'the terminal shows which account it saved')
+  }
+  for (const [sub, code, reason] of [
+    ['one', 'already_connected', /^This Google account is already saved\./],
+    [null, 'consent_failed', /^Access was not allowed at Google\./]
+  ]) {
+    const { message, text } = await login('add  0', sub)
+    assert.match(message, reason, 'the page says what went wrong')
+    assert.ok(text.endsWith('Stopped: ' + code + '. ' + message + '\n'), 'the terminal says what went wrong')
   }
   const before = secret(1)
   for (const [sub, email] of reconnects('one')) {
     const { status, text } = await login('reconnect 1 0', sub, email)
     assert.equal(status, email ? 409 : 200, 'terminal reconnect needs the same Google account')
-    assert.ok(text.includes(email ? 'Stopped: wrong_account' : 'Saved account 1.'))
+    assert.ok(text.includes(email ? 'Stopped: wrong_account' : 'Saved account 1,'))
     if (email) assert.equal(secret(1), before)
   }
   service.kill('SIGHUP')
@@ -575,7 +584,8 @@ async function links(agent, rpc) {
     assert.match((await lines.next()).value, /login\.mjs request over SSH/, 'Linux CLI defaults to SSH')
     const requestId = first.split(' ').at(-1)
     t = await terminalRequest({ requestId })
-    assert.equal((await lines.next()).value, 'Open this link in your browser to add a Google account:')
+    assert.equal((await lines.next()).value,
+      'Open this link on the computer that runs the ssh command to add a Google account:')
     assert.equal((await lines.next()).value, t.link, 'the CLI prints the SSH link when it is ready')
     b = await browser({ via: 'ssh', link: t.link }, hostname().slice(0, 48))
     assert.equal((await b.send(await b.consent('terminal'))).status, 200)
@@ -618,7 +628,9 @@ async function links(agent, rpc) {
       const reply = await b.send(await b.consent(identity, email))
       if (email) {
         assert.equal(reply.status, 409, via + ' reconnect needs the same Google account')
-        assert.equal((await get(r)).error, 'wrong_account')
+        const failed = await get(r)
+        assert.equal(failed.error, 'wrong_account')
+        assert.match(failed.message, /^This is not the Google account/, 'the client gets the reason')
         assert.equal(secret(accountId), before)
       } else {
         assert.equal(reply.status, 200)

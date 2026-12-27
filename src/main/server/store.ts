@@ -10,11 +10,39 @@ export function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
+const ended = 'This sign-in has ended. Links last ten minutes. Start again for a new one.'
+const unclear = 'Google did not finish the sign-in. Nothing changed. Start again.'
+// What a person reads next to the code of a failed sign-in.
+const texts: Record<string, string | undefined> = {
+  already_connected:
+    'This Google account is already saved. Nothing changed. To sign in to it again, use reconnect with its number.',
+  consent_failed: 'Access was not allowed at Google. Nothing changed. Start again.',
+  wrong_permissions:
+    'Not every calendar box was ticked at Google. Nothing changed. Start again and tick them all.',
+  wrong_account:
+    'This is not the Google account you want to reconnect. Nothing changed. Start again and choose that account.',
+  account_not_found: 'No saved Google account has this number.',
+  sign_in_busy: 'Another sign-in is still open. Finish it, or stop it and wait 15 seconds.',
+  sync_failed: 'The account is saved, but the first sync failed. The server tries again every two minutes.',
+  sync_pending: 'The account is saved. The first sync is still running.',
+  stale_request: ended,
+  expired: ended,
+  cancelled: ended,
+  provider_error: unclear,
+  missing_grant: unclear,
+  identity_failed: unclear,
+  verification_failed: unclear
+}
+
+export function explain(code: string): string | undefined {
+  return texts[code]
+}
+
 export class Failure extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
-    message = code
+    message = explain(code) ?? code
   ) {
     super(message)
   }

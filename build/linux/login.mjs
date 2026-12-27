@@ -13,14 +13,15 @@ if (args.length || (port !== undefined && (!/^\d{5}$/.test(port) || +port < 4915
       !/^[0-9a-f]{32}$/.test(attempt))) ||
     !(['add', 'request'].includes(action) || (action === 'status' && !port) ||
       (action === 'reconnect' && /^[1-9]\d*$/.test(value)))) {
-  console.error('Use status, add, reconnect ID or request. For SSH append a high port and a fresh 32-digit hex ID.')
+  console.error('Use status, add, reconnect ID or request. For a browser on another computer, use the SSH command from\n' +
+    'https://github.com/raythurnvoid/busy-peasy/blob/main/docs/google-login.md')
   process.exit(1)
 }
 
 process.exitCode = 1
 const socket = createConnection('/run/busy-peasy/login.sock')
 socket.on('connect', () => socket.write([action, value, port || 0].join(' ') + '\n'))
-socket.on('error', () => console.error('Check sudo access and the Busy Peasy service.'))
+socket.on('error', () => console.error('Cannot reach Busy Peasy. Use sudo and check that busy-peasy.service is running.'))
 
 // Without a terminal, a lost SSH connection sends no signal. Only a failed write shows it.
 process.stdout.on('error', () => process.exit(1))
@@ -70,6 +71,6 @@ try {
     if (line === 'Sync complete.' || line === 'End of accounts.') process.exitCode = 0
   }
 } catch {
-  console.error('Unable to prepare private sign-in. Check the service and retry with a new SSH command.')
+  if (!socket.errored) console.error('Cannot prepare the link. Start again with a new port and attempt ID.')
   socket.destroy()
 }

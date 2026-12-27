@@ -2,7 +2,7 @@
 
 The server runs without a desktop. It syncs Google calendars at startup and every two minutes.
 Agents use local MCP. Scripts can use HTTP over a Unix socket, a file only approved Linux users can open.
-For [Google sign-in](google-login.md), use a private admin terminal and your laptop browser.
+For [Google sign-in](google-login.md), run one SSH command on your laptop and open the link it prints.
 You need no agent or server desktop for this. Approving a new reader still uses the paired browser
 on the server. You can close it after setup. The service keeps running.
 The server has no event changes, Microsoft 365, scheduling tools, reminders or screen controls.
@@ -211,7 +211,7 @@ Completed results expire after 30 minutes or earlier if the 256 request slots fi
 After `request_not_found` check the account and sync status before asking again.
 `addAccount` accepts the same provider as `startSignIn`. Without `via`, the link opens on the Linux desktop only.
 Use your own bookmark there. Opening that address on a laptop would contact the laptop.
-Never send codes, provider URLs or keys through chat.
+Never send Google codes, callback addresses or keys through chat.
 
 ## Read the results
 

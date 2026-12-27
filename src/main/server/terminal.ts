@@ -8,7 +8,7 @@ import { getAccount, listAccounts } from '../db/accounts'
 import { BrowserLogin } from './browser-login'
 import type { Config, Google } from './google'
 import type { SignIns } from './sign-in'
-import { Failure, randomToken, requireValid, type Store } from './store'
+import { explain, Failure, randomToken, requireValid, type Store } from './store'
 
 // Only the service and the local administrator can open this Unix socket.
 export async function terminal(
@@ -78,7 +78,7 @@ export async function terminal(
         signs.claim(request.requestId)
         request.status = 'open'
       }
-      line('Open this link ' + (port ? 'in your browser:' : 'on this computer:'))
+      line('Open this link on ' + (port ? 'the computer that runs this ssh command:' : 'this computer:'))
       line(login.view().link!)
       while (login.active) {
         await sleep(250, undefined, { signal: login.finished.signal }).catch(() => {})
@@ -90,7 +90,7 @@ export async function terminal(
       if (request) signs.finish(request, login)
     }
     if (!login.savedId) throw new Failure(409, login.error ?? login.status)
-    line('Saved account ' + login.savedId + '. Checking first sync.')
+    line('Saved account ' + login.savedId + ', ' + store.grant(login.savedId).email + '. Checking first sync.')
     const deadline = Date.now() + 150_000
     while (!signal.aborted && Date.now() < deadline) {
       const status = getAccount(store.db, login.savedId)?.status
@@ -103,7 +103,8 @@ export async function terminal(
     }
     throw new Failure(409, 'sync_pending')
   } catch (error) {
-    if (!socket.destroyed) line('Stopped: ' + (error instanceof Failure ? error.code : 'disconnected'))
+    const code = error instanceof Failure ? error.code : 'disconnected'
+    if (!socket.destroyed) line('Stopped: ' + code + '. ' + (explain(code) ?? 'Start again.'))
   } finally {
     input.close()
     socket.end()

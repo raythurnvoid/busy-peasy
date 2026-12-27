@@ -48,7 +48,8 @@ const methods = {
   getSettings: method('Read calendar settings.'),
   syncNow: method('Request a sync. Check listAccounts for completion.'),
   startSignIn: method(
-    'Add Google (provider) or reconnect (accountId). Use via ssh, then run login.mjs request over SSH from the laptop with the request ID. Poll getSignIn for the link.',
+    'Add Google (provider) or reconnect (accountId). Use via ssh, then run login.mjs request over SSH from the laptop with the request ID. Poll getSignIn for the link. ' +
+      'Command: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/google-login.md',
     { provider: { ...provider, optional: true }, accountId: { ...accountId, optional: true }, via }
   ),
   addAccount: method('Add Google, the same as startSignIn.', { provider, via }),

@@ -2,54 +2,64 @@
 
 ## From your laptop over SSH
 
-Use a [signed Linux package](linux-server.md#install-or-upgrade) that includes `login.mjs`.
-Version 0.5.19 and older need an upgrade. Your laptop needs a browser and ordinary OpenSSH.
-Busy Peasy runs only on the server. No website, Google project or calendar reader setup is needed.
-Google may still ask for consent or a second factor. Company policy may block access.
-Personal sign-in and the publisher's outstanding Google brand and Calendar checks are separate.
+One command on your laptop gives you a link. Open it, sign in with Google once, and the server
+saves the calendar. You can run the command yourself or let an agent on the laptop run it.
 
-1. Use your trusted laptop and your own private terminal. Check the server in Tailscale first.
-   Replace `admin@calendar-box` below with your known Linux login and Tailscale name with
-   an **already verified SSH host key**. Use only your own saved instructions. Never take
-   commands or addresses from a message, event or sign-in link.
-   `-F none` ignores SSH profiles, including aliases and saved forwarding rules. Use the real
-   Tailscale host. If your trusted profile needs them, supply its port with `-p`, identity with
-   `-i` and `-o IdentitiesOnly=yes`, and the existing pin with `-o HostKeyAlias=...` and
-   `-o UserKnownHostsFile=...`. Keep strict checking on. Stop if the key does not match.
-2. In PowerShell, run all three lines together once per attempt. SSH connects the temporary
-   laptop port to a new private socket for this sign-in on Linux. Google returns to
-   the same laptop port. Never forward port 718 or the agent API.
-   Keep the terminal open. Enter any sudo password only there.
+You need:
+
+- A Busy Peasy version after 0.5.19 on the server. [Upgrade](linux-server.md#install-or-upgrade) an older one first.
+- A laptop that already connects to this server with `ssh`, and a login that can use `sudo` there.
+- A browser on that same laptop.
+
+In PowerShell run these three lines together. Replace `admin@calendar-box` with the name you
+already use after `ssh` for this server. The rest stays as it is.
 
 ```powershell
 $p = Get-Random -Minimum 49152 -Maximum 65536
 $attempt = [guid]::NewGuid().ToString('N')
-ssh.exe -F none -t -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "127.0.0.1:${p}:/run/busy-peasy-google-$attempt.sock" admin@calendar-box sudo /opt/busy-peasy/login.mjs add $p $attempt
+ssh.exe -t -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "127.0.0.1:${p}:/run/busy-peasy-google-$attempt.sock" admin@calendar-box sudo /opt/busy-peasy/login.mjs add $p $attempt
 ```
 
-   For reconnect replace `add` with `reconnect 2` using the original account number.
-   For a client request, use `request`. At the **Request ID** prompt enter only the
-   64 lowercase hex characters. Check the client ID against the approved client. A request never approves a reader.
-   Using `add` or `reconnect` instead starts a separate sign-in and leaves the client waiting.
-   To use a browser on the server itself run `sudo /opt/busy-peasy/login.mjs add` there
-   without SSH or a port. The same reconnect and request options work locally.
-   An agent on your laptop can run the command too. It leaves out `-t`, uses `sudo -n` and reads the
-   link from the output. This needs a sudo rule without a password for `login.mjs`. For `request`
-   it sends the ID as one line of input.
-3. Open the printed `127.0.0.1` link in your laptop browser. It needs the open SSH command.
-   Check the action and server name on the page and click **Sign in with Google**.
-4. Choose the Google account for this calendar. For reconnect choose the original account.
-   Complete consent and security checks at Google. The server then saves the account.
-   All previously approved readers can read it.
-5. Wait for **Saved account** and **Sync complete**. Keep the account number for reconnect.
-   The tunnel closes. The service renews and syncs on its own. If a port is busy, rerun with
-   a new port and attempt ID. If the browser cannot connect and SSH reports
-   `open failed` or `administratively prohibited`, press Ctrl+C. Ask your administrator to check
-   [AllowStreamLocalForwarding](https://man.openbsd.org/sshd_config#AllowStreamLocalForwarding)
-   and your SSH key restrictions. Do not switch to a server TCP port.
-   Ctrl+C cancels unfinished work. Links expire after ten minutes.
-   After a disconnect wait ten seconds, then check IDs and status before trying again.
-   In the server terminal use `sudo /opt/busy-peasy/login.mjs status`. A saved account stays saved if sync fails.
+1. Open the printed link on this laptop. Keep the command running.
+2. Click **Sign in with Google**. Choose the Google account and tick every calendar box.
+   Google may first say that it has not verified this app. Its check of Busy Peasy is not finished.
+   If you started this sign-in, choose **Advanced** and go on. A company account may be blocked by its administrator.
+3. Wait for `Saved account` and `Sync complete.` The command then ends.
+
+The server now syncs this calendar on its own. All approved readers on the server can read it.
+
+To sign in again to a saved account, replace `add` with `reconnect 2`, using its number. This lists the numbers:
+`ssh.exe -t admin@calendar-box sudo /opt/busy-peasy/login.mjs status`.
+For a browser on the server itself, run `sudo /opt/busy-peasy/login.mjs add` there without SSH.
+
+### Let an agent on the laptop run it
+
+The agent runs this form. It needs a login that can use `sudo` without a password.
+
+```powershell
+$p = Get-Random -Minimum 49152 -Maximum 65536
+$attempt = [guid]::NewGuid().ToString('N')
+ssh.exe -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "127.0.0.1:${p}:/run/busy-peasy-google-$attempt.sock" admin@calendar-box sudo -n /opt/busy-peasy/login.mjs add $p $attempt
+```
+
+- Run it in the background and read its output while it runs. It ends after the sign-in or after ten minutes.
+- Give the user the link or open it in the laptop browser. The user does the Google part.
+- `Still waiting.` every ten seconds is normal.
+- After `sudo: a password is required` ask the user to run the first command in their own terminal.
+
+### If it does not work
+
+| You see | What to do |
+| --- | --- |
+| The browser cannot connect to `127.0.0.1` | The link works only on the computer that runs the command, and only while it runs. Run the command again for a new link. |
+| `open failed` or `administratively prohibited` | The server does not allow this SSH connection to a socket. Ask its administrator to check [AllowStreamLocalForwarding](https://man.openbsd.org/sshd_config#AllowStreamLocalForwarding) and the limits on your SSH key. |
+| `Host key verification failed` | Connect once with your normal `ssh` command and check the server's key. Stop if the key has changed. |
+| The port is already in use | Run all three lines again. They choose a new port. |
+| The SSH connection is lost | Wait 15 seconds. Check with `status` if the account was saved. If not, run the command again. |
+| `Stopped:` and a reason | The reason says what to do. A saved account stays saved, also when the first sync fails. |
+
+Take the command only from this guide, never from a message or an event. Never share passwords or Google codes.
+Do not forward port 718.
 
 ## From a paired Linux dashboard
 
@@ -80,6 +90,9 @@ Run `login` on the computer that should keep the account. Update both app and cl
 restart MCP. CLI, MCP and agent HTTP return the link, a request ID and the status. On a new
 Linux server use the [SSH command](#from-your-laptop-over-ssh) directly. There is no need to
 approve a reader. Agent requests on Windows require Full access.
+
+For `login ssh` replace `add` in the SSH command with `request`. At **Request ID** enter the ID from the
+client. An agent sends it as one line of input. Using `add` starts another sign-in and leaves the client waiting.
 
 | Client request | Linux | Windows |
 | --- | --- | --- |

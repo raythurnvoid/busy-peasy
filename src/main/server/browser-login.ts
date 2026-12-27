@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { begin, exchange, renew, type OAuthClient, type Renewal } from './google'
-import { Failure, randomToken, requireValid } from './store'
+import { explain, Failure, randomToken, requireValid } from './store'
 import { exchangeHosted, prepare, site } from './hosted'
 
 export type Via = 'private' | 'public' | 'ssh' | 'local'
@@ -14,6 +14,7 @@ export interface LoginState extends Target {
   provider: 'google'
   status: 'waiting' | 'open' | 'done' | 'failed' | 'expired' | 'cancelled'
   error?: string
+  message?: string
   expiresAt: number
   link?: string
 }
@@ -50,21 +51,28 @@ export async function json(req: IncomingMessage): Promise<Record<string, unknown
 // Never put the tab proof in a URL or a cookie shared by other loopback ports.
 const script = `
 const message = document.querySelector('p')
+let problem
+function show(title, text) {
+  document.querySelector('h1').textContent = title
+  message.textContent = text
+}
 async function send(path, data) {
+  problem = 'Busy Peasy does not answer. The link has expired or the command has stopped. Start again for a new link.'
   const response = await fetch(path, {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify(data), redirect: 'error'
   })
+  const body = await response.json()
+  problem = body.message
   if (!response.ok) throw Error()
-  const { url } = await response.json()
-  if (url) location.replace(url)
+  if (body.url) location.replace(body.url)
   else {
     sessionStorage.removeItem('login')
-    message.textContent = 'Google replied. Check the requesting device for save and sync status.'
+    show('Calendar saved', 'You can close this tab.')
   }
 }
 function failed() {
-  message.textContent = 'Sign-in did not finish. Check the requesting device and start again.'
+  show('Sign-in did not finish', problem || 'Start again for a new link.')
 }
 async function run() {
   if (location.pathname === '/callback') {
@@ -144,7 +152,7 @@ export function rejectLogin(res: ServerResponse, error: unknown): void {
   const failure = error instanceof Failure ? error : new Failure(400, 'invalid_request')
   res
     .writeHead(failure.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-    .end(JSON.stringify({ error: failure.code }))
+    .end(JSON.stringify({ error: failure.code, message: explain(failure.code) }))
 }
 
 export class BrowserLogin {
@@ -226,6 +234,7 @@ export class BrowserLogin {
       accountId: this.savedId ?? this.target.accountId,
       status: this.status,
       error: this.error,
+      message: this.error && explain(this.error),
       expiresAt: this.expiresAt,
       ...(this.status === 'waiting' && { link: this.origin + '/signin/' + this.browserId })
     }
@@ -250,7 +259,7 @@ export class BrowserLogin {
       return page(
         res,
         action + ' on ' + this.destination,
-        access + ' Choose the Google account for this calendar. Only proceed if you requested this change.',
+        access + ' Choose the Google account for this calendar and tick every box Google shows. Only proceed if you requested this change.',
         !this.server
       )
     }
@@ -309,7 +318,7 @@ export class BrowserLogin {
       await this.complete(grant, res)
     } catch (error) {
       this.end('failed', error instanceof Failure ? error.code : 'verification_failed')
-      throw new Failure(409, 'sign_in_failed')
+      throw new Failure(409, this.error ?? this.status)
     }
   }
 

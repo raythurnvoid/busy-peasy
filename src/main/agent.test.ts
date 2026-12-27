@@ -1311,6 +1311,11 @@ describe('busy-peasy.mjs', () => {
       'Open this link on this computer to add a Google account:\n' + link + '\nSaved account 7. Checking first sync.\n')
     expect(result.stderr).toContain('Sync failed.')
     expect(login.call.mock.calls[0][2]).toEqual({ provider: 'google', via: 'local' })
+    login.call.mockResolvedValueOnce({ requestId: 'id', link })
+      .mockResolvedValueOnce({ status: 'failed', error: 'wrong_account', message: 'Choose that account.' })
+    const failed = await promisify(execFile)(process.execPath, [cliPath, '--dev', 'login'], { env: childEnv() })
+      .catch((e) => e)
+    expect(failed.stderr, 'login says why it failed').toContain('Sign-in failed. Choose that account.')
   }, 10000)
 
   it('drops a cancelled MCP edit while the popup waits for an answer', async () => {

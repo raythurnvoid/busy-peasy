@@ -137,7 +137,7 @@ async function load() {
         date(r.expiresAt)
     )
     const target = { requestId: r.requestId }
-    if (r.via === 'ssh') show(card, 'p', 'Private terminal request ' + r.requestId)
+    if (r.via === 'ssh') show(card, 'p', 'SSH request ' + r.requestId)
     else if (r.via) {
       show(card, 'p', 'Sign-in link · ' + r.via)
       if ((client || r.caller === 'dashboard:' + state.device) && r.status === 'waiting') {

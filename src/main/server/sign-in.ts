@@ -4,7 +4,7 @@ import { begin, exchange, renew, type Config, type Google } from './google'
 import { getAccount } from '../db/accounts'
 import { target, type BrowserLogin } from './browser-login'
 import type { Links } from './links'
-import { Failure, randomToken, requireValid, type Store } from './store'
+import { explain, Failure, randomToken, requireValid, type Store } from './store'
 
 export type Body = Record<string, unknown>
 interface Request {
@@ -87,6 +87,7 @@ export class SignIns {
       status,
       expiresAt: Math.min(r.expiresAt, login?.expiresAt ?? Infinity),
       error,
+      message: error && explain(error),
       ...(r.ssh ? { via: 'ssh', link: login?.link } : { link: this.config.origin + '/' }),
       sync: status === 'done' && accountId ? getAccount(this.store.db, accountId)?.status : undefined
     }
