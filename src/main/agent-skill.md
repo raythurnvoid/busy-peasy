@@ -7,16 +7,21 @@ description: Read and change the user's calendars (Google and Microsoft 365, all
 
 # Busy Peasy: the user's calendar
 
-If MCP reports a read-only Linux server, use only its listed tools. It has no window or writes.
+If MCP reports a read-only Linux server, use its listed tools for calendar reads. It has no window or event edits.
 Check listEvents for the exact range. With any warning, tell the user why free time is unknown.
 To add a Google account there or sign in again:
 
-1. Run `busy-peasy login name@gmail.com` on that server. It prints a Google link and ends. It needs sudo and no approval.
+1. Only when the user asks, run `busy-peasy login name@gmail.com` without a terminal on that server.
+   This prints the link and ends. Login needs admin rights. Reading calendars needs separate approval.
 2. Give the user the link. They log in with any browser. The last page does not load. That is normal.
-3. Ask the user for the address of that last page. It starts with `http://127.0.0.1`.
-4. Within ten minutes run `busy-peasy login name@gmail.com '<address>'`. It prints `Connected` and `Calendar synced.`
+3. Request the last address privately. It starts with `http://127.0.0.1`. Use a private input when available.
+   Never repeat the address. It contains a one-use code.
+4. Within ten minutes run `busy-peasy login name@gmail.com '<address>'`. Prefer
+   `busy-peasy login name@gmail.com -` with the address on standard input to keep it out of command logs.
+5. `Connected` means saved. Only `Calendar synced` confirms the first sync. Report any delay or error.
 
-If it fails, it prints the reason and what to do. Never ask for passwords or tokens.
+If sudo needs a password, tell the user to run the login command in a private terminal on the server.
+Never ask for passwords or tokens.
 The rest of this guide applies to Windows.
 
 Busy Peasy is a Windows app on this PC. It syncs every calendar account the user has (Google and Microsoft 365) and

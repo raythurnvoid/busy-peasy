@@ -165,6 +165,7 @@ export class BrowserLogin {
   error?: string
   message?: string
   savedId?: number
+  firstSync?: AbortSignal
   private server?: Server
   // Without a tab the link goes straight to Google.
   private attempt?: { oauth: ReturnType<typeof begin>; tab?: string; source?: string }
@@ -225,9 +226,12 @@ export class BrowserLogin {
     if (!a) throw new Failure(409, 'busy_address')
     const code = args.get('code')
     if (
-      args.getAll('state').length !== 1 || !args.get('state') ||
-      args.getAll('code').length + args.getAll('error').length !== 1 || !(code || args.get('error'))
-    ) throw new Failure(400, 'cut_address')
+      args.getAll('state').length !== 1 ||
+      !args.get('state') ||
+      args.getAll('code').length + args.getAll('error').length !== 1 ||
+      !(code || args.get('error'))
+    )
+      throw new Failure(400, 'cut_address')
     if (args.get('state') !== a.oauth.state || (redirect && redirect !== a.oauth.redirect))
       throw new Failure(400, 'old_address')
     this.attempt = undefined

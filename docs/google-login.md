@@ -6,7 +6,8 @@ On a new server, [install the Linux package](linux-server.md#install-or-upgrade)
 [finish the first setup](linux-server.md#first-setup-only) once. This creates the key that protects
 your calendars and starts Busy Peasy. Skip first setup on an upgrade.
 
-Run this on the server with the email of the Google account.
+Run this in a private terminal on the server. Use the email shown on the Google account.
+You need administrator rights to connect a calendar. You do not need an approved calendar reader.
 
 ```text
 $ busy-peasy login name@gmail.com
@@ -22,30 +23,38 @@ Connected name@gmail.com. Calendar synced.
 2. Log in to Google with that email and tick every calendar box.
    Google may first say that it has not verified this app. Its check of Busy Peasy is not finished.
    If you started this sign-in, choose **Advanced** and go on. A company account may be blocked by its administrator.
-3. The last page does not load. Its address starts with `http://127.0.0.1`. Copy the whole address from the address bar.
-4. Paste it into the command and press Enter.
+3. On another device, the last page normally does not load. Its address starts with `http://127.0.0.1`.
+   Copy the whole address from the address bar. It contains a private, one-use code.
+4. Paste it at the server prompt and press Enter. If the browser runs on the server and says
+   **Calendar saved**, the reply arrived automatically. You can skip the paste.
 
-The server now syncs this calendar on its own. All approved readers on the server can read it.
+`Connected` means the server saved this account. Only `Calendar synced` confirms the first sync.
+The server keeps syncing on its own. Existing approved readers can read the new calendar.
+To give a new reader access, [approve it separately](linux-server.md#mcp-on-the-server).
 
 - If a saved account needs a new sign-in, run the same command again. It never adds the same account twice.
 - The command needs administrator rights. It asks for your `sudo` password if that is needed.
-- The link and the address work for ten minutes. The address works once, and only on this server.
-- If your browser runs on the server itself, the last page loads and you paste nothing.
-- `busy-peasy: command not found` means the server has version 0.5.19 or older.
-  [Upgrade](linux-server.md#install-or-upgrade) it first.
+- Finish within ten minutes of starting. Paste promptly. Google can reject an older code.
+  Running the first command again for the same email replaces the old link.
+- If the command is missing, check `/usr/bin/busy-peasy`. [Install or upgrade](linux-server.md#install-or-upgrade)
+  to 0.5.20 or later.
 
 ### Let an agent on the server do it
 
-An agent cannot type into a running command. So it uses two commands.
+Only use a trusted agent you asked to connect this account. It needs admin access on the server.
+Keep ordinary calendar readers in a separate Linux login without sudo.
 
-1. The agent runs `busy-peasy login name@gmail.com`. This prints the link and ends.
-2. You open the link, log in and give the agent the address of the last page.
+1. The agent runs `busy-peasy login name@gmail.com` without a terminal on the server.
+   This prints the link and ends. The account is not connected yet.
+2. Open that link, sign in and return the last address only to that agent. Use a private input when available.
+   Never post it in shared chat or include it in a report. Never give an agent your password.
 3. Within ten minutes the agent runs `busy-peasy login name@gmail.com '<address>'`.
-   The single quotes are needed, because the address contains `&`.
+   The quotes keep the address together. The address can appear in command logs or shell history.
+   Prefer `busy-peasy login name@gmail.com -` with the address on standard input.
+   For a private file, run `busy-peasy login name@gmail.com - < "$file"`.
 
-The second command prints `Connected name@gmail.com. Calendar synced.` and exits with 0. After a failure it prints
-the reason and exits with another number. The agent needs a login that can use `sudo` without a password.
-Without it, the command says what you must run yourself. Never give an agent your password.
+The second command reports what happened. Even with exit 0, check whether sync finished or is still running.
+If the agent needs a sudo password, run the first command yourself in a private terminal on the server.
 
 ### If it does not work
 
@@ -57,6 +66,8 @@ After a wrong paste it does not. Then your link is still open and you only copy 
 | This is still a Google page | You copied an address before the login was finished. Finish it, then copy the last one. |
 | This address is not complete | A part is missing. An agent must put the address in single quotes. |
 | This address belongs to another link | You used an older link. Use the newest one. |
+| A newer sign-in replaced this one during sync | Check the result of the newer sign-in for this email. |
+| This address was already used | Check the original command or run `sudo /opt/busy-peasy/login.mjs status` on the server. |
 | You logged in as (another email) | Nothing was saved. Use a new link and choose the right account at Google. |
 | Not every calendar box was ticked | Nothing was saved. Use a new link and tick them all. |
 | Access was not allowed at Google | You or your company refused the access. Nothing was saved. |

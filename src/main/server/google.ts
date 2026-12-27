@@ -220,8 +220,8 @@ export class Google {
     private config: Config
   ) {}
 
-  invalidate(id: number): void {
-    this.sessions.get(id)?.controller.abort()
+  invalidate(id: number, reason?: string): void {
+    this.sessions.get(id)?.controller.abort(reason)
     this.sessions.delete(id)
   }
 
@@ -238,10 +238,12 @@ export class Google {
     return this.sessions.get(id)!
   }
 
-  connect(id: number, access: Renewal['access']): void {
-    this.invalidate(id)
-    this.session(id).access = access
+  connect(id: number, access: Renewal['access']): AbortSignal {
+    this.invalidate(id, 'replaced')
+    const session = this.session(id)
+    session.access = access
     this.sync(id)
+    return session.controller.signal
   }
 
   private async refresh(id: number, session: Session): Promise<string> {

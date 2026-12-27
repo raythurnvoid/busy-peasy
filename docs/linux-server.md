@@ -12,17 +12,19 @@ Google data. Only a real sign-in can confirm company policy, consent and renewal
 
 ## Prepare the host
 
-1. Use an amd64 Debian-family host with systemd 250 or later. For remote login, check SSH over Tailscale.
-   Use ordinary OpenSSH with local forwarding to Unix sockets. Keep `/run` root-owned and
+1. Use an amd64 Debian-family host with systemd 250 or later. Only the optional SSH method needs
+   OpenSSH with local forwarding to Unix sockets. Keep `/run` root-owned and
    writable only by root. The default service directory under it must share its file system.
    Check `uname -m`, `systemctl --version`, `systemd-creds has-tpm2` and `ss -ltn 'sport = :718'`.
    Port 718 must be free. `cat /proc/sys/net/ipv4/ip_unprivileged_port_start` must give a number
    above 718. The system socket reserves `127.0.0.1:718` for the dashboard. Never forward it.
    The dashboard uses this PC's loopback address. It needs no domain, proxy or web registration.
    Use an admin login with sudo. Install curl, jq and openssl if missing. The package includes Node.
-2. Check each agent login with `id` and `sudo -n -l`. Use separate, unprivileged logins. Any process
+2. Use a trusted admin login to connect an account. An agent doing this for you needs root or
+   passwordless sudo. Give ordinary calendar readers separate, unprivileged logins.
+   Check each reader with `id` and `sudo -n -l`. Any process
    under an approved login can copy its token and read calendars. An agent that controls your desktop,
-   browser, admin terminal or service can approve itself. Stop if it shares your login, can control containers,
+   browser, admin terminal or service can approve itself. Stop if a reader shares your login, can control containers,
    bind privileged ports or run admin commands. Keep browser debugging off. Use a separate admin desktop
    with no shared session, profile or clipboard with the agents. Read only still permits disclosure of meetings.
 3. Signed releases with `/opt/busy-peasy/login.mjs` include the publisher's Google
@@ -37,8 +39,11 @@ Google data. Only a real sign-in can confirm company policy, consent and renewal
 
 ## Install or upgrade
 
-Use a signed package and an independently trusted Ed25519 public key. An unsigned CI artifact is for testing.
-Get the three matching files from the same release. In their directory, replace the example version.
+Get the Ed25519 public key from the publisher through a separate trusted channel.
+On a new machine, install that verified key as `/etc/busy-peasy-release.pub`. Keep it on upgrade.
+Get the `.deb`, `.deb.sha256` and `.deb.sig` from the same
+[release](https://github.com/raythurnvoid/busy-peasy/releases). Choose 0.5.20 or later for login by email.
+In their directory, replace the example version. An unsigned CI artifact is for testing.
 
 ```bash
 set -euo pipefail
@@ -57,7 +62,9 @@ sudo apt install "./$file"
 
 The package includes Node 24, creates a service login and group, and leaves a new service stopped.
 On upgrade it preserves configuration and data and restarts a running configured service. Plan a short outage.
-Reload the dashboard page afterwards. Check the version on it, fresh sync and a local read.
+On an upgrade, check the installed version with `dpkg-query -W busy-peasy-server`.
+Run `sudo /opt/busy-peasy/login.mjs status` to check sync. If you have a paired browser, reload the
+dashboard and check its version. Test a read if you have an approved reader.
 Include Node security updates in releases.
 Only roll back to a signed version known to support the current database. Removal stops and disables the service
 and leaves credentials and state in place. Never restore an older approval list over current revocations.
@@ -101,7 +108,7 @@ systemctl is-active busy-peasy.service busy-peasy.socket
 If startup failed, stop here. Otherwise add a calendar with `busy-peasy login name@gmail.com`.
 [The guide](google-login.md) explains each step.
 For a server with no readers, that completes setup.
-Only if you want an agent, use `sudo usermod -aG busy-peasy-agents approved-linux-login` and start
+Only if you want a reader, use `sudo usermod -aG busy-peasy-agents approved-linux-login` and start
 a fresh login session. Each new client still needs separate approval.
 
 ## Pair and sign in
@@ -140,7 +147,9 @@ These steps are optional for Google sign-in. Use them to approve agents or manag
 
 ## MCP on the server
 
-Configure Claude Code or Codex with the same stdio command and environment in the client settings.
+Use a Linux login in the `busy-peasy-agents` group. Signing in to Google grants no reader access.
+If you already paired a browser, use it for approval. Otherwise [pair one](#pair-and-sign-in).
+Configure Claude Code or Codex with this command and environment in the client settings.
 
 ```json
 {
@@ -212,8 +221,8 @@ Completed results expire after 30 minutes or earlier if the 256 request slots fi
 After `request_not_found` check the account and sync status before asking again.
 `addAccount` accepts the same provider as `startSignIn`. Without `via`, the link opens on the Linux desktop only.
 Use your own bookmark there. Opening that address on a laptop would contact the laptop.
-Never send passwords or keys through chat. The address you copy for `busy-peasy login` is fine there. It works once
-and only on this server.
+Never send passwords or keys through chat. The last address for `busy-peasy login` contains a private code.
+Return it only to the trusted agent you asked to connect that account. Use a private input when available.
 
 ## Read the results
 

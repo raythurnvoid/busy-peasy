@@ -38,10 +38,16 @@ export async function emailLogin(
 
   async function report(login: BrowserLogin): Promise<void> {
     if (!login.savedId)
-      return fail(login.message ?? explain(login.error ?? login.status)!, login.error !== 'replaced')
+      return fail(
+        login.message ?? explain(login.error ?? login.status)!,
+        login.error !== 'replaced'
+      )
     say('Connected ' + email + '.')
     const status = (): string | undefined => getAccount(store.db, login.savedId!)?.status
-    for (let i = 0; status() === 'syncing' && i < 240; i++) await sleep(250)
+    for (let i = 0; !login.firstSync?.aborted && status() === 'syncing' && i < 240; i++)
+      await sleep(250)
+    if (login.firstSync?.reason === 'replaced')
+      return fail(' A newer sign-in replaced this one during sync. Check the newer result.')
     const result = status()
     if (result === 'ok') return say(' Calendar synced.\n', { code: 0 })
     if (result === 'syncing')
@@ -49,7 +55,9 @@ export async function emailLogin(
     if (result === 'needs-sign-in')
       return fail(' The account is saved. Google refused calendar access. Sign in again.', true)
     if (!result) return fail(' The account was removed during sync.')
-    fail(' The first sync failed. The account is saved, and the server tries again every two minutes.')
+    fail(
+      ' The first sync failed. The account is saved, and the server tries again every two minutes.'
+    )
   }
 
   try {
@@ -64,29 +72,46 @@ export async function emailLogin(
       } catch (error) {
         // The sign-in is still open after a wrong paste. A shell cuts an address without quotes.
         const { code, message } = error as Failure
-        if (last.active) return fail(message + (code === 'cut_address' ? ' Put it in single quotes.' : ''))
+        if (last.active)
+          return fail(message + (code === 'cut_address' ? ' Put it in single quotes.' : ''))
       }
       return await report(last)
     }
     last?.end('cancelled', 'replaced')
     const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
     const login = new BrowserLogin(
-      { via: 'local', accountId }, '', '', config, () => true,
+      { via: 'local', accountId },
+      '',
+      '',
+      config,
+      () => true,
       async ({ grant, access }) => {
         if (grant.email !== email)
-          throw new Failure(409, 'wrong_account',
-            `You logged in as ${grant.email}, but this command is for ${email}. Nothing was saved.`)
+          throw new Failure(
+            409,
+            'wrong_account',
+            `You logged in as ${grant.email}, but this command is for ${email}. Nothing was saved.`
+          )
         const id = store.save(grant, accountId)
-        google.connect(id, access)
+        login.firstSync = google.connect(id, access)
         return id
       }
     )
     signs.emails.set(email, login)
     const link = await login.direct(email)
-    const text = 'Open this link in any browser:\n' + link +
+    const text =
+      'Open this link in any browser:\n' +
+      link +
       '\nLog in. The last page will not load. That is normal.\nCopy the address of that page'
     if (!request.terminal)
-      return say(text + '. Then run this within ten minutes:\nbusy-peasy login ' + email + " '<address>'\n", { code: 0 })
+      return say(
+        text +
+          '. Then run this within ten minutes:\nbusy-peasy login ' +
+          email +
+          " '<address>'\n" +
+          'Keep the address private. Use - in place of the address to read it from standard input.\n',
+        { code: 0 }
+      )
     say(text + ' and paste it here:\n', { ask: true })
     input.on('line', async (line) => {
       try {
