@@ -1,7 +1,8 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { cause, emailMatch, log, loginId } from '../log'
 import { GoogleAuthError } from '../providers/google/client'
-import { begin, exchange, renew, type OAuthClient, type Renewal } from './google'
+import { begin, exchange, lifetime, renew, type OAuthClient, type Renewal } from './google'
 import { explain, Failure, randomToken, requireValid } from './store'
 import { exchangeHosted, prepare, site } from './hosted'
 
@@ -166,6 +167,11 @@ export class BrowserLogin {
   message?: string
   savedId?: number
   firstSync?: AbortSignal
+  // Only in the log. Never part of a link or a reply.
+  logId = loginId()
+  private step = 'browser sign-in'
+  private opened = false
+  private email?: string
   private server?: Server
   // Without a tab the link goes straight to Google.
   private attempt?: { oauth: ReturnType<typeof begin>; tab?: string; source?: string }
@@ -185,11 +191,33 @@ export class BrowserLogin {
     this.browserId = client.windows && origin ? this.requestId : randomToken()
   }
 
+  note(text: string): void {
+    log(`Login ${this.logId}: ${text}`)
+  }
+
+  // email: the account this login is for, if it is known.
+  started(how: string, email?: string): void {
+    this.email = email
+    const account = this.target.accountId ? `account #${this.target.accountId}` : 'new account'
+    this.note(`started with ${how}, ${account}${email ? ' ' + email : ''}`)
+  }
+
+  // A wrong address. The login waits for the right one.
+  refuse(status: number, code: string): Failure {
+    if (this.active) this.note(`address refused: ${code}. The login stays open`)
+    return new Failure(status, code)
+  }
+
   async listen(forward?: { port: number; path: string }): Promise<void> {
     const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, (req, res) => {
       res.setHeader('Connection', 'close')
-      if (req.headers.host !== new URL(this.origin).host || req.headersDistinct.host?.length !== 1)
+      const { host } = new URL(this.origin)
+      if (req.headers.host !== host || req.headersDistinct.host?.length !== 1) {
+        // A browser also asks for an icon.
+        if (req.url !== '/favicon.ico')
+          this.note(`a browser was refused, it did not use ${host}. The login stays open`)
         return rejectLogin(res, new Failure(403, 'forbidden'))
+      }
       this.handle(req, res, '').catch((err) => rejectLogin(res, err))
     })
     this.server = server
@@ -203,8 +231,9 @@ export class BrowserLogin {
       const port = typeof address === 'string' ? forward?.port : address?.port
       if (!port) throw new Error()
       this.origin = 'http://127.0.0.1:' + port
-    } catch {
-      this.end('failed', 'callback_unavailable')
+      this.note(`link ready on port ${port}, open until ${new Date(this.expiresAt).toISOString()}`)
+    } catch (error) {
+      this.end('failed', 'callback_unavailable', undefined, cause(error))
       throw new Failure(503, 'callback_unavailable')
     }
   }
@@ -223,7 +252,7 @@ export class BrowserLogin {
   async reply(args: URLSearchParams, redirect?: string): Promise<void> {
     this.check()
     const a = this.attempt
-    if (!a) throw new Failure(409, 'busy_address')
+    if (!a) throw this.refuse(409, 'busy_address')
     const code = args.get('code')
     if (
       args.getAll('state').length !== 1 ||
@@ -231,23 +260,30 @@ export class BrowserLogin {
       args.getAll('code').length + args.getAll('error').length !== 1 ||
       !(code || args.get('error'))
     )
-      throw new Failure(400, 'cut_address')
+      throw this.refuse(400, 'cut_address')
     if (args.get('state') !== a.oauth.state || (redirect && redirect !== a.oauth.redirect))
-      throw new Failure(400, 'old_address')
+      throw this.refuse(400, 'old_address')
     this.attempt = undefined
+    this.note('Google replied with ' + (code ? 'a code' : 'an error'))
     try {
-      if (!code) throw new Failure(409, 'consent_failed')
+      // Only Google's own words for it, such as access_denied.
+      if (!code) throw new Failure(409, 'consent_failed', undefined, { cause: args.get('error') })
+      this.step = 'code exchange'
       const grant = await exchange(this.client, code, a.oauth).catch((error) => {
         // A cut-off code. The whole address can still follow.
-        if (this.isDirect && this.active && error instanceof GoogleAuthError) this.attempt = a
+        if (this.isDirect && this.active && error instanceof GoogleAuthError) {
+          this.attempt = a
+          this.step = 'browser sign-in'
+          this.note(`code exchange failed: ${cause(error)}. The login stays open`)
+        }
         throw error
       })
       this.check()
       await this.complete(grant)
     } catch (error) {
       if (this.attempt) throw new Failure(409, 'refused_address')
-      if (error instanceof Failure) this.end('failed', error.code, error.message)
-      else this.end('failed', 'verification_failed')
+      if (error instanceof Failure) this.end('failed', error.code, error.message, cause(error))
+      else this.end('failed', 'verification_failed', undefined, cause(error))
       throw new Failure(409, this.error ?? this.status, this.message)
     }
   }
@@ -258,12 +294,35 @@ export class BrowserLogin {
 
   check(): void {
     if (Date.now() >= this.expiresAt) this.end('expired')
-    if (!this.allowed()) this.end('cancelled')
+    if (!this.allowed()) this.cancel('the caller has no access any more')
     if (!this.active) throw new Failure(409, 'stale_request')
   }
 
-  end(status: 'done' | 'cancelled' | 'failed' | 'expired', error?: string, message?: string): void {
+  cancel(why: string): void {
+    this.end('cancelled', undefined, undefined, why)
+  }
+
+  // What the login still waited for. Only for the log.
+  private missing(): string | undefined {
+    if (this.step !== 'browser sign-in') return undefined
+    if (this.isDirect) return 'no valid address was pasted'
+    if (this.status === 'open') return 'no reply from Google arrived'
+    if (this.opened) return 'nobody clicked Sign in with Google'
+    return 'no browser opened the link' + (this.target.via === 'ssh' ? ' through SSH' : '')
+  }
+
+  // why: only for the log.
+  end(
+    status: 'done' | 'cancelled' | 'failed' | 'expired',
+    error?: string,
+    message?: string,
+    why = error
+  ): void {
     if (!this.active) return
+    if (status !== 'done') {
+      const reasons = [why, status !== 'failed' && this.missing()].filter(Boolean).join(', and ')
+      this.note(`${status} at ${this.step}${reasons && ': ' + reasons}`)
+    }
     this.status = status
     this.finished.abort()
     this.error = error
@@ -295,7 +354,10 @@ export class BrowserLogin {
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     if (this.server && req.method === 'GET' && req.url?.startsWith('/callback?')) {
-      if (!this.isDirect) return page(res, 'Checking Google’s reply', 'Keep this tab open.')
+      if (!this.isDirect) {
+        this.note('the browser came back from Google')
+        return page(res, 'Checking Google’s reply', 'Keep this tab open.')
+      }
       res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
       try {
         await this.reply(new URLSearchParams(req.url.slice('/callback?'.length)))
@@ -313,6 +375,8 @@ export class BrowserLogin {
         ? 'Read and edit events. Clients with Full access can change this calendar.'
         : 'Read calendars and events. All approved readers on this server can see this calendar.'
       requireValid(/^[A-Za-z0-9 ._-]{1,48}$/.test(this.destination))
+      if (!this.opened) this.note('the browser opened the link')
+      this.opened = true
       return page(
         res,
         action + ' on ' + this.destination,
@@ -351,25 +415,40 @@ export class BrowserLogin {
       return
     }
     if (reply === undefined) {
-      requireValid(this.status === 'waiting')
+      this.sameTab(this.status === 'waiting')
       const oauth = begin(this.client, this.origin + '/callback')
       this.attempt = { oauth, tab, source }
       this.status = 'open'
+      this.note('the browser went to Google')
       res
         .writeHead(200, { 'Content-Type': 'application/json' })
         .end(JSON.stringify({ url: oauth.url }))
       return
     }
     const a = this.attempt
-    requireValid(a && tab === a.tab && source === a.source && typeof reply === 'string')
+    this.sameTab(a && tab === a.tab)
+    requireValid(source === a.source && typeof reply === 'string')
     await this.reply(new URLSearchParams(reply))
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
   }
 
+  // The tab that went to Google must also finish the login.
+  private sameTab(same: unknown): asserts same {
+    if (!same) this.note('another browser tab was refused. The login stays open')
+    requireValid(same)
+  }
+
   private async complete(grant: Renewal['grant']): Promise<void> {
+    this.note(
+      `code exchange ok, Google account ${grant.email}${emailMatch(grant.email, this.email)}`
+    )
+    this.step = 'trial renewal'
     const result = await renew(this.client, grant, AbortSignal.timeout(20_000))
     this.check()
+    this.note('trial renewal ok, ' + lifetime(result.access))
+    this.step = 'save'
     this.savedId = await this.save(result, () => this.check())
+    if (this.savedId) this.note(`saved account #${this.savedId} ${grant.email}`)
     this.end('done')
   }
 }

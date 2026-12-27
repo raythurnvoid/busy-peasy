@@ -2,6 +2,7 @@
 // Loaded only by the integration test. No network request can leave through fetch.
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
+import { Server } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -19,13 +20,24 @@ const now = Date.now
 Date.now = () => now() + (settings().offset || 0)
 const timeout = AbortSignal.timeout.bind(AbortSignal)
 AbortSignal.timeout = (ms) => timeout(settings().shortDeadline && ms === 20_000 ? 50 : ms)
+const listen = Server.prototype.listen
+Server.prototype.listen = function (...args) {
+  if (!settings().noPort) return listen.apply(this, args)
+  const error = Object.assign(new Error('listen EMFILE'), { code: 'EMFILE' })
+  queueMicrotask(() => this.emit('error', error))
+  return this
+}
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const scope =
   'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.calendarlist.readonly'
 const reply = (data, status = 200) => Response.json(data, { status })
 const log = (label) => appendFileSync(join(dir, 'actions'), label + '\n')
+// The test checks that none of these values is in the service log.
+const secret = (value) => dir && appendFileSync(join(dir, 'secrets'), value + '\n')
 function grant(code, verifier) {
   const { nonce, challenge, sub, email, bad, client, scopes } = JSON.parse(code)
+  secret(code)
+  secret(verifier)
   if (createHash('sha256').update(verifier).digest('base64url') !== challenge) return reply({}, 400)
   const time = Math.floor(Date.now() / 1000)
   const payload = {
@@ -52,6 +64,7 @@ function signed(payload) {
   const data = encode({ kid: 'mock', alg: 'RS256' }) + '.' + encode(payload)
   keys ??= generateKeyPairSync('rsa', { modulusLength: 2048 })
   const signature = sign('RSA-SHA256', Buffer.from(data), keys.privateKey).toString('base64url')
+  secret(signature)
   return data + '.' + signature
 }
 
@@ -65,6 +78,8 @@ globalThis.fetch = async (input, init) => {
     return site.fetch(new Request(url, init), bindings)
   }
   if (!dir && url.hostname === '127.0.0.1') return originalFetch(input, init)
+  // Nothing listens there, so this is the error of a real broken connection.
+  if (mode.networkDown) return originalFetch('http://127.0.0.1:65535')
   if (url.href === 'https://www.googleapis.com/oauth2/v3/certs')
     return reply({
       keys: [{ ...keys.publicKey.export({ format: 'jwk' }), kid: 'mock', alg: 'RS256', use: 'sig' }]
@@ -103,7 +118,7 @@ globalThis.fetch = async (input, init) => {
     const sub = refresh.split('-').at(-1)
     log(refresh.includes('rotated') ? 'renewed-rotated' : 'renewed')
     if (mode.revoked) return reply({ error: 'invalid_grant' }, 400)
-    if (mode.outage) return reply({ error: 'marker-error' }, 503)
+    if (mode.outage) return reply({ error: 'server_error', error_description: 'marker-error' }, 503)
     const time = Math.floor(now() / 1000)
     return reply({
       id_token: mode.wrongRefresh
@@ -158,7 +173,7 @@ globalThis.fetch = async (input, init) => {
     await sleep(20, undefined, { signal: init.signal })
     return reply({ nextPageToken: 'loop' })
   }
-  if (mode.failEvents) return reply({ error: { status: 'marker-error' } }, 500)
+  if (mode.failEvents) return reply({ error: { status: 'INTERNAL', message: 'marker-error' } }, 500)
   if (mode.slowPage) {
     log('slow-page')
     await sleep(200)

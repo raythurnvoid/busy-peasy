@@ -13,7 +13,9 @@ import { createServer as createSocketServer } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { readBody } from '../agent'
+import { listAccounts } from '../db/accounts'
 import { openDb } from '../db/db'
+import { cause, log, trace } from '../log'
 import { agentApi } from './api'
 import { Dashboard, forbidden } from './dashboard'
 import { Google } from './google'
@@ -28,7 +30,7 @@ declare const DESKTOP_CLIENT_SECRET: string
 
 function setting(name: string): string {
   const value = process.env[name]
-  if (!value) throw new Error()
+  if (!value) throw new Error('No setting ' + name)
   return value
 }
 
@@ -41,16 +43,18 @@ function directory(name: string, mode: number): string {
     stat.uid !== process.getuid!() ||
     (stat.mode & 0o777) !== mode
   )
-    throw new Error()
+    throw new Error('Wrong owner or permissions on ' + name)
   return path
 }
 
 function credential(name: string): Buffer {
   const path = join(setting('CREDENTIALS_DIRECTORY'), name)
-  const stat = lstatSync(path)
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) throw new Error('No credential ' + name)
   // systemd grants the service read access with a user ACL. Its mask appears as group read.
   const systemdAcl = stat.uid === 0 && stat.gid === 0 && (stat.mode & 0o777) === 0o440
-  if (!stat.isFile() || (!systemdAcl && stat.mode & 0o077) || stat.size > 4096) throw new Error()
+  if (!stat.isFile() || (!systemdAcl && stat.mode & 0o077) || stat.size > 4096)
+    throw new Error('Wrong file permissions or size, credential ' + name)
   return readFileSync(path)
 }
 
@@ -94,6 +98,7 @@ function serve(
         } else res.end(JSON.stringify(result))
       } catch (error) {
         const failure = error instanceof Failure ? error : new Failure(500, 'internal_error')
+        if (failure !== error) log('Request failed: ' + cause(error))
         res.statusCode = failure.status
         res.end(JSON.stringify({ code: failure.code, error: failure.message }))
       }
@@ -146,7 +151,8 @@ async function start(): Promise<void> {
     clientSecret: hostedOnly ? '' : override ? credential('google-client-secret').toString().trim() : DESKTOP_CLIENT_SECRET
   }
   const key = credential('data-key')
-  if ((!hostedOnly && (!config.clientId || !config.clientSecret)) || key.length !== 32) throw new Error()
+  if ((!hostedOnly && (!config.clientId || !config.clientSecret)) || key.length !== 32)
+    throw new Error('Wrong Google client or data key')
 
   // Hold a separate lock across migrations, socket cleanup and the whole run.
   const lock = new DatabaseSync(join(state, 'lock'))
@@ -219,6 +225,7 @@ async function start(): Promise<void> {
   function shutdown(): void {
     clearInterval(sweep)
     clearInterval(sync)
+    signs.stop()
     google.stop()
     dashboard.clear()
     admin.close()
@@ -230,22 +237,24 @@ async function start(): Promise<void> {
     }
     db.close()
     lock.close()
-    console.info('Service stopped')
+    log('Service stopped ' + SERVER_VERSION)
     process.exit(0)
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
+  log(`Service ready ${SERVER_VERSION}, accounts: ${listAccounts(db).length}`)
   google.sync()
-  console.info('Service ready', SERVER_VERSION)
 }
 
-function crash(): never {
-  console.error('Service stopped after a runtime failure')
+function crash(error: unknown): never {
+  log(`Service ${SERVER_VERSION} stopped after a runtime failure: ${trace(error)}`)
   process.exit(1)
 }
 process.on('uncaughtException', crash)
 process.on('unhandledRejection', crash)
-start().catch(() => {
-  console.error('Start failed. Check configuration, credentials, permissions, lock and database.')
+start().catch((error) => {
+  log(
+    `Start of ${SERVER_VERSION} failed: ${cause(error)}. Check configuration, credentials, permissions, lock and database.`
+  )
   process.exit(78)
 })

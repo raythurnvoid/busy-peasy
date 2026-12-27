@@ -1,3 +1,5 @@
+import { log } from '../log'
+
 // Local event writes per calendar, counted in memory (a restart also ends every sync).
 // A sync reads the provider, then commits. A write stored in between may be newer than what the sync read,
 // so the sync skips its commit and the sync the write queued reads again.
@@ -20,6 +22,6 @@ export function skipCommit(calendarId: number, writesAtStart: number): boolean {
   const skipped = skips.get(calendarId) ?? 0
   const skip = localWrites(calendarId) !== writesAtStart && skipped < MAX_SKIPS
   skips.set(calendarId, skip ? skipped + 1 : 0)
-  if (skip) console.info(`Sync skipped for calendar ${calendarId}: an event changed in the app`)
+  if (skip) log(`Sync skipped for calendar ${calendarId}: an event changed in the app`)
   return skip
 }

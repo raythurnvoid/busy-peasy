@@ -12,6 +12,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Api } from '../shared/api'
 import { ASKING, type AgentAccess, type ApprovalAnswer } from '../shared/approval'
 import { readAgentAccess, startAgent, type AgentOptions } from './agent'
+import { agentName } from './log'
+import { watchLog } from './log-lines'
 
 // Tests can watch the calls to icacls.
 vi.mock('node:child_process', async (original) => {
@@ -315,9 +317,11 @@ describe('startAgent', () => {
     ask.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
     start('full')
     for (const name of ['a', 'b', 'c']) await register(name)
+    const lines = watchLog()
     const fourth = await call('/v1/register', { body: { name: 'd' } })
     expect(fourth.status).toBe(429)
     expect(fourth.body.error).toContain('Too many agents or apps are waiting')
+    expect(lines()).toEqual(['Agent d: refused, too many wait for an answer'])
     expect(ask).toHaveBeenCalledOnce()
     answers[0]('off')
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
@@ -327,8 +331,10 @@ describe('startAgent', () => {
   it('keeps at most 20 agents', { timeout: 30_000 }, async () => {
     start('full')
     for (let i = 0; i < 20; i++) await allowedAgent(i < 17 ? 'off' : 'full', `agent ${i}`)
+    const lines = watchLog()
     const response = await call('/v1/register', { body: { name: 'one more' } })
     expect(response).toEqual({ status: 429, body: { error: 'Busy Peasy has 20 agents and apps. The user must remove one first, in the tray menu: Agents and apps.' } })
+    expect(lines()).toEqual(['Agent one more: refused, too many are connected'])
   })
 
   it('keeps allowed agents after a restart, and none from a broken file', async () => {
@@ -417,6 +423,14 @@ describe('startAgent', () => {
     const writer = await allowedAgent('full', 'writer')
     expect((await call('/v1/addAccount', { token: writer.token, body: { provider: 'google' } })).status).toBe(200)
     expect(command).toHaveBeenLastCalledWith('addAccount', { provider: 'google' }, true)
+    const lines = watchLog()
+    command.mockRejectedValueOnce(new Error('The window is closed'))
+    const refused = await call('/v1/addAccount', {
+      token: writer.token,
+      body: { provider: 'google' }
+    })
+    expect(refused.status).toBe(400)
+    expect(lines()).toEqual([`Login refused for Agent writer (${writer.id}): The window is closed`])
   })
 
   it('closes the prompt when the tray turns agent access off', async () => {
@@ -596,6 +610,13 @@ describe('startAgent', () => {
     const { id, token } = await allowedAgent('full')
     expect(await call('/v1/createEvent', { token, body: { input: { calendarId: 1 } } })).toEqual({ status: 400, body: { error: 'Offline' } })
     expect(JSON.parse(logText())).toMatchObject({ agent: 'test agent', agentId: id, method: 'createEvent', error: 'Offline' })
+    // A body that is too deep for the log still gets an answer.
+    const { status } = await fetch((await apiFile()).url + '/v1/createEvent', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: '{"input":'.repeat(50_000) + '{}' + '}'.repeat(50_000)
+    })
+    expect(status).toBe(400)
   })
 
   it('proves it knows the register token, without a token', async () => {
@@ -672,6 +693,50 @@ describe('startAgent', () => {
     // Never a token.
     expect(logText()).not.toContain(token)
     expect(logText()).not.toContain((await apiFile()).token)
+  })
+
+  it('keeps the title, times and guests of each change in agent-log.jsonl, and no token', async () => {
+    start('full')
+    const { id, token } = await allowedAgent('full')
+    const times = { start: '2026-11-10T12:00:00Z', end: '2026-11-10T13:00:00Z' }
+    const guests = [{ email: 'ann@example.com' }]
+    const created = { input: { calendarId: 1, title: 'Lunch', ...times, guests } }
+    const patch = { title: 'Dinner', ...times, guests: { add: [{ email: 'bob@example.com' }] } }
+    const updated = { eventId: 5, patch, notify: false }
+    api.updateEvent = vi.fn(async () => {
+      throw new Error('Ann Lee changed "Dinner"')
+    })
+    expect((await call('/v1/createEvent', { token, body: created })).status).toBe(200)
+    expect((await call('/v1/updateEvent', { token, body: updated })).status).toBe(400)
+    const lines = logText().trim().split('\n').map((line) => JSON.parse(line))
+    const by = { at: expect.any(String), agent: 'test agent', agentId: id }
+    expect(lines, 'the user sees what the agent did').toEqual([
+      { ...by, method: 'createEvent', body: created },
+      { ...by, method: 'updateEvent', body: updated, error: 'Ann Lee changed "Dinner"' }
+    ])
+    expect(logText(), 'no agent token').not.toContain(token)
+    expect(logText(), 'no registration token').not.toContain((await apiFile()).token)
+  })
+
+  it('logs who asked for access, the answer of the user, and the agent behind a change', async () => {
+    const lines = watchLog()
+    let by: string | undefined
+    api.deleteEvent = vi.fn(async () => (by = agentName.getStore()))
+    start('full')
+    const { id, token } = await allowedAgent('full', 'Claude')
+    await call('/v1/deleteEvent', { token, body: { eventId: 5, scope: 'series' } })
+    expect(by).toBe('Claude')
+    expect(JSON.parse(logText()).body).toEqual({ eventId: 5, scope: 'series' })
+    agent.setAgentLevel(id, 'off')
+    agent.removeAgent(id)
+    agent.setAccess('read')
+    expect(lines()).toEqual([
+      `Agent Claude (${id}): asked for access`,
+      `Agent Claude (${id}): allowed, Full access`,
+      `Agent Claude (${id}): turned off`,
+      `Agent Claude (${id}): removed`,
+      'Access for all agents and apps: Read only'
+    ])
   })
 
   it('gives timed events their local times, and not all-day events', async () => {
@@ -952,11 +1017,13 @@ describe('programs', () => {
     agent.setAgentLevel(second.id, 'off')
     await tick()
     const asked = ask.mock.calls.length
+    const lines = watchLog()
     expect(await connect('example app')).toEqual({
       status: 429,
       body: { error: '"Example app (2)" is off in Busy Peasy. Remove it in the tray menu: Agents and apps. Then connect again.' }
     })
     expect(ask).toHaveBeenCalledTimes(asked)
+    expect(lines()).toEqual(['App example app: refused, it is turned off'])
     // Agents are not stopped by it.
     expect((await register('Example app')).name).toBe('Example app (3)')
     agent.removeAgent(second.id)

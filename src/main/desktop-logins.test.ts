@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
+import { Server } from 'node:net'
 import { clipboard, dialog, safeStorage, shell } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deleteAccount, getAccount, listAccounts, upsertAccount } from './db/accounts'
 import { openDb } from './db/db'
 import { DesktopLogins } from './desktop-logins'
 import { addGoogle, withGoogle } from './google-session'
+import { agentName } from './log'
+import { watchLog } from './log-lines'
 import * as oauth from './providers/google/oauth'
 import type { LoginState } from './server/browser-login'
 import { exchange } from './server/google'
@@ -134,6 +137,74 @@ describe('Windows Google login', () => {
     })
     await login.showLink('A')
     expect(vi.mocked(clipboard.writeText).mock.calls.length, 'stale tray dialog cannot copy a link').toBe(0)
+  })
+  it('logs each step and ending of a login that an agent started', async () => {
+    const lines = watchLog()
+    vi.mocked(exchange).mockResolvedValue(grant)
+    syncAccount.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    await agentName.run('Claude', async () => {
+      expect((await finish(await start('local'))).status).toBe(200)
+      const id = listAccounts(db)[0].id
+      await vi.waitFor(() => expect(lines().at(-1)).toContain('first sync'))
+      vi.mocked(exchange).mockResolvedValueOnce({ ...grant, sub: 'other' })
+      expect((await finish(await start('ssh', id))).status).toBe(409)
+      await login.call('cancelSignIn', 'A', { requestId: (await start('local')).requestId })
+      await start('local')
+      login.cancel('A')
+      await start('local')
+      login.removed(id)
+    })
+    const open = 'Login ID: link ready on port N, open until TIME'
+    const local = 'Login ID: started with agent Claude (A) over local, new account'
+    expect(lines().map((line) => line.replace(/#\d+/, '#N'))).toEqual([
+      local,
+      open,
+      'Login ID: the browser went to Google',
+      'Login ID: Google replied with a code',
+      'Login ID: code exchange ok, Google account one@example.com',
+      'Login ID: trial renewal ok, token lasts 720 s',
+      'Login ID: saved account #N one@example.com',
+      'Login ID: first sync ok in N s',
+      'Login ID: started with agent Claude (A) over ssh, account #N one@example.com',
+      open,
+      'Login ID: the browser went to Google',
+      'Login ID: Google replied with a code',
+      'Login ID: code exchange ok, Google account one@example.com, the email matches',
+      'Login ID: trial renewal ok, token lasts 720 s',
+      'Login ID: failed at save: wrong_account: another Google user ID',
+      local,
+      open,
+      'Login ID: cancelled at browser sign-in: by its caller, and no browser opened the link',
+      local,
+      open,
+      'Login ID: cancelled at browser sign-in: the agent or its access changed, and no browser opened the link',
+      local,
+      open,
+      'Login ID: cancelled at browser sign-in: an account was removed, and no browser opened the link'
+    ])
+  })
+  it('logs why a login could not open', async () => {
+    const lines = watchLog()
+    vi.mocked(shell.openExternal).mockRejectedValueOnce(
+      new Error('Failed to open: http://127.0.0.1:1/signin/private')
+    )
+    await expect(start('local')).rejects.toThrow('login_unavailable')
+    vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server) {
+      const error = Object.assign(new Error('listen EACCES 127.0.0.1'), { code: 'EACCES' })
+      queueMicrotask(() => this.emit('error', error))
+      return this
+    })
+    await expect(start('local')).rejects.toThrow('callback_unavailable')
+    const local = 'Login ID: started with agent  (A) over local, new account'
+    expect(lines()).toEqual([
+      local,
+      'Login ID: link ready on port N, open until TIME',
+      expect.stringMatching(
+        /^Login ID: cancelled at browser sign-in: could not open it: Error at \S*desktop-logins\.test\.ts:\d+, and no browser opened the link$/
+      ),
+      local,
+      'Login ID: failed at browser sign-in: EACCES: listen EACCES 127.0.0.1'
+    ])
   })
   it('stops a reconnect when its account is removed and still allows Add', async () => {
     vi.mocked(exchange).mockResolvedValue(grant)

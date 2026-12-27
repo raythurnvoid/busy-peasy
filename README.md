@@ -172,6 +172,25 @@ If Outlook needs you to sign in again, click **Sign in** on its Windows notifica
 recent background renewal timeout and its outcome in `%APPDATA%\busy-peasy\outlook-renewal-<account id>.log`.
 The log contains a UTC time and a short message.
 
+### Log
+
+`%APPDATA%\busy-peasy\busy-peasy.log` has one line for each login step, token renewal, sync, access change, calendar
+change and app update, with the reason of each failure. It names accounts by email. It never holds a token, a code or
+the text of an event. All steps of one login have the same `Login` ID.
+
+In a `Renewal` line, `invalid_grant` means that Google ended the sign-in. Google does not say why. For example, the
+user removed the app's access, nobody used the sign-in for six months, or the account has more than 100 sign-ins of
+this app. See [Google's list](https://developers.google.com/identity/protocols/oauth2#expiration).
+
+`agent-log.jsonl` in the same folder shows what agents did. It has the full request of each write, with title, times,
+guests and description. A sign-in is there without its request. It never holds a token.
+
+At 2 MB each of the two files becomes `<name>.old` and replaces the one before it.
+
+```powershell
+Get-Content "$env:APPDATA\busy-peasy\busy-peasy.log" -Tail 100
+```
+
 ### Release
 
 Bump `version` in `package.json` and push the reviewed change to main. Run the **Release** workflow on main.

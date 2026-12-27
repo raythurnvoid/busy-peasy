@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type ServerResponse } from 'node:http'
+import { emailMatch } from '../../log'
 import { safeSignInError, SignInError } from '../../sign-in'
 import { NeedsSignInError } from '../../sync/scheduler'
 
@@ -127,13 +128,23 @@ async function tokenRequest(
     body: new URLSearchParams(body),
     signal
   })
-  const json = (await res.json()) as TokenResponse
+  const json = (await res.json().catch((error) => {
+    throw error instanceof SyntaxError ? new Error(`HTTP ${res.status} without JSON`) : error
+  })) as TokenResponse
   // invalid_grant: the refresh token was revoked or expired (7 days while the Google app is in testing).
   if (signal && (!res.ok || !json.access_token)) {
-    throw new SignInError(undefined, `Google rejected token request (HTTP ${res.status})`)
+    throw new SignInError(undefined, `Google rejected token request (HTTP ${res.status})`, {
+      cause: json.error
+    })
   }
-  if (json.error === 'invalid_grant') throw new NeedsSignInError('Google sign-in needed')
-  if (!res.ok || !json.access_token) throw new Error('Google token request failed: ' + (json.error ?? res.status))
+  if (json.error === 'invalid_grant')
+    throw new NeedsSignInError('Google sign-in needed', {
+      cause: `HTTP ${res.status} invalid_grant`
+    })
+  if (!res.ok || !json.access_token)
+    throw new Error('Google token request failed: ' + (json.error ?? res.status), {
+      cause: 'HTTP ' + res.status
+    })
   return json
 }
 
@@ -155,6 +166,8 @@ export async function signInGoogle(
     openBrowser(url: string): Promise<void> | void
     now(): number
     save(tokens: GoogleTokens, signal: AbortSignal): Promise<void>
+    // Writes a line to the log.
+    note(text: string): void
   },
   cancel: AbortSignal,
   loginHint?: string
@@ -177,23 +190,29 @@ export async function signInGoogle(
         url.pathname !== '/callback' ||
         url.searchParams.get('state') !== state
       ) {
+        if (!done && !response && url.pathname === '/callback')
+          deps.note('address refused: old_address. The login stays open')
         res.writeHead(404).end()
         return
       }
       // Only the first matching callback can save. Keep its page waiting through the save.
       response = res
       const code = url.searchParams.get('code')
+      deps.note('Google replied with ' + (code ? 'a code' : 'an error'))
       if (!code) {
         const error = url.searchParams.get('error')
-        if (error === 'access_denied') return onAbort()
+        if (error === 'access_denied') return stop('Access was not allowed at Google')
         const reason =
           error === 'admin_policy_enforced'
             ? 'Google administrator policy'
             : 'Google rejected the sign-in request'
-        return finish(new SignInError(undefined, reason))
+        return finish(new SignInError(undefined, reason, { cause: error }))
       }
       try {
         const tokens = await exchangeCode(client, deps, code, redirectUri, verifier, signal)
+        deps.note(
+          `code exchange ok, Google account ${tokens.email}${emailMatch(tokens.email, loginHint)}`
+        )
         signal.throwIfAborted()
         await deps.save(tokens, signal)
         finish(null, tokens.email)
@@ -201,8 +220,13 @@ export async function signInGoogle(
         finish(error)
       }
     })
+    const stop = (why: string): void => finish(new DOMException(why, 'AbortError'))
     const onAbort = (): void =>
-      finish(new DOMException('Google sign-in was cancelled', 'AbortError'))
+      stop(
+        timeout.signal.aborted
+          ? 'No reply from Google in five minutes'
+          : 'Google sign-in was cancelled'
+      )
     const timer = setTimeout(() => timeout.abort(), SIGN_IN_TIMEOUT)
     signal.addEventListener('abort', onAbort)
 
@@ -234,6 +258,9 @@ export async function signInGoogle(
       const address = server.address()
       if (address === null || typeof address === 'string') return finish(new Error('Could not start sign-in'))
       redirectUri = `http://127.0.0.1:${address.port}/callback`
+      deps.note(
+        `link ready on port ${address.port}, open until ${new Date(Date.now() + SIGN_IN_TIMEOUT).toISOString()}`
+      )
       const auth = new URL(AUTH_URL)
       auth.search = new URLSearchParams({
         client_id: client.id,

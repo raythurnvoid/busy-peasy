@@ -2,7 +2,10 @@ import { net, safeStorage, shell } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { listAccounts, upsertAccount } from './db/accounts'
 import { openDb } from './db/db'
-import { addGoogle, forgetGoogle } from './google-session'
+import { addGoogle, forgetGoogle, withGoogle } from './google-session'
+import { firstSyncs } from './log'
+import { watchLog } from './log-lines'
+import { GoogleAuthError } from './providers/google/client'
 import { GOOGLE_SCOPES } from './providers/google/oauth'
 import { signInFailure } from './sign-in'
 
@@ -95,14 +98,15 @@ describe('Google sign-in', () => {
     upsertAccount(db, 'google', email, null, 0)
     const { page } = browser('two@example.com')
     const message = 'That’s a different account. Sign in with one@example.com.'
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      const error = await addGoogle(db, new AbortController().signal, email).catch((e) => e)
-      expect(signInFailure('Google', error)).toBe(message)
-      expect(log.mock.calls).toEqual([['Google', 'sign-in failed:', 'Different account']])
-    } finally {
-      log.mockRestore()
-    }
+    const logged = watchLog()
+    const error = await addGoogle(db, new AbortController().signal, email, 'abc123').catch((e) => e)
+    expect(signInFailure('Google', error, 'abc123')).toBe(message)
+    expect(logged()).toEqual([
+      'Login ID: link ready on port N, open until TIME',
+      'Login ID: Google replied with a code',
+      'Login ID: code exchange ok, Google account two@example.com, but this login is for one@example.com',
+      'Login ID: failed: Different account'
+    ])
     expect(listAccounts(db).map((a) => a.email)).toEqual([email])
     const html = await (await page).text()
     expect(html).toContain(message)
@@ -154,6 +158,106 @@ describe('Google sign-in', () => {
     }
     await saving.promise
     expect(listAccounts(db)).toEqual([])
+  })
+
+  it('logs a good login, then each renewal with its lifetime or its reason', async () => {
+    const lines = watchLog()
+    const db = openDb(':memory:')
+    browser()
+    vi.mocked(safeStorage.encryptStringAsync).mockResolvedValueOnce(Buffer.from('example'))
+    await addGoogle(db, new AbortController().signal, email)
+    expect(firstSyncs.get(1), 'its first sync gets the same ID').toMatch(/^[0-9a-f]{6}$/)
+    const renew = async (body: object, status = 200): Promise<unknown> => {
+      vi.mocked(net.fetch).mockResolvedValueOnce(Response.json(body, { status }))
+      return withGoogle(db, 1, (deps) => deps.getAccessToken()).catch(() => {})
+    }
+    await renew({ error: 'server_error', error_description: 'private-text' }, 503)
+    await renew({ error: 'invalid_grant' }, 400)
+    expect(await renew({ access_token: 'private-access', expires_in: 3599 })).toBe('private-access')
+    const read = vi.fn().mockRejectedValueOnce(new GoogleAuthError()).mockResolvedValueOnce('read')
+    expect(await withGoogle(db, 1, read)).toBe('read')
+    expect(lines()).toEqual([
+      'Login ID: link ready on port N, open until TIME',
+      'Login ID: Google replied with a code',
+      'Login ID: code exchange ok, Google account one@example.com, the email matches',
+      'Login ID: saved account #1 one@example.com',
+      'Renewal one@example.com: failed: Google token request failed: server_error: HTTP 503',
+      'Renewal one@example.com: failed: Google sign-in needed: HTTP 400 invalid_grant',
+      'Renewal one@example.com: ok, token lasts 3599 s',
+      'Renewal one@example.com: Google refused the current token. Asking for a new one'
+    ])
+  })
+
+  it('never logs a secret, also not from the error of a library', async () => {
+    const lines = watchLog()
+    const secrets = {
+      code: '4/0AVMBsJgAbCdEfGh',
+      access: 'ya29.a0AfB_byAbCdEfGh',
+      refresh: '1//0gAbCdEfGhIjKl',
+      id: `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({ email, sub: 'one' })).toString('base64url')}.c2lnbmF0dXJl`
+    }
+    const seen: string[] = Object.values(secrets)
+    const reply = {
+      access_token: secrets.access,
+      refresh_token: secrets.refresh,
+      id_token: secrets.id,
+      scope: GOOGLE_SCOPES.join(' ')
+    }
+    const body = JSON.stringify(reply)
+    // How Google's answer goes wrong, and which library then throws.
+    const failures = {
+      none: async () => Response.json(reply),
+      'refused with an echo': async () =>
+        Response.json({ error: secrets.code, error_description: body }, { status: 400 }),
+      'the reply is not JSON': async () => new Response(secrets.access + body),
+      'fetch shows the address': async (_: unknown, init?: RequestInit) => {
+        throw new TypeError(
+          'Failed to parse URL from https://oauth2.googleapis.com/token?' + init!.body
+        )
+      },
+      'the save shows the grant': async () => {
+        vi.mocked(safeStorage.encryptStringAsync).mockRejectedValueOnce(
+          new Error('Cannot encrypt ' + body)
+        )
+        return Response.json(reply)
+      }
+    }
+    for (const [name, answer] of Object.entries(failures)) {
+      const db = openDb(':memory:')
+      vi.mocked(safeStorage.encryptStringAsync)
+        .mockReset()
+        .mockResolvedValueOnce(Buffer.from('example'))
+      if (name === 'the save shows the grant') vi.mocked(safeStorage.encryptStringAsync).mockReset()
+      vi.mocked(net.fetch).mockImplementationOnce((async (url: string, init: RequestInit) => {
+        seen.push((init.body as URLSearchParams).get('code_verifier')!)
+        return answer(url, init)
+      }) as never)
+      vi.mocked(shell.openExternal).mockImplementationOnce(async (url) => {
+        const auth = new URL(url).searchParams
+        const callback = auth.get('redirect_uri')!
+        seen.push(callback, auth.get('state')!, auth.get('code_challenge')!)
+        void fetch(
+          callback + '?' + new URLSearchParams({ code: secrets.code, state: auth.get('state')! })
+        )
+      })
+      const result = await addGoogle(db, new AbortController().signal, email, 'abc123').then(
+        () => 'saved',
+        (error) => signInFailure('Google', error, 'abc123')
+      )
+      expect(result, name).toBe(name === 'none' ? 'saved' : 'Sign-in failed. Try again.')
+    }
+    const text = lines().join('\n')
+    expect(seen).toHaveLength(4 + 5 * 4)
+    for (const secret of seen) {
+      expect(text).not.toContain(secret)
+      expect(text).not.toContain(encodeURIComponent(secret))
+    }
+    expect(lines().filter((line) => line.includes('failed'))).toEqual([
+      'Login ID: failed: Google rejected token request (HTTP 400): unknown error',
+      'Login ID: failed: HTTP 200 without JSON',
+      expect.stringMatching(/^Login ID: failed: TypeError at \S+ \S+:\d+$/),
+      expect.stringMatching(/^Login ID: failed: Error at \S+ \S+:\d+$/)
+    ])
   })
 
   it('allows removal to finish offline', async () => {

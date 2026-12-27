@@ -18,6 +18,7 @@ function browser(respond: (auth: URL) => string): {
   auth: Promise<URL>
   page: Promise<string>
   save(): Promise<void>
+  note(text: string): void
 } {
   const page = Promise.withResolvers<string>()
   let resolve: (u: URL) => void
@@ -26,6 +27,7 @@ function browser(respond: (auth: URL) => string): {
     auth,
     page: page.promise,
     save: vi.fn(async () => {}),
+    note: vi.fn(),
     openBrowser(url: string) {
       const u = new URL(url)
       resolve(u)
@@ -89,6 +91,12 @@ describe('signInGoogle', () => {
     const verifier = seen[0].get('code_verifier')!
     expect(createHash('sha256').update(verifier).digest('base64url')).toBe(auth.searchParams.get('code_challenge'))
     expect(seen[0].get('code')).toBe('c1')
+    expect(vi.mocked(b.note).mock.calls.map(([line]) => line.replace(/\d+, open.*/, 'N'))).toEqual([
+      'link ready on port N',
+      'address refused: old_address. The login stays open',
+      'Google replied with a code',
+      'code exchange ok, Google account me@gmail.com'
+    ])
   })
 
   it('asks for the labels scope, and signs in also when the user unticked it', async () => {
@@ -134,7 +142,7 @@ describe('signInGoogle', () => {
     await expect(
       signInGoogle(
         client,
-        { openBrowser, save: vi.fn(), fetch: tokenEndpoint({}), now: Date.now },
+        { openBrowser, save: vi.fn(), note: vi.fn(), fetch: tokenEndpoint({}), now: Date.now },
         new AbortController().signal
       )
     ).rejects.toThrow('open your browser')
@@ -164,7 +172,7 @@ describe('signInGoogle', () => {
         { fetch: tokenEndpoint({}), ...b, now: () => 0 },
         new AbortController().signal
       )
-    ).rejects.toThrow('cancelled')
+    ).rejects.toThrow('Access was not allowed at Google')
     expect(await b.page).toContain('Sign-in was cancelled.')
     expect(await b.page).toContain('You can close this tab.')
   })
@@ -174,5 +182,14 @@ describe('refreshGoogleToken', () => {
   it('asks for a new sign-in when the refresh token is no longer valid', async () => {
     const fetchToken = (async () => new Response('{"error":"invalid_grant"}', { status: 400 })) as unknown as typeof fetch
     await expect(refreshGoogleToken(client, 'rt', { fetch: fetchToken, now: () => 0 })).rejects.toBeInstanceOf(NeedsSignInError)
+  })
+
+  it('keeps the reason when the reply of Google breaks off', async () => {
+    const late = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    const reply = { status: 200, json: () => Promise.reject(late) }
+    const fetchToken = (async () => reply) as unknown as typeof fetch
+    await expect(
+      refreshGoogleToken(client, 'rt', { fetch: fetchToken, now: () => 0 })
+    ).rejects.toBe(late)
   })
 })

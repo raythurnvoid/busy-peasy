@@ -1,6 +1,7 @@
 import type { Account, AccountStatus, Calendar, Provider } from '../../shared/api'
 import { GOOGLE_COLOR_LIST, GOOGLE_LABEL_LIST, OUTLOOK_COLORS } from '../../shared/colors'
 import { canonicalZone, isZone } from '../../shared/zones'
+import { log } from '../log'
 import { tx, type Db } from './db'
 
 interface AccountRow {
@@ -219,7 +220,8 @@ export function getCalendarAccount(db: Db, id: number): (CalendarSyncState & { p
 
 // Mirrors the provider's calendar list: new ones are added, gone ones removed (with their events).
 export function syncCalendarList(db: Db, accountId: number, remote: RemoteCalendar[]): void {
-  if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId)) return
+  const account = getAccount(db, accountId)
+  if (!account) return
   const upsert = db.prepare(
     `INSERT INTO calendars (account_id, remote_id, name, color, can_edit, is_primary, default_reminders, conference, time_zone)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -236,7 +238,11 @@ export function syncCalendarList(db: Db, accountId: number, remote: RemoteCalend
     remote_id: string
   }[]
   const del = db.prepare('DELETE FROM calendars WHERE id = ?')
-  for (const row of existing) if (!keep.has(row.remote_id)) del.run(row.id)
+  for (const row of existing) {
+    if (keep.has(row.remote_id)) continue
+    del.run(row.id)
+    log(`Calendar #${row.id}: removed, ${account.email} does not have it any more`)
+  }
 }
 
 export function setCalendarVisible(db: Db, id: number, visible: boolean): void {

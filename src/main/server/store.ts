@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { deleteAccount, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
 import { tx, type Db } from '../db/db'
+import { cause, log } from '../log'
 
 export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('hex')
@@ -61,9 +62,11 @@ export class Failure extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
-    message = explain(code) ?? code
+    message = explain(code) ?? code,
+    // For the log only.
+    options?: ErrorOptions
   ) {
-    super(message)
+    super(message, options)
   }
 }
 
@@ -204,7 +207,13 @@ export class Store {
     const cipher = createDecipheriv('aes-256-gcm', this.key, data.subarray(4, 16))
     cipher.setAAD(Buffer.from(JSON.stringify(['BPK1', this.clientId, type])))
     cipher.setAuthTag(data.subarray(16, 32))
-    return JSON.parse(Buffer.concat([cipher.update(data.subarray(32)), cipher.final()]).toString())
+    try {
+      return JSON.parse(
+        Buffer.concat([cipher.update(data.subarray(32)), cipher.final()]).toString()
+      )
+    } catch {
+      throw new Error('The data key does not fit the saved data')
+    }
   }
 
   change(mutate: (policy: Policy) => void): void {
@@ -215,10 +224,11 @@ export class Store {
         !this.db.prepare('UPDATE server SET policy=? WHERE id=1').run(this.seal('policy', next))
           .changes
       )
-        throw new Error()
+        throw new Error('No settings row')
       this.policy = next
-    } catch {
+    } catch (error) {
       this.policy.access = 'off'
+      log('Access for all agents and apps: off, the settings could not be saved: ' + cause(error))
       throw new Failure(503, 'storage_error')
     }
   }
@@ -234,7 +244,9 @@ export class Store {
     if (target !== undefined) {
       const current = this.grant(target)
       if (current.sub !== grant.sub || current.email !== grant.email)
-        throw new Failure(409, 'wrong_account')
+        throw new Failure(409, 'wrong_account', undefined, {
+          cause: current.email === grant.email ? 'another Google user ID' : 'another email'
+        })
     } else {
       for (const account of listAccounts(this.db)) {
         if (account.email === grant.email || this.grant(account.id).sub === grant.sub)

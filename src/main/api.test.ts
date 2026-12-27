@@ -20,6 +20,8 @@ import { createEvent, deleteEvent, respondEvent, updateEvent } from './event-wri
 import { addGoogle, forgetGoogle } from './google-session'
 import { askApproval, notifyDataChanged, notifySignIn } from './ipc'
 import { forgetOutlookSession, signInOutlook } from './outlook-session'
+import { agentName, firstSyncs } from './log'
+import { watchLog } from './log-lines'
 import { toRecord } from './providers/google/map'
 import type { ReminderScheduler } from './reminders'
 
@@ -242,24 +244,83 @@ describe('sign-in', () => {
   )
 
   it('only blames the network for connection failures and logs no provider data', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {})
     try {
       vi.mocked(addGoogle).mockRejectedValueOnce(
         new Error('Provider error one@example.com?code=private')
       )
       await api.startSignIn('google')
       expect(state()?.error).toBe('Sign-in failed. Try again.')
-      expect(log).toHaveBeenLastCalledWith('Google', 'sign-in failed:', 'Unexpected error')
+      expect(log).toHaveBeenLastCalledWith(
+        expect.stringMatching(/^Login \w{6}: failed: Error at api\.test\.ts:\d+$/)
+      )
       attempts.mockRejectedValueOnce(
         new Error('net::ERR_NAME_NOT_RESOLVED at https://example.com/?code=private')
       )
       await api.startSignIn('outlook')
       expect(state()?.error).toContain('Can’t reach Microsoft')
-      expect(log).toHaveBeenLastCalledWith('Microsoft', 'sign-in failed:', 'NAME_NOT_RESOLVED')
+      expect(log).toHaveBeenLastCalledWith(
+        expect.stringMatching(/^Login \w{6}: failed: ERR_NAME_NOT_RESOLVED$/)
+      )
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|example.com/)
     } finally {
       log.mockRestore()
     }
+  })
+
+  it('logs each step and ending of a login in the app window', async () => {
+    const lines = watchLog()
+    const id = upsertAccount(db, 'outlook', email, null, 0, 'persist:outlook')
+    attempts.mockResolvedValueOnce({ email })
+    await api.startSignIn('outlook', id)
+    expect(firstSyncs.get(id), 'its first sync gets the same ID').toMatch(/^[0-9a-f]{6}$/)
+    attempts.mockResolvedValueOnce({ email: 'two@example.com' })
+    await api.startSignIn('outlook', id)
+    attempts.mockRejectedValueOnce(new DOMException('Sign-in closed', 'AbortError'))
+    await api.startSignIn('outlook')
+    vi.mocked(addGoogle).mockRejectedValueOnce(
+      new DOMException('No reply from Google in five minutes', 'AbortError')
+    )
+    await api.startSignIn('google')
+    const wait = (_: unknown, signal: AbortSignal): Promise<void> =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    vi.mocked(addGoogle).mockImplementationOnce(wait).mockImplementationOnce(wait)
+    await api.startSignIn('google')
+    await api.startSignIn('google')
+    await api.cancelSignIn()
+    await api.removeAccount(id)
+    // Removed while the login waits for an earlier removal.
+    const gone = upsertAccount(db, 'google', 'gone@example.com', null, 0)
+    const forgetting = Promise.withResolvers<void>()
+    vi.mocked(forgetGoogle).mockReturnValueOnce(forgetting.promise)
+    const removal = api.removeAccount(gone)
+    await Promise.resolve()
+    await api.startSignIn('google', gone)
+    forgetting.resolve()
+    await removal
+    await vi.waitFor(() => expect(lines().at(-1)).toContain('is gone'))
+    const added = 'Login ID: started in the app window, Google, new account'
+    const microsoft = `Login ID: started in the app window, Microsoft, account #${id} ${email}`
+    expect(lines()).toEqual([
+      microsoft,
+      `Login ID: Microsoft gave a token for ${email}, the email matches`,
+      `Login ID: saved account #${id} ${email}`,
+      microsoft,
+      `Login ID: Microsoft gave a token for two@example.com, but this login is for ${email}`,
+      'Login ID: failed: Different account',
+      'Login ID: started in the app window, Microsoft, new account',
+      'Login ID: cancelled: Sign-in closed',
+      added,
+      'Login ID: cancelled: No reply from Google in five minutes',
+      added,
+      added,
+      'Login ID: cancelled: replaced by a newer login',
+      'Login ID: cancelled: by the user',
+      `Account #${id} ${email}: removed in the app`,
+      `Account #${gone} gone@example.com: removed in the app`,
+      `Login ID: refused: account #${gone} is gone`
+    ])
+    firstSyncs.clear()
   })
 
   it('keeps another card open, cancels a matching Add and respects Cancel on removal', async () => {
@@ -512,10 +573,30 @@ describe('event writes', () => {
       vi.mocked(write).mockRejectedValue(new Error('Failed'))
     }
     const input = { calendarId: 1, title: 'x', start: record.start, end: record.end, allDay: false, startDate: null, endDate: null, location: '', description: '' }
+    const lines = watchLog()
     await expect(api.createEvent(input)).rejects.toThrow('Failed')
     await expect(api.updateEvent(id, { title: 'x' })).rejects.toThrow('Failed')
     await expect(api.deleteEvent(id)).rejects.toThrow('Failed')
     expect(syncNow).toHaveBeenCalledTimes(3)
+    vi.mocked(deleteEvent).mockResolvedValueOnce(undefined)
+    await agentName.run('Claude', () => api.deleteEvent(id))
+    await expect(api.updateEvent(99, { title: 'x' })).rejects.toThrow('no longer exists')
+    const odd = { 'Lunch with Ann': 1, location: 'x' }
+    await expect(api.updateEvent(99, odd)).rejects.toThrow('no longer exists')
+    await expect(api.respondEvent(99, 'declined', 'event')).rejects.toThrow('no longer exists')
+    await expect(api.respondEvent(99, 'Lunch' as never, 'event')).rejects.toThrow()
+    // Which account, by whom and why it failed. No title.
+    const where = 'calendar #1 of me@gmail.com'
+    expect(lines()).toEqual([
+      `Change by the app window: createEvent, ${where}: failed: Failed`,
+      `Change by the app window: updateEvent #${id} (title), ${where}: failed: Failed`,
+      `Change by the app window: deleteEvent #${id}, ${where}: failed: Failed`,
+      `Change by Claude: deleteEvent #${id}, ${where}: ok`,
+      'Change by the app window: updateEvent #99 (title): failed: This event no longer exists.',
+      'Change by the app window: updateEvent #99 (location): failed: This event no longer exists.',
+      'Change by the app window: respondEvent #99 (declined): failed: This event no longer exists.',
+      'Change by the app window: respondEvent #99: failed: Invalid arguments'
+    ])
   })
 
   it('refuses to edit a meeting the organizer canceled', async () => {

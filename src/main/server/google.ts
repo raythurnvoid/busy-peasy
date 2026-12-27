@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { finishSync, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
 import { GoogleAuthError, type GoogleDeps } from '../providers/google/client'
+import { cause, firstSyncs, log, stillSignedOut, synced, syncName } from '../log'
 import { GOOGLE_SCOPES, LABELS_SCOPE } from '../providers/google/oauth'
 import { syncGoogleAccount } from '../providers/google/sync'
 import { getGoogleSeries } from '../providers/google/write'
@@ -95,15 +96,18 @@ async function tokens(
       ...args
     })
   })
-  const value = (await response.json()) as Tokens
-  if (response.status === 400 && value.error === 'invalid_grant') throw new GoogleAuthError()
+  const value = (await response.json().catch((error) => {
+    throw error instanceof SyntaxError ? new Error(`HTTP ${response.status} without JSON`) : error
+  })) as Tokens
+  const status = `HTTP ${response.status} ${value.error ?? ''}`.trim()
+  if (response.status === 400 && value.error === 'invalid_grant') throw new GoogleAuthError(status)
   if (
     !response.ok ||
     !value.access_token ||
     !Number.isFinite(value.expires_in) ||
     value.expires_in <= 0
   )
-    throw new Failure(502, 'provider_error')
+    throw new Failure(502, 'provider_error', undefined, { cause: status })
   if (value.scope !== undefined || args.grant_type === 'authorization_code') {
     const actual = new Set(
       (value.scope ?? '')
@@ -113,8 +117,13 @@ async function tokens(
     const expected = permissions(config)
     // Windows can use the classic colors if the user declines labels.
     if (config.windows) actual.add(LABELS_SCOPE)
-    if (actual.size !== expected.length || expected.some((s) => !actual.has(s)))
-      throw new Failure(409, 'wrong_permissions')
+    const missing = expected.filter((s) => !actual.has(s)).map((s) => s.split('/').at(-1))
+    if (missing.length || actual.size !== expected.length)
+      throw new Failure(409, 'wrong_permissions', undefined, {
+        cause: missing.length
+          ? 'a box at Google was not ticked: ' + missing.join(', ')
+          : 'Google gave more than Busy Peasy asked for'
+      })
   }
   return value
 }
@@ -203,6 +212,11 @@ export async function renew(
   }
 }
 
+// renew takes two minutes off the time Google gave.
+export function lifetime({ until }: Renewal['access']): string {
+  return `token lasts ${Math.round((until - Date.now()) / 1000) + 120} s`
+}
+
 interface Session {
   controller: AbortController
   retryAt?: number
@@ -215,6 +229,8 @@ interface Session {
 
 export class Google {
   private sessions = new Map<number, Session>()
+  // When the log last said that an account must sign in again.
+  private signedOut = new Map<number, number>()
   constructor(
     private store: Store,
     private config: Config
@@ -233,13 +249,18 @@ export class Google {
     return this.sessions.get(id)?.confirmed === true
   }
 
+  private email(id: number): string | undefined {
+    return getAccount(this.store.db, id)?.email
+  }
+
   private session(id: number): Session {
     if (!this.sessions.has(id)) this.sessions.set(id, { controller: new AbortController() })
     return this.sessions.get(id)!
   }
 
-  connect(id: number, access: Renewal['access']): AbortSignal {
+  connect(id: number, access: Renewal['access'], login: string): AbortSignal {
     this.invalidate(id, 'replaced')
+    firstSyncs.set(id, login)
     const session = this.session(id)
     session.access = access
     this.sync(id)
@@ -249,8 +270,12 @@ export class Google {
   private async refresh(id: number, session: Session): Promise<string> {
     const grant = this.store.grant(id)
     const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(20_000)])
-    const result = await renew(this.config, grant, signal)
+    const result = await renew(this.config, grant, signal).catch((error) => {
+      log(`Renewal ${grant.email}: failed: ${cause(error)}`)
+      throw error
+    })
     signal.throwIfAborted()
+    log(`Renewal ${grant.email}: ok, ${lifetime(result.access)}`)
     if (result.grant.refresh !== grant.refresh) this.store.rotate(id, result.grant)
     session.access = result.access
     return result.access.token
@@ -297,23 +322,27 @@ export class Google {
         signal.throwIfAborted()
         return value
       } catch (error) {
-        if (session.controller.signal.aborted) throw new Failure(409, 'account_changed')
+        const { aborted, reason } = session.controller.signal
+        if (aborted) throw new Failure(409, 'account_changed', undefined, { cause: reason })
         if (
           error instanceof GoogleAuthError &&
           session.access &&
           session.access.until > Date.now() &&
           !retry
         ) {
+          log(`Renewal ${this.email(id)}: Google refused the current token. Asking for a new one`)
           session.access = undefined
           continue
         }
         if (needsSignIn(error)) {
           this.invalidate(id)
+          log(`Account #${id} ${this.email(id)}: must sign in again: ${cause(error)}`)
+          this.signedOut.set(id, Date.now())
           setAccountStatus(this.store.db, id, 'needs-sign-in', 'Sign in again.')
-          throw new Failure(409, 'needs-sign-in')
+          throw new Failure(409, 'needs-sign-in', undefined, { cause: error })
         }
         if (!session.access || session.access.until <= Date.now()) session.confirmed = false
-        throw new Failure(502, 'provider_error')
+        throw new Failure(502, 'provider_error', undefined, { cause: error })
       }
     }
   }
@@ -329,7 +358,15 @@ export class Google {
     const db = this.store.db
     for (const account of listAccounts(db)) {
       const id = account.id
-      if ((only !== undefined && id !== only) || account.status === 'needs-sign-in') continue
+      if (only !== undefined && id !== only) continue
+      if (account.status === 'needs-sign-in') {
+        // Once a day, so the log of today also shows why a calendar is old.
+        if (Date.now() - (this.signedOut.get(id) ?? 0) >= 86_400_000) {
+          log(stillSignedOut(account))
+          this.signedOut.set(id, Date.now())
+        }
+        continue
+      }
       const session = this.session(id)
       if (session.syncing) {
         session.queued = true
@@ -337,14 +374,27 @@ export class Google {
       }
       if (session.retryAt && Date.now() < session.retryAt) continue
       setAccountStatus(db, id, 'syncing', null)
+      const name = syncName(account)
+      const start = Date.now()
       session.syncing = this.read(id, (deps, signal) =>
         syncGoogleAccount({ ...deps, signal, readOnly: true, db, now: Date.now }, id)
       )
-        .then(() => {
-          if (!session.controller.signal.aborted)
-            session.confirmed = finishSync(db, id, 'ok', null, Date.now())
+        .then((count) => {
+          if (session.controller.signal.aborted) return
+          session.confirmed = finishSync(db, id, 'ok', null, Date.now())
+          log(`${name} ${synced(count, start)}`)
         })
-        .catch(() => {
+        .catch((error) => {
+          const { code } = error as Failure
+          if (code === 'account_changed') return log(`${name} stopped: ${cause(error)}`)
+          const wait = session.retryAt && session.retryAt > Date.now()
+          const next =
+            code === 'needs-sign-in'
+              ? 'after a new sign-in'
+              : wait
+                ? 'after ' + new Date(session.retryAt!).toISOString()
+                : 'in two minutes'
+          log(`${name} failed: ${cause(error)}. Next try ${next}`)
           if (session.controller.signal.aborted) return
           session.confirmed = false
           finishSync(db, id, 'error', 'Sync failed. Retrying.')

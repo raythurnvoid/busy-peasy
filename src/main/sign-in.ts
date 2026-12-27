@@ -1,18 +1,22 @@
+import { cause, log } from './log'
+
 // Only these errors are safe to show beside the sign-in button.
 export class SignInError extends Error {
   constructor(
     message = 'Sign-in failed. Try again.',
-    readonly reason = message
+    readonly reason = message,
+    options?: ErrorOptions
   ) {
-    super(message)
+    super(message, options)
   }
 }
 
 // Provider errors can contain the address, the redirect URL or credentials. Log only known reasons.
-export function signInFailure(provider: string, error: unknown): string {
-  const failure = safeSignInError(provider, error)
-  console.error(provider, 'sign-in failed:', failure.reason)
-  return failure.message
+export function signInFailure(provider: string, error: unknown, login: string): string {
+  const reason = error instanceof SignInError ? error.reason : cause(error)
+  const more = error instanceof SignInError && error.cause ? ': ' + cause(error.cause) : ''
+  log(`Login ${login}: failed: ${reason}${more}`)
+  return safeSignInError(provider, error).message
 }
 
 export function safeSignInError(provider: string, error: unknown): SignInError {

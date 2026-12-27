@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { getCalendarSyncState, listCalendars, upsertAccount } from '../../db/accounts'
 import { openDb, type Db } from '../../db/db'
 import { deleteEvents, listEventsInRange, upsertEvents } from '../../db/events'
+import { watchLog } from '../../log-lines'
 import { noteLocalWrite } from '../../sync/local-writes'
 import { GOOGLE_BASE } from './client'
 import { toRecord, type GoogleEvent } from './map'
@@ -114,7 +115,11 @@ describe('syncGoogleAccount', () => {
       route = answer(labels)
       await syncGoogleAccount(deps(), account)
       route = answer(new Response('{"error":{"errors":[{"reason":"insufficientPermissions"}]}}', { status: 403 }))
-      await expect(syncGoogleAccount(deps(), account)).resolves.toBeUndefined()
+      await expect(syncGoogleAccount(deps(), account)).resolves.toEqual({
+        calendars: 1,
+        full: 0,
+        changes: 1
+      })
       const [me] = listCalendars(db)
       expect(me.labelsRead).toBe(false)
       expect(me.colors.map((c) => c.key)).toEqual(['ocean', 'fire', 'mine', 'mine2'])
@@ -223,6 +228,24 @@ describe('syncGoogleAccount during a local write', () => {
       cursors.push(getCalendarSyncState(db, 1)!.cursor)
     }
     expect(cursors).toEqual(['s1', 's1', 's1', 's9'])
+  })
+
+  it('logs which calendar stopped the sync, and which one is gone', async () => {
+    const lines = watchLog()
+    const team = { id: 'team@group', summary: 'Team', accessRole: 'reader' }
+    route = (path) => {
+      if (path === 'users/me/calendarList') return { items: [...calendarList.items, team] }
+      if (path === EVENTS) return { items: [], nextSyncToken: 's2' }
+      return new Response('{"error":{"errors":[{"reason":"notFound"}]}}', { status: 404 })
+    }
+    await expect(syncGoogleAccount(deps(), account)).rejects.toThrow('Google 404 notFound')
+    route = (path) =>
+      path === 'users/me/calendarList' ? calendarList : { items: [], nextSyncToken: 's3' }
+    await syncGoogleAccount(deps(), account)
+    expect(lines()).toEqual([
+      'Calendar #2: not read. The sync of its account stops here',
+      'Calendar #2: removed, me@gmail.com does not have it any more'
+    ])
   })
 
   it('commits a calendar when only another calendar got a write', async () => {

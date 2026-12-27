@@ -252,8 +252,17 @@ The service keeps an encrypted refresh grant and encrypted access settings in th
 Calendar rows, people and addresses are plaintext. Exclude state, client homes, browser storage, credentials
 and the host key from routine backups. Encrypt and tightly control any approved consistent snapshot.
 A missing or mismatched key stops startup. Preserve the files and recover the original key, or plan a fresh
-setup. Never copy a signed-in desktop account. Inspect `journalctl -u busy-peasy.service`
-for start and stop messages. Check account health on the private page. After a crash systemd restarts the
+setup. Never copy a signed-in desktop account.
+
+To see what happened, run `sudo journalctl -u busy-peasy.service --since today`. It has one line for each login step, token
+renewal, sync, access change, start and stop, with the reason of each failure. It names accounts by email. It never holds a
+token, a code or the text of an event. All steps of one login have the same `Login` ID.
+
+In a `Renewal` line, `invalid_grant` means that Google ended the sign-in. Google does not say why. For example, the user
+removed the app's access, nobody used the sign-in for six months, or the account has more than 100 sign-ins of this app.
+See [Google's list](https://developers.google.com/identity/protocols/oauth2#expiration).
+
+Check account health on the private page. After a crash systemd restarts the
 service. For exit 78 fix configuration, permissions or state first. Check OS crash reporting separately.
 
 On Linux amd64 with Node 24, pnpm and dpkg, run `pnpm build:server`, `pnpm test:server` and

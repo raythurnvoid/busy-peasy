@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { upsertAccount } from './db/accounts'
 import { openDb, type Db } from './db/db'
+import { watchLog } from './log-lines'
 import {
   newOutlookPartition,
   removeUnusedPartitions,
@@ -11,7 +12,7 @@ import {
   signInOutlook,
   withOutlook
 } from './outlook-session'
-import type { OutlookDeps } from './providers/outlook/client'
+import { OutlookAuthError, type OutlookDeps } from './providers/outlook/client'
 import { OWA_APP_ID } from './providers/outlook/token'
 import { NeedsSignInError } from './sync/scheduler'
 
@@ -203,6 +204,7 @@ describe('Outlook renewal', () => {
   afterEach(() => vi.useRealTimers())
 
   it('renews in the same session after an unclear timeout and records the recovery', async () => {
+    const lines = watchLog()
     const { db, partition, account } = setup()
     const run = vi.fn(async (deps: OutlookDeps) => deps.getToken()?.upn)
     const renewing = withOutlook(db, account, run)
@@ -221,6 +223,10 @@ describe('Outlook renewal', () => {
       expect.stringMatching(/outlook-renewal-1\.log$/),
       expect.stringMatching(/^\d{4}-.*Z Outlook timed out\. Retry renewed access\n$/)
     )
+    expect(lines()).toEqual([
+      `Renewal ${email}: failed: Outlook did not respond. Trying once more`,
+      `Renewal ${email}: ok, token lasts 3600 s`
+    ])
   })
 
   it('retries when the Microsoft sign-in page is still loading at timeout', async () => {
@@ -238,6 +244,7 @@ describe('Outlook renewal', () => {
   it.each([false, true])(
     'asks for sign-in at a Microsoft login timeout (on retry: %s)',
     async (onRetry) => {
+      const lines = watchLog()
       const { db, account } = setup()
       const run = vi.fn()
       const renewing = withOutlook(db, account, run)
@@ -252,8 +259,24 @@ describe('Outlook renewal', () => {
         expect.any(String),
         expect.stringMatching(/timed out on the Microsoft sign-in page\n$/i)
       )
+      expect(lines().at(-1)).toBe(`Renewal ${email}: failed: Microsoft sign-in needed`)
     }
   )
+
+  it('asks for a new token once when Outlook refuses the current one', async () => {
+    const lines = watchLog()
+    const { db, account } = setup()
+    const run = vi.fn().mockRejectedValueOnce(new OutlookAuthError()).mockResolvedValueOnce('read')
+    const result = withOutlook(db, account, run)
+    await vi.waitFor(() => expect(windows).toHaveLength(1))
+    sendToken()
+    await vi.waitFor(() => expect(windows).toHaveLength(2))
+    sendToken()
+    await expect(result).resolves.toBe('read')
+    const ok = `Renewal ${email}: ok, token lasts 3600 s`
+    const refused = `Renewal ${email}: Outlook refused the current token. Asking for a new one`
+    expect(lines()).toEqual([ok, refused, ok])
+  })
 
   it('stops after one retry and leaves an unclear timeout as a sync error', async () => {
     const { db, account } = setup()

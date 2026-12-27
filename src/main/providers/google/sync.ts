@@ -2,6 +2,7 @@ import { ALL_DAY_SLACK } from '../../../shared/reminders'
 import { listCalendarSyncStates, saveCursor, saveLabels, syncCalendarList, type CalendarSyncState } from '../../db/accounts'
 import { tx, type Db } from '../../db/db'
 import { deleteEvents, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
+import { log, type SyncCount } from '../../log'
 import { localWrites, skipCommit } from '../../sync/local-writes'
 import { GOOGLE_BASE, GoogleHttpError, googleRequest, type GoogleDeps } from './client'
 import { popups, toRecord, type GoogleEvent } from './map'
@@ -49,7 +50,11 @@ function checkPage(page: ListPage<unknown>, seen: Set<string>): void {
   if (token) seen.add(token)
 }
 
-export async function syncGoogleAccount(deps: GoogleSyncDeps, accountId: number): Promise<void> {
+export async function syncGoogleAccount(
+  deps: GoogleSyncDeps,
+  accountId: number
+): Promise<SyncCount> {
+  const count = { calendars: 0, full: 0, changes: 0 }
   const calendars: GoogleCalendar[] = []
   const seen = new Set<string>()
   let pageToken: string | undefined
@@ -96,23 +101,37 @@ export async function syncGoogleAccount(deps: GoogleSyncDeps, accountId: number)
         if (error.status === 403 && error.reason === 'insufficientPermissions') saveLabels(deps.db, calendar.id, null)
       }
     }
-    await syncCalendar(deps, calendar)
+    count.calendars++
+    await syncCalendar(deps, calendar, count).catch((error) => {
+      log(`Calendar #${calendar.id}: not read. The sync of its account stops here`)
+      throw error
+    })
   }
+  return count
 }
 
-async function syncCalendar(deps: GoogleSyncDeps, calendar: CalendarSyncState): Promise<void> {
+async function syncCalendar(
+  deps: GoogleSyncDeps,
+  calendar: CalendarSyncState,
+  count: SyncCount
+): Promise<void> {
   const due = calendar.lastFullSync === null || deps.now() - calendar.lastFullSync > REBASELINE
-  if (!calendar.cursor || due) return runSync(deps, calendar, true)
+  if (!calendar.cursor || due) return runSync(deps, calendar, true, count)
   try {
-    await runSync(deps, calendar, false)
+    await runSync(deps, calendar, false, count)
   } catch (error) {
     // 410: the sync token expired, so a full sync is required.
     if (!(error instanceof GoogleHttpError) || error.status !== 410) throw error
-    await runSync(deps, calendar, true)
+    await runSync(deps, calendar, true, count)
   }
 }
 
-async function runSync(deps: GoogleSyncDeps, calendar: CalendarSyncState, full: boolean): Promise<void> {
+async function runSync(
+  deps: GoogleSyncDeps,
+  calendar: CalendarSyncState,
+  full: boolean,
+  count: SyncCount
+): Promise<void> {
   // Before the first request: a local write after this may be newer than what we read.
   const writesAtStart = localWrites(calendar.id)
   const now = deps.now()
@@ -161,6 +180,8 @@ async function runSync(deps: GoogleSyncDeps, calendar: CalendarSyncState, full: 
 
   deps.signal?.throwIfAborted()
   if (skipCommit(calendar.id, writesAtStart)) return
+  count.changes += latest.size
+  if (full) count.full++
   tx(deps.db, () => {
     upsertEvents(deps.db, calendar.id, [...latest.values()].filter((r) => r !== null), generation)
     deleteEvents(deps.db, calendar.id, [...latest].filter(([, r]) => r === null).map(([id]) => id))

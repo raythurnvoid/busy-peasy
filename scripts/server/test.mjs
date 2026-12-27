@@ -59,7 +59,65 @@ let registration
 let pairKey
 let mcp
 const key = randomBytes(32)
-const markers = ['marker-', 'mock-client-secret', '@example.com', key.toString('hex')]
+const markers = [
+  'marker-',
+  'mock-client-secret',
+  key.toString('hex'),
+  '/signin/',
+  'accounts.google.com',
+  // Event titles and guests. The log may name an account, but never a guest.
+  'guest',
+  'removed@example.com',
+  'Boundary',
+  'All day',
+  'Replacement',
+  'Updated',
+  'Bulk '
+]
+// What a login link holds.
+function hide(args) {
+  for (const name of ['state', 'nonce', 'code_challenge', 'redirect_uri'])
+    markers.push(args.get(name))
+}
+let checked = 0
+// The new log lines that start with one of these words. IDs, ports and times differ in every run.
+async function logged(words, expected, label) {
+  const ids = []
+  const lines = () =>
+    output
+      .slice(checked, output.lastIndexOf('\n') + 1)
+      .split('\n')
+      .filter((line) => words.includes(line.split(' ')[0]))
+      .map((line) =>
+        line
+          .replace(/^Login ([0-9a-f]{6}):/, (_, id) => {
+            if (!ids.includes(id)) ids.push(id)
+            return 'Login ' + 'ABCDEFGH'[ids.indexOf(id)] + ':'
+          })
+          .replace(/ [0-9a-f]{12}\b/, ' ID')
+          .replace(/\([0-9a-f]{12}\)/, '(ID)')
+          .replace(/port \d+/, 'port N')
+          .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, 'TIME')
+          .replace(/in \d+\.\d s/, 'in N s')
+      )
+  for (let i = 0; i < 150 && lines().length < expected.length; i++) await sleep(30)
+  assert.deepEqual(lines(), expected, label)
+  checked = output.length
+}
+// Leaves out the lines up to now.
+async function skipLog() {
+  await sleep(50)
+  checked = output.length
+}
+// The lines of a login that went well up to this step.
+const ready = 'link ready on port N, open until TIME'
+const toGoogle = ['the browser opened the link', 'the browser went to Google']
+const renewed = 'trial renewal ok, token lasts 3600 s'
+const loginLines = (id, ...steps) => steps.map((step) => 'Login ' + id + ': ' + step)
+const matches = (email) => [
+  'Google replied with a code',
+  'code exchange ok, Google account ' + email + ', the email matches'
+]
 async function start() {
   const page = createServer()
   page.listen(0, '127.0.0.1')
@@ -84,7 +142,7 @@ async function waitFor(test, label) {
   }
   assert.fail('Timed out waiting for ' + label)
 }
-async function refuse(label) {
+async function refuse(label, why) {
   const child = await start()
   try {
     await waitFor(
@@ -92,6 +150,10 @@ async function refuse(label) {
       label
     )
     assert.equal(child.exitCode, 78, label)
+    await waitFor(
+      () => output.includes(' failed: ' + why + '. Check configuration'),
+      label + ' in the log'
+    )
   } finally {
     child.kill()
   }
@@ -153,6 +215,8 @@ const page = (route, body, headers) =>
   })
 async function dashboard(route = '/state', body, status = 200) {
   const res = await page(route, body)
+  if (route === '/pair' && body.code !== 'wrong') markers.push(body.code)
+  if (res.data.key) markers.push(res.data.key)
   assert.equal(res.status, status, route + ' returned ' + (res.data.code || res.status))
   return res.data
 }
@@ -177,6 +241,7 @@ const startLogin = (requestId) => dashboard('/sign-in', { requestId })
 function callback(attempt, sub = 'one', bad = {}, email = sub + '@example.com') {
   const { tab, requestId, url } = attempt
   const { searchParams: args } = new URL(url)
+  hide(args)
   const redirect = args.get('redirect_uri')
   assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/callback$/)
   assert.notEqual(new URL(redirect).origin, origin)
@@ -294,6 +359,7 @@ async function browser(login, destination = settings.name, actualOrigin) {
     first.data = await site('begin', first.data)
   }
   const args = new URL(first.data.url).searchParams
+  hide(args)
   const scopes = args.get('scope').split(' ').map((s) => s.split('/').at(-1))
   assert.ok(
     scopes.includes(destination === settings.windows.name ? 'calendar.events' : 'calendar.events.readonly'),
@@ -390,9 +456,15 @@ async function terminalLogin() {
   env.STATE_DIRECTORY = path('new')
   write('new/fake', '{}')
   await boot()
+  await skipLog()
   assert.equal(mode('r/login.sock'), 0o600, 'calendar readers cannot use the terminal socket')
   const invalid = await privateTerminal('add  718')
   assert.ok(!invalid.link && invalid.text().includes('invalid_request'), 'never forward the dashboard')
+  await logged(
+    ['Login'],
+    ['Login refused for login.mjs add: invalid_request'],
+    'a refused command is in the log'
+  )
   const login = async (command, sub, email) => {
     const t = await privateTerminal(command)
     const b = await browser({ via: 'local', link: t.link }, hostname().slice(0, 48))
@@ -407,6 +479,18 @@ async function terminalLogin() {
     assert.equal(status, 200, 'one Google sign-in saves the calendar')
     const saved = 'Saved account ' + (i + 1) + ', ' + sub + '@example.com. Checking first sync.\nSync complete.\n'
     assert.ok(text.endsWith(saved), 'the terminal shows which account it saved')
+    const lines = [
+      'started with login.mjs add, new account',
+      ready,
+      ...toGoogle,
+      'the browser came back from Google',
+      'Google replied with a code',
+      'code exchange ok, Google account ' + sub + '@example.com',
+      renewed,
+      'saved account #' + (i + 1) + ' ' + sub + '@example.com',
+      'first sync ok in N s, full, 3 events read'
+    ]
+    await logged(['Login'], loginLines('A', ...lines), 'each step of login.mjs add')
   }
   for (const [sub, code, reason] of [
     ['one', 'already_connected', /^This Google account is already saved\./],
@@ -415,6 +499,24 @@ async function terminalLogin() {
     const { message, text } = await login('add  0', sub)
     assert.match(message, reason, 'the page says what went wrong')
     assert.ok(text.endsWith('Stopped: ' + code + '. ' + message + '\n'), 'the terminal says what went wrong')
+    const lines = [
+      'started with login.mjs add, new account',
+      ready,
+      ...toGoogle,
+      'the browser came back from Google',
+      ...(sub
+        ? [
+            'Google replied with a code',
+            'code exchange ok, Google account one@example.com',
+            renewed,
+            'failed at save: already_connected'
+          ]
+        : [
+            'Google replied with an error',
+            'failed at browser sign-in: consent_failed: access_denied'
+          ])
+    ]
+    await logged(['Login'], loginLines('A', ...lines), 'the log says what went wrong')
   }
   const before = secret(1)
   for (const [sub, email] of reconnects('one')) {
@@ -422,6 +524,26 @@ async function terminalLogin() {
     assert.equal(status, email ? 409 : 200, 'terminal reconnect needs the same Google account')
     assert.ok(text.includes(email ? 'Stopped: wrong_account' : 'Saved account 1,'))
     if (email) assert.equal(secret(1), before)
+    const got = email ?? 'one@example.com'
+    const lines = [
+      'started with login.mjs reconnect, account #1 one@example.com',
+      ready,
+      ...toGoogle,
+      'the browser came back from Google',
+      'Google replied with a code',
+      'code exchange ok, Google account ' +
+        got +
+        (got === 'one@example.com'
+          ? ', the email matches'
+          : ', but this login is for one@example.com'),
+      renewed,
+      ...(!email
+        ? ['saved account #1 one@example.com', 'first sync ok in N s, partial, 3 changes']
+        : [
+            'failed at save: wrong_account: another ' + (sub === 'one' ? 'email' : 'Google user ID')
+          ])
+    ]
+    await logged(['Login'], loginLines('A', ...lines), 'each step of login.mjs reconnect')
   }
   service.kill('SIGHUP')
   await waitFor(() => existsSync(path('r/pair-code')), 'new pairing')
@@ -439,6 +561,7 @@ async function terminalLogin() {
 // The address Google sends the browser to after the login.
 function lastPage(link, sub, more) {
   const args = new URL(link).searchParams
+  hide(args)
   const code = JSON.stringify({
     sub,
     email: sub + '@example.com',
@@ -494,6 +617,13 @@ async function emailLogins() {
   const one = 'one@example.com'
   const two = 'two@example.com'
 
+  const begun = (email, account = 'new account') => [
+    'started with busy-peasy login, ' + account + ' ' + email,
+    ready
+  ]
+  const saves = (email, id) => [...matches(email), renewed, 'saved account #' + id + ' ' + email]
+  const synced = 'first sync ok in N s, partial, 3 changes'
+
   const first = await login('One@Example.com')
   const link = first.text.split('\n')[1]
   assert.deepEqual(
@@ -524,6 +654,17 @@ async function emailLogins() {
     'This address was already used, and the account is saved. An address works only once.\n',
     'one use'
   )
+  await logged(
+    ['Login'],
+    loginLines(
+      'A',
+      ...begun(one),
+      ...saves(one, 1),
+      'first sync ok in N s, full, 3 events read',
+      'address refused: used_address'
+    ),
+    'each step of the first login'
+  )
   assert.equal(await accounts(), '#1 one@example.com ok\nEnd of accounts.\n')
 
   const old = await start(one)
@@ -532,6 +673,18 @@ async function emailLogins() {
   await assert.rejects(fetch(lastPage(old, 'one')), 'a new link closes the old callback')
   await connected(one, lastPage(replacement, 'one'), 'a saved email signs in again')
   assert.notEqual(secret(1), before)
+  await logged(
+    ['Login'],
+    [
+      ...loginLines(
+        'A',
+        ...begun(one, 'account #1'),
+        'cancelled at browser sign-in: replaced by a newer login, and no valid address was pasted'
+      ),
+      ...loginLines('B', ...begun(one, 'account #1'), ...saves(one, 1), synced)
+    ],
+    'the log tells two logins apart'
+  )
   assert.equal(await accounts(), '#1 one@example.com ok\nEnd of accounts.\n', 'no second account')
 
   const saveNothing = async (email, address, text, label) => {
@@ -554,6 +707,19 @@ async function emailLogins() {
     const address = lastPage(await start(email), sub)
     await saveNothing(email, address, text, 'the email decides')
     await saveNothing(email, address, text, 'the reason stays')
+    await logged(
+      ['Login'],
+      loginLines(
+        'A',
+        ...begun(email, email === one ? 'account #1' : undefined),
+        'Google replied with a code',
+        'code exchange ok, Google account ' + sub + '@example.com, but this login is for ' + email,
+        renewed,
+        'failed at save: wrong_account',
+        'address refused: the login has ended'
+      ),
+      'the log names both emails'
+    )
   }
   await saveNothing(
     two,
@@ -561,11 +727,21 @@ async function emailLogins() {
     'Access was not allowed at Google. Nothing changed. Start again.',
     'consent refused'
   )
+  const refused = (...lines) =>
+    logged(['Login'], loginLines('A', ...begun(two), ...lines), lines.at(-1))
+  await refused(
+    'Google replied with an error',
+    'failed at browser sign-in: consent_failed: access_denied'
+  )
   await saveNothing(
     two,
     lastPage(await start(two), 'two', { scopes: args.get('scope').replace(/ \S+$/, '') }),
     'Not every calendar box was ticked at Google. Nothing changed. Start again and tick them all.',
     'one box not ticked'
+  )
+  await refused(
+    'Google replied with a code',
+    'failed at code exchange: wrong_permissions: a box at Google was not ticked: calendar.calendarlist.readonly'
   )
   const late = lastPage(await start(two), 'two')
   google({ offset: 10 * 60_000 })
@@ -575,6 +751,14 @@ async function emailLogins() {
     'This sign-in has ended. Links last ten minutes. Start again for a new one.',
     'expired'
   )
+  await fails(
+    [two, 'I logged in'],
+    'This sign-in has ended. Links last ten minutes. Start again for a new one.' + again(two)
+  )
+  await refused(
+    'expired at browser sign-in: no valid address was pasted',
+    'address refused: the login has ended'
+  )
   google()
   google({ revoked: true })
   await saveNothing(
@@ -583,6 +767,7 @@ async function emailLogins() {
     'Google did not finish the sign-in. Nothing changed. Start again.',
     'the trial renewal must work'
   )
+  await refused(...matches(two), 'failed at trial renewal: HTTP 400 invalid_grant')
   google()
   await saveNothing(
     'new@example.com',
@@ -595,6 +780,20 @@ async function emailLogins() {
     'This is not an email address. Use: busy-peasy login name@gmail.com\n'
   )
   await fails([], 'Use: busy-peasy login name@gmail.com\n')
+  for (const args of [[one + "'" + late], [one + late, late], [late + one]])
+    await fails(
+      args,
+      'This is not an email address. Use: busy-peasy login name@gmail.com\n',
+      'no space'
+    )
+  await logged(
+    ['Login'],
+    [
+      'Login for new@example.com: address refused, no login is open',
+      ...Array(4).fill('Login refused: invalid_email')
+    ],
+    'refused before a login starts'
+  )
 
   // Two commands can return before the first calendar read has finished.
   google({ stall: 'one' })
@@ -609,6 +808,16 @@ async function emailLogins() {
       text: 'Connected one@example.com. A newer sign-in replaced this one during sync. Check the newer result.\n'
     },
     'the first command cannot claim the second sync'
+  )
+  await logged(
+    ['Login'],
+    [
+      ...loginLines('A', ...begun(one, 'account #1'), ...saves(one, 1)),
+      ...loginLines('B', ...begun(one, 'account #1'), ...saves(one, 1)),
+      ...loginLines('A', 'first sync stopped: account_changed: replaced'),
+      ...loginLines('B', synced)
+    ],
+    'a newer login stops the first sync of the older one'
   )
 
   const actions = (label) => read('mail/actions').split(label).length - 1
@@ -627,6 +836,14 @@ async function emailLogins() {
     assert.deepEqual(await finishing, { code: 1, text }, 'late renewal must stop before saving')
     assert.equal(secret(1), state)
     google()
+    const steps = loginLines('A', ...begun(one, 'account #1'), ...matches(one))
+    if (replace)
+      steps.push(
+        ...loginLines('A', 'cancelled at trial renewal: replaced by a newer login'),
+        ...loginLines('B', ...begun(one, 'account #1'))
+      )
+    else steps.push(...loginLines('A', 'expired at trial renewal'))
+    await logged(['Login'], steps, 'the log says at which step it ended')
   }
 
   google({ delayGrant: true })
@@ -641,6 +858,20 @@ async function emailLogins() {
     await login(one, '-', lastPage(await start(one), 'one') + '\n'),
     { code: 0, text: 'Connected one@example.com. Calendar synced.\n' },
     'private input finishes the login'
+  )
+  await logged(
+    ['Login'],
+    [
+      ...loginLines(
+        'A',
+        'cancelled at browser sign-in: replaced by a newer login, and no valid address was pasted'
+      ),
+      ...loginLines('B', ...begun(one, 'account #1'), 'Google replied with a code'),
+      ...loginLines('B', 'address refused: busy_address. The login stays open'),
+      ...loginLines('B', ...saves(one, 1).slice(1), synced),
+      ...loginLines('C', ...begun(one, 'account #1'), ...saves(one, 1), synced)
+    ],
+    'two pastes at the same time'
   )
 
   // Wrong pastes. The sign-in stays open for the right one.
@@ -674,6 +905,37 @@ async function emailLogins() {
   await fails([two, address.replace('state=', 'state=wrong')], stale + '\n', 'wrong state')
   const spoiled = ' "' + address.slice(7).replace(/(.{90})/g, '$1 \n') + '"\n'
   await connected(two, spoiled, 'quotes, spaces, line breaks and no http://')
+  const kept = [
+    'empty',
+    'google',
+    'other',
+    'cut',
+    'old',
+    '',
+    'cut',
+    'cut',
+    'cut',
+    'old',
+    'old'
+  ].flatMap((name) =>
+    name
+      ? ['address refused: ' + name + '_address. The login stays open']
+      : [
+          'Google replied with a code',
+          'code exchange failed: HTTP 400 invalid_grant. The login stays open'
+        ]
+  )
+  await logged(
+    ['Login'],
+    loginLines(
+      'A',
+      ...begun(two),
+      ...kept,
+      ...saves(two, 2),
+      'first sync ok in N s, full, 3 events read'
+    ),
+    'the reason of each wrong paste'
+  )
 
   // A browser on this computer needs no paste.
   const local = await start(two)
@@ -696,12 +958,44 @@ async function emailLogins() {
     /You logged in as one@example\.com, but this command is for two@example\.com\./,
     'the page says the reason'
   )
+  const stays = 'address refused: cut_address. The login stays open'
+  await logged(
+    ['Login'],
+    [
+      ...loginLines(
+        'A',
+        ...begun(two, 'account #2'),
+        stays,
+        stays,
+        stays,
+        ...saves(two, 2),
+        synced
+      ),
+      ...loginLines('A', 'address refused: used_address'),
+      ...loginLines('B', ...begun(two, 'account #2'), 'Google replied with a code'),
+      ...loginLines(
+        'B',
+        'code exchange ok, Google account one@example.com, but this login is for two@example.com'
+      ),
+      ...loginLines('B', renewed, 'failed at save: wrong_account')
+    ],
+    'a browser on the server'
+  )
 
   google({ failEvents: true })
   await fails(
     [two, lastPage(await start(two), 'two')],
     'Connected two@example.com. The first sync failed. The account is saved, and the server tries again every two minutes.\n',
     'no false sync'
+  )
+  await logged(
+    ['Login', 'Calendar'],
+    [
+      ...loginLines('A', ...begun(two, 'account #2'), ...saves(two, 2)),
+      'Calendar #2: not read. The sync of its account stops here',
+      'Login A: first sync failed: provider_error: Google 500 INTERNAL. Next try in two minutes'
+    ],
+    'the reason of a failed first sync'
   )
   google({ unauthorized: true })
   await fails(
@@ -712,6 +1006,17 @@ async function emailLogins() {
   )
   assert.match(await accounts(), /two@example\.com needs-sign-in/)
   google()
+  await logged(
+    ['Login', 'Renewal', 'Account'],
+    [
+      ...loginLines('A', ...begun(two, 'account #2'), ...saves(two, 2)),
+      'Renewal two@example.com: Google refused the current token. Asking for a new one',
+      'Renewal two@example.com: ok, token lasts 3600 s',
+      'Account #2 two@example.com: must sign in again: Google token rejected',
+      'Login A: first sync failed: needs-sign-in: Google token rejected. Next try after a new sign-in'
+    ],
+    'a new account that must sign in again'
+  )
 
   // As a person runs it, in a real terminal. The prompt waits for the paste.
   const typed = (email) => {
@@ -808,6 +1113,10 @@ async function emailLogins() {
     code: 1,
     text: 'Connected one@example.com. The account was removed during sync.\n'
   })
+  await waitFor(
+    () => /Login \w+: first sync stopped: account_changed: removed\n/.test(output),
+    'the removal in the log'
+  )
   google()
   pairKey = undefined
 
@@ -844,6 +1153,144 @@ async function emailLogins() {
   env.STATE_DIRECTORY = saved
   console.log(
     'PASS login with an email: two commands, a terminal paste, a local browser, reconnect, every refusal and wrong paste'
+  )
+}
+
+// Logins that never come back. Someone who reads only the log must see what was missing.
+async function lostLogins() {
+  const saved = env.STATE_DIRECTORY
+  mkdirSync(path('lost'))
+  env.STATE_DIRECTORY = path('lost')
+  const google = (options = {}) => write('lost/fake', JSON.stringify(options))
+  google()
+  await boot()
+  await skipLog()
+  const local = ['started with login.mjs add, new account', ready]
+  const tunnel = ['started with login.mjs add over SSH, new account', ready]
+  const ends = async (t, lines, label) => {
+    google({ offset: 10 * 60_000 })
+    await t.closed
+    google()
+    await logged(['Login'], loginLines('A', ...lines), label)
+  }
+  const page = ({ link }) => browser({ via: 'local', link }, hostname().slice(0, 48))
+
+  await ends(
+    await privateTerminal('add  0'),
+    [...local, 'expired at browser sign-in: no browser opened the link'],
+    'nobody opens the link'
+  )
+  let t = await privateTerminal('add  0')
+  await page(t)
+  await ends(
+    t,
+    [...local, ...toGoogle, 'expired at browser sign-in: no reply from Google arrived'],
+    'nobody finishes the login at Google'
+  )
+
+  const forwarded = async () => {
+    const t = await privateTerminal('add  54887')
+    t.socket.write('ready\n')
+    await waitFor(() => t.text().includes('/signin/'), 'link over SSH')
+    const link = new URL(t.text().match(/http:\S+/)[0])
+    markers.push(link.pathname)
+    const socket = t.text().match(/Forward (google-\w+)\.sock/)[1]
+    return { ...t, get: (host, route = link.pathname) => http(socket, route, undefined, { host }) }
+  }
+  await ends(
+    await forwarded(),
+    [...tunnel, 'expired at browser sign-in: no browser opened the link through SSH'],
+    'no SSH forward'
+  )
+  t = await forwarded()
+  assert.equal((await t.get('127.0.0.1:8080')).status, 403)
+  assert.equal((await t.get('127.0.0.1:8080', '/favicon.ico')).status, 403)
+  const wrongPort = 'a browser was refused, it did not use 127.0.0.1:54887. The login stays open'
+  await ends(
+    t,
+    [...tunnel, wrongPort, 'expired at browser sign-in: no browser opened the link through SSH'],
+    'an SSH forward from another port'
+  )
+  t = await forwarded()
+  for (let i = 0; i < 2; i++) assert.equal((await t.get('127.0.0.1:54887')).status, 200)
+  await ends(
+    t,
+    [...tunnel, toGoogle[0], 'expired at browser sign-in: nobody clicked Sign in with Google'],
+    'the link is only opened'
+  )
+
+  t = await privateTerminal('add  0')
+  const b = await page(t)
+  const reply = await b.consent('one')
+  // Google never sees these codes, so the fake does not note them.
+  const code = (args) => markers.push(new URLSearchParams(args).get('code'))
+  code(reply.reply)
+  google({ networkDown: true })
+  assert.equal((await b.send(reply)).status, 409)
+  await t.closed
+  google()
+  await logged(
+    ['Login'],
+    loginLines(
+      'A',
+      ...local,
+      ...toGoogle,
+      'the browser came back from Google',
+      'Google replied with a code',
+      'failed at code exchange: fetch failed: ECONNREFUSED'
+    ),
+    'no network at the code exchange'
+  )
+
+  service.kill('SIGHUP')
+  await waitFor(() => existsSync(path('r/pair-code')), 'new pairing')
+  pairKey = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
+  const add = { provider: 'google' }
+  const wanted = 'asked by the private page, new account, open until TIME'
+  google({ noPort: true })
+  assert.equal((await dashboard('/sign-in', add, 503)).code, 'callback_unavailable')
+  google()
+  await logged(
+    ['Login'],
+    [
+      ...loginLines('A', wanted, 'failed: EMFILE: listen EMFILE'),
+      'Login refused on the private page: callback_unavailable'
+    ],
+    'no free port for the reply of Google'
+  )
+
+  // The service restarts while three logins are open.
+  const email = 'one@example.com'
+  const command = (address) => privateTerminal(JSON.stringify({ email, address, terminal: false }))
+  const { text } = JSON.parse((await command()).text())
+  const address = lastPage(text.match(/https:\S+/)[0], 'one')
+  code(new URL(address).search)
+  await privateTerminal('add  0')
+  callback(await dashboard('/sign-in', add))
+  await stop()
+  await boot()
+  assert.match((await command(address)).text(), /No sign-in is open for one@example\.com\./)
+  const stopped = 'cancelled at browser sign-in: the service stopped, and no '
+  await logged(
+    ['Login', 'Service'],
+    [
+      ...loginLines('A', 'started with busy-peasy login, new account ' + email, ready),
+      ...loginLines('B', ...local),
+      ...loginLines('C', wanted, ready),
+      ...loginLines('B', stopped + 'browser opened the link'),
+      ...loginLines('A', stopped + 'valid address was pasted'),
+      ...loginLines('C', 'cancelled: the service stopped'),
+      'Service stopped ' + JSON.parse(read('r/agent-api.json')).version,
+      'Service ready ' + JSON.parse(read('r/agent-api.json')).version + ', accounts: 0',
+      'Login for ' + email + ': address refused, no login is open'
+    ],
+    'a restart ends the open logins'
+  )
+  pairKey = undefined
+  await stop()
+  env.STATE_DIRECTORY = saved
+  console.log(
+    'PASS log of lost logins: link not opened, no reply, SSH missing or on another port, no network, no port, restart'
   )
 }
 
@@ -946,6 +1393,7 @@ async function links(agent, rpc) {
     assert.deepEqual((await agent('listAccounts')).result.map(a => a.id), [nativeId])
     console.log('PASS ' + via + ' proxy, caller, tab, expiry, cancellation, denial and revocation')
   }
+  await skipLog()
   const ssh = { ...add, via: 'ssh' }
   const paired = await request({ provider: 'google' })
   const wrongRoute = await privateTerminal('request  0', paired.requestId)
@@ -987,6 +1435,56 @@ async function links(agent, rpc) {
   control({ offset: 31 * 60_000 })
   assert.equal((await get(r)).status, 'expired')
   control()
+  // The command starts late, so the request ends before its link.
+  r = await request(ssh)
+  control({ offset: 25 * 60_000 })
+  t = await terminalRequest(r)
+  control({ offset: 31 * 60_000 })
+  await t.closed
+  control()
+  const asked = 'asked by agent Alpha (ID) over SSH, new account, open until TIME'
+  const tunnel = ['started with login.mjs request over SSH, new account', ready]
+  const claimed = ['started with login.mjs request, new account', ready]
+  await logged(
+    ['Login'],
+    [
+      'Login A: asked by agent Alpha (ID), new account, open until TIME',
+      'Login refused for login.mjs request: stale_request',
+      'Login A: cancelled: by its caller',
+      ...loginLines(
+        'B',
+        asked,
+        ...tunnel,
+        'cancelled at browser sign-in: by its caller, and no browser opened the link through SSH'
+      ),
+      ...loginLines(
+        'C',
+        asked,
+        ...tunnel,
+        'cancelled at browser sign-in: the command stopped, and no browser opened the link through SSH'
+      ),
+      ...loginLines(
+        'C',
+        ...claimed,
+        'cancelled at browser sign-in: by its caller, and no browser opened the link'
+      ),
+      'Login refused for login.mjs request: stale_request',
+      ...loginLines(
+        'D',
+        asked,
+        ...claimed,
+        'cancelled at browser sign-in: the caller has no access any more, and no browser opened the link'
+      ),
+      ...loginLines('E', asked, 'expired: nobody ran the SSH command'),
+      ...loginLines(
+        'F',
+        asked,
+        ...claimed,
+        'cancelled at browser sign-in: the request expired, and no browser opened the link'
+      )
+    ],
+    'every ending of a request over SSH'
+  )
   console.log('PASS private SSH request, caller isolation, cancellation, revocation and expiry')
   const command = spawn(runtime, [join(source, 'busy-peasy.mjs'), '--agent=Test', 'login', 'ssh'], {
     env
@@ -1020,6 +1518,7 @@ async function links(agent, rpc) {
   console.log('PASS approved Linux CLI login ssh shows the link, same MCP client checks sync')
   for (const via of ['private', 'public', 'ssh', 'local']) {
     const sub = ['ssh', 'local'].includes(via) ? 'tunnel' : 'web'
+    await skipLog()
     const start = await rpc('startSignIn', { ...add, via })
     const link = via === 'ssh' ? (await terminalRequest(start)).link : start.link
     assert.ok(link)
@@ -1056,6 +1555,90 @@ async function links(agent, rpc) {
         assert.equal((await get(r)).accountId, accountId)
         await waitFor(async () => (await get(r)).sync === 'ok', 'fresh reconnect sync')
       }
+    }
+    if (['ssh', 'local'].includes(via)) {
+      const email = 'tunnel@example.com'
+      const saved = 'account #' + accountId + ' ' + email
+      const begun = (id, agent, account) =>
+        via === 'ssh'
+          ? loginLines(
+              id,
+              'asked by agent ' + agent + ' (ID) over SSH, ' + account + ', open until TIME',
+              'started with login.mjs request, ' + account,
+              ready,
+              ...toGoogle
+            )
+          : loginLines(id, 'started with agent ' + agent + ' (ID), ' + account, ready, ...toGoogle)
+      const exchanged = 'code exchange ok, Google account '
+      await logged(
+        ['Login'],
+        [
+          ...begun('A', 'Test', 'new account'),
+          ...loginLines('A', 'another browser tab was refused. The login stays open'),
+          ...loginLines(
+            'A',
+            'the browser came back from Google',
+            'Google replied with a code',
+            exchanged + email,
+            renewed,
+            'saved ' + saved
+          ),
+          ...loginLines('A', 'first sync ok in N s, full, 3 events read'),
+          ...begun('B', 'Alpha', saved),
+          ...loginLines(
+            'B',
+            'the browser came back from Google',
+            ...matches(email),
+            renewed,
+            'failed at save: wrong_account: another Google user ID'
+          ),
+          ...begun('C', 'Alpha', saved),
+          ...loginLines('C', 'the browser came back from Google', 'Google replied with a code'),
+          ...loginLines(
+            'C',
+            exchanged + 'other@example.com, but this login is for ' + email,
+            renewed
+          ),
+          ...loginLines('C', 'failed at save: wrong_account: another email'),
+          ...begun('D', 'Alpha', saved),
+          ...loginLines(
+            'D',
+            'the browser came back from Google',
+            ...matches(email),
+            renewed,
+            'saved ' + saved
+          ),
+          ...loginLines('D', 'first sync ok in N s, partial, 3 changes')
+        ],
+        'each step of an agent login over ' + via
+      )
+    }
+    if (via === 'local') {
+      const page = await request({ accountId, via })
+      await dashboard('/sign-in/cancel', { requestId: page.requestId })
+      await request({ accountId, via })
+      await dashboard('/accounts/remove', { id: accountId })
+      const started = 'started with agent Alpha (ID), account #' + accountId + ' tunnel@example.com'
+      await logged(
+        ['Login', 'Account'],
+        [
+          ...loginLines(
+            'A',
+            started,
+            ready,
+            'cancelled at browser sign-in: on the private page, and no browser opened the link'
+          ),
+          ...loginLines('B', started, ready),
+          'Account #' + accountId + ' tunnel@example.com: removed on the private page',
+          ...loginLines(
+            'B',
+            'cancelled at browser sign-in: an account was removed, and no browser opened the link'
+          )
+        ],
+        'an open agent login ends with its account'
+      )
+      console.log('PASS local MCP add, HTTP reconnect, cancel and removal of an open login')
+      continue
     }
     await dashboard('/accounts/remove', { id: accountId })
     console.log(
@@ -1215,12 +1798,15 @@ async function freshPrivate() {
     name: settings.name, private: settings.private, devices: settings.devices, user: settings.user
   }))
   env.GOOGLE_CLIENT_ID = ''
-  await refuse('empty Desktop override cannot fall back to hosted mode')
+  await refuse(
+    'empty Desktop override cannot fall back to hosted mode',
+    'No setting GOOGLE_CLIENT_ID'
+  )
   env.GOOGLE_CLIENT_ID = native.GOOGLE_CLIENT_ID
-  await refuse('missing Desktop secret')
+  await refuse('missing Desktop secret', 'No credential google-client-secret')
   delete env.GOOGLE_CLIENT_ID
   write('credentials/google-client-secret', 'mock-client-secret')
-  await refuse('missing Desktop ID')
+  await refuse('missing Desktop ID', 'No setting GOOGLE_CLIENT_ID')
   rmSync(path('credentials/google-client-secret'))
   await boot()
   const pair = async () => {
@@ -1254,9 +1840,15 @@ async function freshPrivate() {
   await stop()
   const hostedLogin = read('credentials/login')
   write('credentials/login', JSON.stringify({ name: settings.name }))
-  await refuse('a name alone cannot enroll a Desktop client on a hosted-only database')
+  await refuse(
+    'a name alone cannot enroll a Desktop client on a hosted-only database',
+    'Desktop credentials required'
+  )
   rmSync(path('credentials/login'))
-  await refuse('removing the private setting cannot enroll a Desktop client either')
+  await refuse(
+    'removing the private setting cannot enroll a Desktop client either',
+    'Desktop credentials required'
+  )
   write('credentials/login', hostedLogin)
   await boot('hosted-only login still works after restoring the setting')
   assert.deepEqual((await dashboard()).routes, { native: false, private: true })
@@ -1276,7 +1868,7 @@ async function freshPrivate() {
   assert.deepEqual((await dashboard()).routes, { native: true, private: true })
   await stop()
   env.GOOGLE_CLIENT_ID = 'different-client'
-  await refuse('cannot replace the enrolled Desktop client')
+  await refuse('cannot replace the enrolled Desktop client', 'Wrong Desktop client')
   console.log('PASS private-only database accepts first Desktop client, rejects changing it')
   pairKey = undefined
   Object.assign(env, native)
@@ -1290,10 +1882,10 @@ async function test() {
   await freshPrivate()
   control()
   write('c/google-client-secret', 'mock-client-secret')
-  await refuse('missing key')
+  await refuse('missing key', 'No credential data-key')
   for (const n of [31, 33]) {
     write('c/data-key', randomBytes(n))
-    await refuse('wrong key length ' + n)
+    await refuse('wrong key length ' + n, 'Wrong Google client or data key')
   }
   write('c/data-key', key)
   // The release package supports native.conf without a client override.
@@ -1318,6 +1910,7 @@ async function test() {
   }
   await terminalLogin()
   await emailLogins()
+  await lostLogins()
   await boot()
   assert.ok(!existsSync(path('r/private.sock')) && !existsSync(path('r/public.sock')))
   await stop()
@@ -1329,7 +1922,7 @@ async function test() {
   write('c/login', JSON.stringify(settings))
   markers.push(machine, 'mock-web-secret')
   await boot()
-  await refuse('exclusive lock')
+  await refuse('exclusive lock', 'ERR_SQLITE_ERROR: database is locked')
   assert.deepEqual(
     ['r/agent.sock', 'r/agent-api.json', 'd/calendar.db', 'r/login.sock'].map(mode),
     [0o660, 0o640, 0o600, 0o600],
@@ -1344,6 +1937,7 @@ async function test() {
   }
   console.log('PASS Linux startup, invalid keys, exclusive lock, private modes, callback headers')
   await dashboard('/state', undefined, 403)
+  await skipLog()
   service.kill('SIGHUP')
   await waitFor(() => existsSync(path('r/pair-code')), 'pairing file')
   assert.equal(mode('r/pair-code'), 0o600)
@@ -1365,6 +1959,15 @@ async function test() {
       403,
       'dashboard rejects ' + header
     )
+  await logged(
+    ['Browser'],
+    [
+      'Browser pairing: new code, open until TIME',
+      'Browser pairing: browser ID paired until TIME',
+      'Browser pairing: refused, no code is open'
+    ],
+    'browser pairing made and refused'
+  )
   const extra = (await dashboard('/devices/code', {})).code
   const paired = await dashboard('/pair', { code: extra })
   const outstanding = await page('/devices/code', {}, { 'x-busy-peasy-dashboard': paired.key })
@@ -1377,6 +1980,21 @@ async function test() {
   control()
   const blocked = (await dashboard('/devices/code', {})).code
   for (let i = 0; i < 5; i++) await dashboard('/pair', { code: 'wrong' }, 403)
+  await logged(
+    ['Browser'],
+    [
+      'Browser pairing: new code, open until TIME',
+      'Browser pairing: browser ID paired until TIME',
+      'Browser pairing: new code, open until TIME',
+      'Browser ID: removed',
+      'Browser pairing: refused, no code is open',
+      'Browser pairing: new code, open until TIME',
+      'Browser pairing: refused, no code is open',
+      'Browser pairing: new code, open until TIME',
+      ...Array(5).fill('Browser pairing: refused, wrong code')
+    ],
+    'a removed browser and wrong codes'
+  )
   const afterFailedGuesses = await page('/pair', { code: blocked })
   if (afterFailedGuesses.status === 200)
     await dashboard('/devices/remove', { id: (await dashboard()).devices[1].id })
@@ -1389,6 +2007,7 @@ async function test() {
   )
   assert.equal((await http('agent', '/v1/hello', { nonce }, { origin })).status, 403)
   assert.equal((await http('agent', '/v1/hello', { nonce }, { host: 'no' })).status, 403)
+  await skipLog()
   const client = await register('Alpha')
   const token = client.token
   const agent = (method, params, status) => call(token, method, params, status)
@@ -1437,6 +2056,28 @@ async function test() {
   const third = await register('Third')
   await call(registration, 'register', { name: 'Fourth' }, 429)
   for (const id of [third.id, alias.id]) await dashboard('/agents/remove', { id, program: false })
+  await logged(
+    ['Agent', 'App', 'Access'],
+    [
+      'Agent Alpha (ID): asked for access',
+      'Agent Alpha (ID): allowed, read only',
+      'App Program (ID): asked for access',
+      'App Program (ID): allowed, summaries',
+      'Access for all agents and apps: off',
+      'Access for all agents and apps: read',
+      'Agent Deny (ID): asked for access',
+      'Agent Deny (ID): denied',
+      'Agent Deny (ID): removed',
+      'Agent Alpha (ID): asked for access',
+      'App PROGRAM: refused, registration_limit',
+      'Agent Deny (ID): asked for access',
+      'Agent Third (ID): asked for access',
+      'Agent Fourth: refused, registration_limit',
+      'Agent Third (ID): removed',
+      'Agent Alpha (ID): removed'
+    ],
+    'who asked for access and what the user answered'
+  )
   const examples = readFileSync(new URL('../../docs/linux-server.md', import.meta.url), 'utf8')
     .split('## HTTP from a private Bash terminal')[1]
     .split('```')
@@ -1487,6 +2128,7 @@ async function test() {
   write(idPath, publicId)
   await links(agent, rpc)
   const add = { provider: 'google' }
+  await skipLog()
   const expire = (await agent('startSignIn', add)).result
   control({ offset: 31 * 60_000 })
   assert.equal((await agent('getSignIn', { requestId: expire.requestId })).result.status, 'expired')
@@ -1503,6 +2145,27 @@ async function test() {
   await receive(callback(timed), 400)
   await dashboard('/sign-in/finish', callback(timed), 409)
   control()
+  const wanted = (who) => 'asked by ' + who + ', new account, open until TIME'
+  await logged(
+    ['Login'],
+    [
+      ...loginLines(
+        'A',
+        wanted('agent Alpha (ID)'),
+        'expired: nobody started it on the private page'
+      ),
+      ...loginLines('B', wanted('agent Alpha (ID)'), 'cancelled: by its caller'),
+      ...loginLines('C', wanted('the private page'), ready, 'Google replied with an error'),
+      ...loginLines('C', 'failed: at Google reply: consent_failed: access_denied'),
+      ...loginLines('D', wanted('the private page'), ready),
+      ...loginLines(
+        'D',
+        'address refused: the login waits for no reply',
+        'expired: no reply from Google arrived'
+      )
+    ],
+    'every ending on the private page'
+  )
   const login = await rpc('startSignIn', add)
   assert.equal(login.link, origin + '/')
   assert.equal((await rpc('addAccount', add)).requestId, login.requestId)
@@ -1535,6 +2198,22 @@ async function test() {
   assert.equal(exchanges(), beforeExchange + 1, 'two clicks exchange the Google code only once')
   control({ stall: 'one' })
   assert.equal(saved.status, 'done', 'the paired page saves after one Google sign-in')
+  const otherTab = 'another browser tab was refused. The login stays open'
+  const unfinished = 'the private page could not finish: '
+  await logged(
+    ['Login'],
+    [
+      ...loginLines('A', wanted('agent Test (ID)'), ready),
+      'Login refused on the private page: sign_in_busy',
+      ...loginLines('A', unfinished + 'Google has not replied yet. The login stays open'),
+      ...loginLines('A', 'address refused: old_address', 'Google replied with a code', otherTab),
+      ...loginLines('A', unfinished + 'old_address. The login stays open'),
+      ...loginLines('A', unfinished + 'busy_address. The login stays open'),
+      ...loginLines('A', 'code exchange ok, Google account one@example.com', renewed),
+      ...loginLines('A', 'saved account #' + saved.accountId + ' one@example.com')
+    ],
+    'each step on the private page'
+  )
   await submit(finish, 409)
   assert.equal((await get()).accountId, saved.accountId)
   const accountId = saved.accountId
@@ -1555,7 +2234,7 @@ async function test() {
   )
   await stop()
   write('c/data-key', randomBytes(32))
-  await refuse('replacement key')
+  await refuse('replacement key', 'The data key does not fit the saved data')
   write('c/data-key', key)
   control()
   // Version 0.5.19 saved an owner. Everything else must survive the upgrade.
@@ -1564,6 +2243,17 @@ async function test() {
   old.clients = old.clients.filter((c) => c.level !== 'pending')
   assert.deepEqual(policy(), old, 'an upgrade drops only the retired owner')
   await status('ok')
+  const { version } = JSON.parse(read('r/agent-api.json'))
+  await logged(
+    ['Service', 'Renewal', 'Sync'],
+    [
+      'Service stopped ' + version,
+      'Service ready ' + version + ', accounts: 1',
+      'Renewal one@example.com: ok, token lasts 3600 s',
+      'Sync one@example.com: ok in N s, full, 3 events read'
+    ],
+    'start, renewal and sync'
+  )
   await rpc('getSignIn', { requestId: login.requestId }, true)
   await call(retry.token, 'listAccounts', {}, 401)
   assert.ok(read('d/actions').includes('renewed-rotated'), 'rotated refresh survives restart')
@@ -1751,12 +2441,20 @@ async function test() {
   assert.equal((await submit(await reconnect(), 409)).code, 'renewal_failed', 'reject write scope on refresh')
   await status('ok')
   console.log('PASS added write scope on renewal rejected, original account still connected')
+  await skipLog()
   control({ delayGrant: true })
   const cancelled = await reconnect()
   const lateResult = submit(cancelled, 409)
   await sleep(60)
   await dashboard('/sign-in/cancel', { requestId: cancelled.requestId })
   await lateResult
+  const owned =
+    'asked by agent Alpha (ID), account #' + accountId + ' one@example.com, open until TIME'
+  await logged(
+    ['Login'],
+    loginLines('A', owned, ready, 'Google replied with a code', 'cancelled: on the private page'),
+    'no success line after the end'
+  )
   control({ delayRefresh: true })
   const lateSave = submit(await reconnect(), 409)
   await waitFor(() => read('d/actions').includes('delayed-renewal'), 'delayed renewal')
@@ -1773,6 +2471,29 @@ async function test() {
   )
   assert.equal((await limited(range(14, 15))).result.incomplete, true, 'program partial flag')
   assert.equal((await rpc('listEvents', range(14, 15))).warnings[0].code, 'sync-pending')
+  const broken = new DatabaseSync(path('d/calendar.db'))
+  broken.exec(
+    "CREATE TRIGGER full BEFORE UPDATE OF policy ON server BEGIN SELECT RAISE(FAIL, 'no space'); END"
+  )
+  await dashboard('/access', { access: 'read' }, 503)
+  await agent('listAccounts', {}, 403)
+  broken.exec('DROP TRIGGER full')
+  broken.exec('ALTER TABLE accounts RENAME TO gone')
+  await dashboard('/state', undefined, 500)
+  broken.exec('ALTER TABLE gone RENAME TO accounts')
+  broken.close()
+  await dashboard('/access', { access: 'read' })
+  await logged(
+    ['Access', 'Request'],
+    [
+      'Access for all agents and apps: off',
+      'Access for all agents and apps: read',
+      'Access for all agents and apps: off, the settings could not be saved: ERR_SQLITE_ERROR: no space',
+      'Request failed: ERR_SQLITE_ERROR: no such table: accounts',
+      'Access for all agents and apps: read'
+    ],
+    'access lost by a failed save'
+  )
   const second = await dashboard('/sign-in', add)
   const secondId = (await submit(callback(second, 'two'))).accountId
   await status('ok', secondId)
@@ -1787,7 +2508,7 @@ async function test() {
   await stop()
   const swap = new DatabaseSync(path('d/calendar.db'))
   swap.prepare('UPDATE accounts SET secret=? WHERE id=?').run(secrets[1].secret, accountId)
-  await refuse('swapped accounts')
+  await refuse('swapped accounts', 'The data key does not fit the saved data')
   swap.prepare('UPDATE accounts SET secret=? WHERE id=?').run(secrets[0].secret, accountId)
   swap.close()
   await boot()
@@ -1811,6 +2532,7 @@ async function test() {
   control()
   await agent('syncNow')
   await status('ok', secondId)
+  await skipLog()
   control({ offset: 2 * hour, outage: true })
   assert.equal((await rpc('listEvents', range(14, 15))).warnings?.[0]?.code, 'stale')
   await agent('syncNow')
@@ -1825,6 +2547,28 @@ async function test() {
   assert.equal((await warnings())[0], 'needs-sign-in')
   assert.equal((await limited(range(14, 15))).result.incomplete, true)
   assert.equal((await rpc('listEvents', range(12, 13))).warnings[0].code, 'needs-sign-in')
+  const outage = 'failed: provider_error: HTTP 503 server_error'
+  const revoked = 'HTTP 400 invalid_grant'
+  await logged(
+    ['Renewal', 'Sync', 'Account'],
+    [
+      'Renewal two@example.com: ' + outage,
+      'Sync two@example.com: ' + outage + '. Next try in two minutes',
+      'Sync two@example.com: ok in N s, full, 3 events read',
+      'Renewal two@example.com: failed: ' + revoked,
+      'Account #' + secondId + ' two@example.com: must sign in again: ' + revoked,
+      'Sync two@example.com: failed: needs-sign-in: ' + revoked + '. Next try after a new sign-in'
+    ],
+    'failed renewals'
+  )
+  control({ revoked: true, offset: 27 * hour })
+  await agent('syncNow')
+  await agent('syncNow')
+  await logged(
+    ['Renewal', 'Sync', 'Account'],
+    ['Account #' + secondId + ' two@example.com: still must sign in again. Last sync: TIME'],
+    'a reminder once a day'
+  )
   control()
   const request = await rpc('startSignIn', { accountId: secondId })
   await submit(callback(await startLogin(request.requestId), 'two'))
@@ -1847,11 +2591,26 @@ async function test() {
   const count = (await dashboard()).clients.length
   assert.match(await rpc('listAccounts', {}, true), /unauthorized/)
   assert.equal((await dashboard()).clients.length, count)
+  await skipLog()
   const throttle = await dashboard('/sign-in', add)
   control({ throttle: true })
   const throttled = (await submit(callback(throttle, 'three'))).accountId
   await waitFor(
     async () => (await dashboard()).accounts.find((a) => a.id === throttled).status === 'error',
+    'rate limit'
+  )
+  await logged(
+    ['Login', 'Sync'],
+    loginLines(
+      'A',
+      wanted('the private page'),
+      ready,
+      'Google replied with a code',
+      'code exchange ok, Google account three@example.com',
+      renewed,
+      'saved account #' + throttled + ' three@example.com',
+      'first sync failed: provider_error: rate_limited. Next try after TIME'
+    ),
     'rate limit'
   )
   control()
@@ -1868,9 +2627,18 @@ async function test() {
   secret[22] ^= 1
   db.prepare('UPDATE accounts SET secret=?').run(secret)
   db.close()
-  await refuse('modified encrypted record')
-  for (const marker of markers)
+  await refuse('modified encrypted record', 'The data key does not fit the saved data')
+  for (const dir of ['new', 'mail', 'd', 'clean'])
+    markers.push(
+      ...read(dir + '/secrets')
+        .trim()
+        .split('\n')
+    )
+  assert.ok(markers.length > 200 && markers.every((marker) => marker.length > 4))
+  for (const marker of markers) {
     assert.ok(!output.includes(marker), 'private marker in service or MCP log')
+    assert.ok(!output.includes(encodeURIComponent(marker)), 'encoded private marker in the log')
+  }
   console.log('PASS encrypted record authentication, sanitized output and graceful shutdown')
 }
 

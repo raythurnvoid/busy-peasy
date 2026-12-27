@@ -74,13 +74,13 @@ export class Links {
   sweep(removed?: number): void {
     const now = Date.now()
     for (const [id, { caller, login }] of this.requests) {
+      if (!this.allowed(caller)) login.cancel('the caller has no access any more')
       if (
-        !this.allowed(caller) ||
-        (removed !== undefined &&
-          caller !== desktop &&
-          (!login.target.accountId || login.target.accountId === removed))
+        removed !== undefined &&
+        caller !== desktop &&
+        (!login.target.accountId || login.target.accountId === removed)
       )
-        login.end('cancelled')
+        login.cancel('an account was removed')
       if (now >= login.expiresAt) login.end('expired')
       if (now >= login.expiresAt + 10 * 60_000) this.requests.delete(id)
     }
@@ -97,11 +97,11 @@ export class Links {
       .map(({ caller, login }) => ({ ...login.view(), caller }))
   }
 
-  cancel(id: string): void {
+  cancel(id: string, why: string): void {
     const entry = this.requests.get(id)
     if (!entry || entry.caller === desktop || !entry.login.active)
       throw new Failure(409, 'stale_request')
-    entry.login.end('cancelled')
+    entry.login.cancel(why)
   }
 
   async start(caller: string, t: Target, windowsCaller?: string): Promise<BrowserLogin> {
@@ -165,12 +165,19 @@ export class Links {
           return
         }
         const id = this.store.save(result.grant, accountId)
-        this.google.connect(id, result.access)
+        this.google.connect(id, result.access, login.logId)
         return id
       }
     )
     this.requests.set(login.requestId, { caller, login, windowsCaller })
-    if (loopback) await login.listen()
+    if (loopback) {
+      const name = this.store.policy.clients.find((c) => c.id === caller)?.name
+      login.started(
+        `agent ${name} (${caller})`,
+        accountId ? this.store.grant(accountId).email : undefined
+      )
+      await login.listen()
+    }
     return login
   }
 
@@ -179,7 +186,7 @@ export class Links {
     const entry = this.requests.get(id)
     if (!entry || entry.caller !== caller) throw new Failure(404, 'request_not_found')
     const { login } = entry
-    if (cancel) this.cancel(id)
+    if (cancel) this.cancel(id, 'by its caller')
     const account = login.savedId && getAccount(this.store.db, login.savedId)
     return { ...login.view(), sync: account ? account.status : undefined }
   }

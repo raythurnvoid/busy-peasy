@@ -1,7 +1,8 @@
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
-import { begin, exchange, renew, type Config, type Google } from './google'
+import { begin, exchange, lifetime, renew, type Config, type Google } from './google'
 import { getAccount } from '../db/accounts'
+import { cause, emailMatch, log, loginId } from '../log'
 import { target, type BrowserLogin } from './browser-login'
 import type { Links } from './links'
 import { explain, Failure, randomToken, requireValid, type Store } from './store'
@@ -9,6 +10,8 @@ import { explain, Failure, randomToken, requireValid, type Store } from './store
 export type Body = Record<string, unknown>
 interface Request {
   requestId: string
+  // Only in the log. Never part of a link or a reply.
+  logId: string
   caller: string
   accountId?: number
   status: 'waiting' | 'open' | 'done' | 'failed' | 'cancelled' | 'expired'
@@ -21,7 +24,7 @@ interface Request {
     tab: string
     oauth: ReturnType<typeof begin>
     server: Server
-    reply?: { code: string | null }
+    reply?: { code: string | null; error: string | null }
     consumed: boolean
   }
 }
@@ -34,6 +37,12 @@ export function id(value: unknown): number {
 const minute = 60_000
 const active = (r: Request): boolean => r.status === 'waiting' || r.status === 'open'
 const stale = (): Failure => new Failure(409, 'stale_request')
+// What a login still waited for when its time ended. Only for the log.
+function missing(r: Request): string {
+  if (r.status === 'waiting')
+    return r.ssh ? 'nobody ran the SSH command' : 'nobody started it on the private page'
+  return r.attempt?.reply ? 'the private page did not finish it' : 'no reply from Google arrived'
+}
 
 export class SignIns {
   private requests = new Map<string, Request>()
@@ -47,8 +56,15 @@ export class SignIns {
     private links?: Links
   ) {}
 
-  private end(r: Request, status: Request['status'], error?: string): void {
-    r.direct?.end(status === 'expired' ? 'expired' : 'cancelled')
+  private note(r: Request, text: string): void {
+    log(`Login ${r.logId}: ${text}`)
+  }
+
+  // why: only for the log.
+  private end(r: Request, status: Request['status'], error?: string, why = error): void {
+    // The command's own login has written its last line.
+    if (!r.direct && status !== 'done') this.note(r, status + (why ? ': ' + why : ''))
+    r.direct?.end(status === 'expired' ? 'expired' : 'cancelled', undefined, undefined, why)
     r.direct = undefined
     r.status = status
     r.error = error
@@ -56,6 +72,14 @@ export class SignIns {
     r.attempt?.server.closeAllConnections()
     r.attempt = undefined
     r.expiresAt = Date.now() + 30 * minute
+  }
+
+  // The service stops. Its open logins end with it.
+  stop(): void {
+    const why = 'the service stopped'
+    this.terminal?.cancel(why)
+    for (const login of this.emails.values()) login.cancel(why)
+    for (const r of this.requests.values()) if (active(r)) this.end(r, 'cancelled', undefined, why)
   }
 
   sweep(): void {
@@ -67,7 +91,7 @@ export class SignIns {
     for (const r of this.requests.values()) {
       if (r.direct && !r.direct.active) this.finish(r, r.direct)
       if (Date.now() >= r.expiresAt) {
-        if (active(r)) this.end(r, 'expired')
+        if (active(r)) this.end(r, 'expired', undefined, r.direct ? undefined : missing(r))
         else this.requests.delete(r.requestId)
       }
       if (!active(r)) continue
@@ -77,7 +101,8 @@ export class SignIns {
       const allowed =
         paired(r.caller) ||
         (access === 'read' && clients.some((c) => c.id === r.caller && c.level === 'read'))
-      if (!allowed || (r.attempt && !paired(r.attempt.device))) this.end(r, 'cancelled')
+      if (!allowed || (r.attempt && !paired(r.attempt.device)))
+        this.end(r, 'cancelled', undefined, 'the caller has no access any more')
     }
   }
 
@@ -129,6 +154,7 @@ export class SignIns {
     }
     const r: Request = {
       requestId: randomToken(),
+      logId: loginId(),
       caller,
       ssh,
       accountId,
@@ -136,6 +162,14 @@ export class SignIns {
       expiresAt: Date.now() + 30 * minute
     }
     this.requests.set(r.requestId, r)
+    const account = accountId
+      ? `account #${accountId} ${this.store.grant(accountId).email}`
+      : 'new account'
+    const client = this.store.policy.clients.find((c) => c.id === caller)
+    this.note(
+      r,
+      `asked by ${client ? `agent ${client.name} (${caller})` : 'the private page'}${ssh ? ' over SSH' : ''}, ${account}, open until ${new Date(r.expiresAt).toISOString()}`
+    )
     return r
   }
 
@@ -182,7 +216,7 @@ export class SignIns {
     if (!r || r.caller !== caller) throw new Failure(404, 'request_not_found')
     if (method === 'cancelSignIn') {
       if (r.status !== 'waiting' && !r.direct) throw stale()
-      this.end(r, 'cancelled')
+      this.end(r, 'cancelled', undefined, 'by its caller')
     }
     return this.view(r)
   }
@@ -211,12 +245,24 @@ export class SignIns {
         args.getAll('code').length + args.getAll('error').length !== 1 ||
         (!code && !args.get('error'))
       ) {
+        // A browser also asks for an icon.
+        if (req.url?.startsWith('/callback?'))
+          this.note(
+            r,
+            'address refused: ' +
+              (!attempt || attempt.reply || Date.now() >= r.expiresAt
+                ? 'the login waits for no reply'
+                : args.has('state') && args.get('state') !== attempt.oauth.state
+                  ? 'old_address'
+                  : 'cut_address')
+          )
         res
           .writeHead(400, { 'Content-Type': 'text/plain' })
           .end('Invalid or expired sign-in. Return to your saved Busy Peasy page and start again.')
         return
       }
-      attempt.reply = { code }
+      attempt.reply = { code, error: args.get('error') }
+      this.note(r, 'Google replied with ' + (code ? 'a code' : 'an error'))
       res
         .writeHead(303, {
           Location: this.config.origin + '/oauth/google/callback#state=' + attempt.oauth.state
@@ -239,10 +285,14 @@ export class SignIns {
       const oauth = begin(this.config, 'http://127.0.0.1:' + address.port + '/callback')
       const tab = randomToken()
       r.attempt = { device, tab, oauth, server, consumed: false }
+      this.note(
+        r,
+        `link ready on port ${address.port}, open until ${new Date(r.expiresAt).toISOString()}`
+      )
       return { requestId: r.requestId, tab, url: oauth.url }
     } catch (error) {
       server.close()
-      if (r.status === 'open') this.end(r, 'failed', 'callback_unavailable')
+      if (r.status === 'open') this.end(r, 'failed', 'callback_unavailable', cause(error))
       throw error instanceof Failure ? error : new Failure(503, 'callback_unavailable')
     }
   }
@@ -260,7 +310,7 @@ export class SignIns {
     if (path === '/sign-in/status' && this.links)
       return this.links.status('dashboard:' + device, String(body.requestId), false)
     if (path === '/sign-in/cancel' && this.links?.has(body.requestId)) {
-      this.links.cancel(String(body.requestId))
+      this.links.cancel(String(body.requestId), 'on the private page')
       return { status: 'cancelled' }
     }
     if (path === '/sign-in') {
@@ -275,52 +325,81 @@ export class SignIns {
     const r = this.requests.get(String(body.requestId))
     if (!r || !active(r)) throw stale()
     if (path === '/sign-in/cancel') {
-      this.end(r, 'cancelled')
+      this.end(r, 'cancelled', undefined, 'on the private page')
       return this.view(r)
     }
     requireValid(path === '/sign-in/finish')
     const attempt = r.attempt
-    if (!attempt || attempt.device !== device || attempt.tab !== body.tab) throw stale()
-    if (!attempt.reply || attempt.consumed || body.state !== attempt.oauth.state) throw stale()
+    if (!attempt || attempt.device !== device || attempt.tab !== body.tab) {
+      this.note(r, 'another browser tab was refused. The login stays open')
+      throw stale()
+    }
+    if (!attempt.reply || attempt.consumed || body.state !== attempt.oauth.state) {
+      const why = !attempt.reply
+        ? 'Google has not replied yet'
+        : attempt.consumed
+          ? 'busy_address'
+          : 'old_address'
+      this.note(r, `the private page could not finish: ${why}. The login stays open`)
+      throw stale()
+    }
     attempt.consumed = true
     const check = (): void => {
       this.sweep()
       if (r.attempt !== attempt) throw stale()
     }
+    let step = 'Google reply'
     try {
-      if (!attempt.reply.code) throw new Failure(409, 'consent_failed')
+      // Only Google's own words for it, such as access_denied.
+      if (!attempt.reply.code)
+        throw new Failure(409, 'consent_failed', undefined, { cause: attempt.reply.error })
+      step = 'code exchange'
       const grant = await exchange(this.config, attempt.reply.code, attempt.oauth)
       check()
+      const wanted = r.accountId ? this.store.grant(r.accountId).email : undefined
+      this.note(
+        r,
+        `code exchange ok, Google account ${grant.email}${emailMatch(grant.email, wanted)}`
+      )
+      step = 'account check'
       this.store.check(grant, r.accountId)
       // Check offline access before replacing a working grant.
-      const verified = await renew(this.config, grant, AbortSignal.timeout(20_000)).catch(() => {
-        throw new Failure(409, 'renewal_failed')
+      step = 'trial renewal'
+      const verified = await renew(this.config, grant, AbortSignal.timeout(20_000)).catch(
+        (error) => {
+          throw new Failure(409, 'renewal_failed', undefined, { cause: error })
       })
       check()
+      this.note(r, 'trial renewal ok, ' + lifetime(verified.access))
+      step = 'save'
       try {
         r.accountId = this.store.save(verified.grant, r.accountId)
       } catch (error) {
-        throw error instanceof Failure ? error : new Failure(503, 'storage_error')
+        throw error instanceof Failure
+          ? error
+          : new Failure(503, 'storage_error', undefined, { cause: error })
       }
+      this.note(r, `saved account #${r.accountId} ${grant.email}`)
       this.end(r, 'done')
-      this.google.connect(r.accountId, verified.access)
+      this.google.connect(r.accountId, verified.access, r.logId)
       return this.view(r)
     } catch (error) {
       const failure = error instanceof Failure ? error : new Failure(409, 'verification_failed')
-      if (r.attempt === attempt) this.end(r, 'failed', failure.code)
+      if (r.attempt === attempt) this.end(r, 'failed', failure.code, `at ${step}: ${cause(error)}`)
       throw failure
     }
   }
 
   removed(id: number): void {
-    this.terminal?.end('cancelled')
+    const why = 'an account was removed'
+    this.terminal?.cancel(why)
     for (const [email, login] of this.emails) {
       if (login.target.accountId !== id && login.savedId !== id) continue
-      login.end('cancelled')
+      login.cancel(why)
       this.emails.delete(email)
     }
     this.links?.sweep(id)
     for (const r of this.requests.values())
-      if (r.accountId === id && active(r)) this.end(r, 'cancelled')
+      if (r.accountId === id && active(r)) this.end(r, 'cancelled', undefined, why)
   }
 }

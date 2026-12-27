@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import { ASKING, baseName, levelsOf, type AccessLevel, type AgentAccess, type Ap
 import { parseGuests } from '../shared/events'
 import type { ProgramEvent } from './db/events'
 import { findFreeSlots } from './free-slots'
+import { agentName, append, cause, log } from './log'
 
 // The local agent API: agents and scripts use the calendar and the app's screen over HTTP on 127.0.0.1. The CLI and MCP
 // server in resources/busy-peasy.mjs read the address and the register token from agent-api.json. The register token
@@ -593,13 +594,15 @@ export function startAgent(o: AgentOptions): {
 
   // Every write, so the user can see what agents did, and a failed save of the agent list. Never a token. A full disk
   // must not fail a write that is done.
-  const log = (line: Record<string, unknown>): void => {
+  const logWrite = (line: Record<string, unknown>): void => {
     try {
-      appendFileSync(join(o.dir, LOG_FILE), JSON.stringify({ at: new Date().toISOString(), ...line }) + '\n')
+      append(join(o.dir, LOG_FILE), JSON.stringify({ at: new Date().toISOString(), ...line }))
     } catch {
       // Ignore.
     }
   }
+  const label = (agent: Agent): string =>
+    `${agent.program ? 'App' : 'Agent'} ${agent.name} (${agent.id})`
 
   const loaded = (async (): Promise<void> => {
     try {
@@ -621,7 +624,7 @@ export function startAgent(o: AgentOptions): {
     } catch {
       // Another program holds it open: the old list can come back after a restart. The log line says so.
     }
-    log({ error: `Could not save the agent list: ${e instanceof Error ? e.message : String(e)}` })
+    logWrite({ error: `Could not save the agent list: ${e instanceof Error ? e.message : String(e)}` })
   }
 
   // Saves in order, each time the list as it is then. Returns this save, so register can answer 500 if it fails.
@@ -666,11 +669,15 @@ export function startAgent(o: AgentOptions): {
   const setAgentLevel = (id: string, level: AccessLevel): void => {
     const agent = agents.find((a) => a.id === id)
     if (!agent || !levelsOf(agent).includes(level)) return
+    const off = agent.level === 'pending' ? 'denied' : 'turned off'
     agent.level = level
+    log(`${label(agent)}: ${level === 'off' ? off : 'allowed, ' + AGENT_LEVEL_LABELS[level]}`)
     changed(id)
   }
 
   const removeAgent = (id: string): void => {
+    const agent = agents.find((a) => a.id === id)
+    if (agent) log(label(agent) + ': removed')
     agents = agents.filter((a) => a.id !== id)
     changed(id)
   }
@@ -731,18 +738,23 @@ export function startAgent(o: AgentOptions): {
     if (!name) return send(response, 400, { error: `Give the ${program ? 'app' : 'agent'} a name.` })
     // A denied program cannot ask again under its name: one that registers in a loop would open prompt after prompt.
     const denied = program && agents.find((a) => a.program && a.level === 'off' && sameName(baseName(a.name), baseName(name)))
+    const refused = (why: string): void =>
+      log(`${program ? 'App' : 'Agent'} ${name}: refused, ${why}`)
     if (denied) {
+      refused('it is turned off')
       return send(response, 429, {
         error: `"${denied.name}" is off in Busy Peasy. Remove it in the tray menu: Agents and apps. Then connect again.`
       })
     }
     // From here to the push, no await: two registers at once cannot both pass a limit.
     if (agents.filter((a) => a.level === 'pending').length >= MAX_PENDING) {
+      refused('too many wait for an answer')
       return send(response, 429, {
         error: 'Too many agents or apps are waiting to be allowed in Busy Peasy. The user must answer them first, in the prompt or in the tray menu: Agents and apps.'
       })
     }
     if (agents.length >= MAX_AGENTS) {
+      refused('too many are connected')
       return send(response, 429, { error: `Busy Peasy has ${MAX_AGENTS} agents and apps. The user must remove one first, in the tray menu: Agents and apps.` })
     }
     // A second agent with the same name gets " (2)", and the prompt warns. Also for "Claude Code (2)" sent on purpose.
@@ -766,6 +778,7 @@ export function startAgent(o: AgentOptions): {
       agents = agents.filter((a) => a !== agent)
       return send(response, 500, { error: 'Could not save the entry.' })
     }
+    log(label(agent) + ': asked for access')
     o.agentsChanged()
     askAgain(agent)
     send(response, 200, { result: { token: agentToken, name } })
@@ -840,18 +853,20 @@ export function startAgent(o: AgentOptions): {
       // Once more, first thing before the run: another request may have opened a prompt since the check above.
       if ((asking || o.askingUser()) && PAGE_INPUT.has(name)) throw new Error(ASKING)
       if (refused()) throw new Error('Access changed.')
-      return method.run(body, effective, agent.id)
+      return agentName.run(agent.name, () => method.run(body, effective, agent.id))
     })
     if (method.write) o.track(running)
     const logLine = { agent: agent.name, agentId: agent.id, method: name, body: name.endsWith('SignIn') ? {} : body }
     try {
       const result = await running
-      if (method.write) log(logLine)
+      if (method.write) logWrite(logLine)
       // Programs get exactly the fields of their contract.
       send(response, 200, { result: program ? result : withLocalTimes(result ?? null) })
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e)
-      if (method.write) log({ ...logLine, error })
+      if (method.write) logWrite({ ...logLine, error })
+      if (name === 'startSignIn' || name === 'addAccount')
+        log(`Login refused for ${label(agent)}: ${cause(e)}`)
       send(response, error === ASKING ? 409 : 400, { error })
     }
   }
@@ -886,6 +901,7 @@ export function startAgent(o: AgentOptions): {
     setAccess(next) {
       if (next !== 'full') o.login?.cancel()
       access = next
+      log('Access for all agents and apps: ' + AGENT_ACCESS_LABELS[next])
       writeFileSync(join(o.dir, ACCESS_FILE), JSON.stringify({ access }))
       if (access === 'off') stop()
       else start()

@@ -7,6 +7,8 @@ import {
   upsertAccount
 } from '../db/accounts'
 import { openDb, type Db } from '../db/db'
+import { firstSyncs } from '../log'
+import { watchLog } from '../log-lines'
 import { createSyncScheduler, NeedsSignInError, type SyncScheduler } from './scheduler'
 
 describe('syncAccount', () => {
@@ -76,6 +78,84 @@ describe('syncAccount', () => {
     }
     await run
   })
+})
+
+it('logs each sync with its result, and the first one with the ID of the login', async () => {
+  const lines = watchLog()
+  const db = openDb(':memory:')
+  const id = upsertAccount(db, 'google', 'one@example.com', null, 0)
+  const syncAccount = vi
+    .fn()
+    .mockResolvedValueOnce({ calendars: 1, full: 1, changes: 3 })
+    .mockResolvedValueOnce({ calendars: 1, full: 0, changes: 0 })
+    .mockRejectedValueOnce(
+      new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'ECONNRESET' }) })
+    )
+    .mockRejectedValueOnce(
+      new NeedsSignInError('Google sign-in needed', { cause: 'HTTP 400 invalid_grant' })
+    )
+  const scheduler = createSyncScheduler({
+    db,
+    now: Date.now,
+    notify: vi.fn(),
+    onNeedsSignIn: vi.fn(),
+    syncAccount
+  })
+  firstSyncs.set(id, 'abc123')
+  for (let i = 0; i < 4; i++) await scheduler.syncNow()
+  expect(lines()).toEqual([
+    'Login ID: first sync ok in N s, full, 3 events read',
+    'Sync one@example.com: ok in N s, partial, 0 changes',
+    'Sync one@example.com: failed: fetch failed: ECONNRESET. Next try in two minutes',
+    'Sync one@example.com: failed: Google sign-in needed: HTTP 400 invalid_grant. Next try after a new sign-in',
+    `Account #${id} one@example.com: must sign in again: Google sign-in needed: HTTP 400 invalid_grant`
+  ])
+})
+
+it('logs a sync that does not end, and an account that nobody signed in again', async () => {
+  vi.useFakeTimers()
+  const lines = watchLog()
+  const db = openDb(':memory:')
+  const id = upsertAccount(db, 'google', 'one@example.com', null, 0)
+  setAccountStatus(db, id, 'needs-sign-in', 'Sign in again')
+  upsertAccount(db, 'google', 'two@example.com', null, 0)
+  const scheduler = createSyncScheduler({
+    db,
+    now: Date.now,
+    notify: vi.fn(),
+    onNeedsSignIn: vi.fn(),
+    syncAccount: () => new Promise((resolve) => setTimeout(resolve, 25 * 60_000))
+  })
+  const run = scheduler.syncNow()
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  await run
+  vi.useRealTimers()
+  expect(lines()).toEqual([
+    `Account #${id} one@example.com: still must sign in again. Last sync: never`,
+    'Sync two@example.com: still running after 10 min',
+    'Sync two@example.com: still running after 20 min',
+    'Sync two@example.com: ok in N s'
+  ])
+})
+
+it('logs that a sync stopped with its account, not a next try', async () => {
+  const lines = watchLog()
+  const db = openDb(':memory:')
+  const id = upsertAccount(db, 'google', 'one@example.com', null, 0)
+  const scheduler = createSyncScheduler({
+    db,
+    now: Date.now,
+    notify: vi.fn(),
+    onNeedsSignIn: vi.fn(),
+    syncAccount: async () => {
+      deleteAccount(db, id)
+      throw new NeedsSignInError('Google sign-in needed')
+    }
+  })
+  await scheduler.syncNow()
+  expect(lines()).toEqual([
+    'Sync one@example.com: stopped: the account was removed or connected again'
+  ])
 })
 
 describe('sign-in notice', () => {

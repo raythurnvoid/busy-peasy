@@ -1,6 +1,7 @@
 import { listCalendarSyncStates, saveCategories, saveCursor, syncCalendarList, type CalendarSyncState } from '../../db/accounts'
 import { tx, type Db } from '../../db/db'
 import { deleteEvents, deleteSeriesInstancesExcept, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
+import { cause, log, type SyncCount } from '../../log'
 import { localWrites, skipCommit } from '../../sync/local-writes'
 import { OUTLOOK_BASE, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
 import { isRemoved, removedId, toRecord, type OutlookEvent } from './map'
@@ -35,7 +36,11 @@ const DELTA_PREFER = 'odata.track-changes, odata.maxpagesize=50, outlook.timezon
 // Outlook calendars are "Auto" colored, so we pick from Google's palette.
 const COLORS = ['#3F51B5', '#33B679', '#8E24AA', '#F4511E', '#039BE5', '#E4C441', '#616161', '#D81B60']
 
-export async function syncOutlookAccount(deps: OutlookSyncDeps, accountId: number): Promise<void> {
+export async function syncOutlookAccount(
+  deps: OutlookSyncDeps,
+  accountId: number
+): Promise<SyncCount> {
+  const count = { calendars: 0, full: 0, changes: 0 }
   // Every page: a calendar missing from the list is deleted here, with its events and own reminders.
   const calendars: OutlookCalendar[] = []
   let next: string | undefined = OUTLOOK_BASE + 'calendars'
@@ -71,24 +76,40 @@ export async function syncOutlookAccount(deps: OutlookSyncDeps, accountId: numbe
       Object.fromEntries(master.value.map((c) => [c.DisplayName, c.Color]))
     )
   } catch (error) {
-    console.warn('Outlook categories not read:', error)
+    log(`Sync of account #${accountId}: Outlook categories not read: ${cause(error)}`)
   }
-  for (const calendar of listCalendarSyncStates(deps.db, accountId)) await syncCalendar(deps, calendar)
+  for (const calendar of listCalendarSyncStates(deps.db, accountId)) {
+    count.calendars++
+    await syncCalendar(deps, calendar, count).catch((error) => {
+      log(`Calendar #${calendar.id}: not read. The sync of its account stops here`)
+      throw error
+    })
+  }
+  return count
 }
 
-async function syncCalendar(deps: OutlookSyncDeps, calendar: CalendarSyncState): Promise<void> {
+async function syncCalendar(
+  deps: OutlookSyncDeps,
+  calendar: CalendarSyncState,
+  count: SyncCount
+): Promise<void> {
   const due = calendar.lastFullSync === null || deps.now() - calendar.lastFullSync > REBASELINE
-  if (!calendar.cursor || due) return runSync(deps, calendar, true)
+  if (!calendar.cursor || due) return runSync(deps, calendar, true, count)
   try {
-    await runSync(deps, calendar, false)
+    await runSync(deps, calendar, false, count)
   } catch (error) {
     // The delta token expired or is no longer valid on the server.
     if (!(error instanceof OutlookHttpError) || (error.status !== 410 && error.code !== 'SyncStateNotFound')) throw error
-    await runSync(deps, calendar, true)
+    await runSync(deps, calendar, true, count)
   }
 }
 
-async function runSync(deps: OutlookSyncDeps, calendar: CalendarSyncState, full: boolean): Promise<void> {
+async function runSync(
+  deps: OutlookSyncDeps,
+  calendar: CalendarSyncState,
+  full: boolean,
+  count: SyncCount
+): Promise<void> {
   // Before the first request: a local write after this may be newer than what we read.
   const writesAtStart = localWrites(calendar.id)
   const now = deps.now()
@@ -133,6 +154,9 @@ async function runSync(deps: OutlookSyncDeps, calendar: CalendarSyncState, full:
   }
 
   if (skipCommit(calendar.id, writesAtStart)) return
+  count.changes +=
+    latest.size + [...instances.values()].reduce((n, records) => n + records.length, 0)
+  if (full) count.full++
   tx(deps.db, () => {
     const db = deps.db
     upsertEvents(db, calendar.id, [...latest.values()].filter((r) => r !== null), generation)

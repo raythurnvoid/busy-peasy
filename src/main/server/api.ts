@@ -14,6 +14,7 @@ import {
   searchEvents
 } from '../db/events'
 import { getSettings } from '../db/settings'
+import { cause, log } from '../log'
 import type { Google } from './google'
 import { id, type Body, type SignIns } from './sign-in'
 import { Failure, hash, randomToken, requireValid, type Client, type Store } from './store'
@@ -143,10 +144,13 @@ export function agentApi(
         clients.length >= 20 ||
         clients.filter((c) => c.level === 'pending').length >= 3 ||
         (program && clients.some((c) => c.program && c.name.toLowerCase() === name.toLowerCase()))
-      )
+      ) {
+        log(`${program ? 'App' : 'Agent'} ${name}: refused, registration_limit`)
         throw new Failure(429, 'registration_limit')
+      }
       clients.push({ name, program, id, digest: hash(token), level: 'pending' })
     })
+    log(`${program ? 'App' : 'Agent'} ${name} (${id}): asked for access`)
     return { result: { token, name, id } }
   }
 
@@ -206,6 +210,12 @@ export function agentApi(
     switch (name) {
       case 'startSignIn':
       case 'addAccount':
+        return {
+          result: await signs.agent(client.id, name, body).catch((error) => {
+            log(`Login refused for agent ${client.name} (${client.id}): ${cause(error)}`)
+            throw error
+          })
+        }
       case 'getSignIn':
       case 'cancelSignIn':
         return { result: await signs.agent(client.id, name, body) }

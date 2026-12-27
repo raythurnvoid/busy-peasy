@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { getAccount, listAccounts } from '../db/accounts'
+import { cause, log } from '../log'
 import { BrowserLogin } from './browser-login'
 import { emailLogin } from './email-login'
 import type { Config, Google } from './google'
@@ -29,12 +30,16 @@ export async function terminal(
   socket.setTimeout(11 * 60_000, () => socket.destroy())
   input.once('close', () => disconnected.abort())
   const line = (message: string): void => { socket.write(message + '\n') }
+  let started = false
+  let what = ''
   try {
     const command = await input.question('', { signal })
     if (command.startsWith('{'))
       return await emailLogin(JSON.parse(command), input, socket, signs, config, store, google)
     const [action, value, portText, ...extra] = command.split(' ')
     const port = Number(portText)
+    if (['add', 'reconnect', 'request'].includes(action))
+      what = ' for login.mjs ' + action + (/^\d{1,9}$/.test(value) ? ' #' + value : '')
     requireValid(!extra.length && (port === 0 || (Number.isInteger(port) && port >= 49152 && port <= 65535)))
     if (action === 'status' && !value && !port) {
       for (const a of listAccounts(store.db)) line('#' + a.id + ' ' + a.email + ' ' + a.status)
@@ -49,7 +54,8 @@ export async function terminal(
       (action === 'reconnect' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))))
     const accountId = request?.accountId ?? (action === 'reconnect' ? Number(value) : undefined)
     const host = hostname().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48)
-    const operation = accountId ? 'Reconnect #' + accountId + ' ' + store.grant(accountId).email : 'Add Google Calendar'
+    const email = accountId ? store.grant(accountId).email : undefined
+    const operation = email ? 'Reconnect #' + accountId + ' ' + email : 'Add Google Calendar'
     line(operation + ' on ' + host + '.')
     if (request) line('Requested by client ' + request.caller + '. Check this ID before continuing.')
     const login = new BrowserLogin(
@@ -60,13 +66,18 @@ export async function terminal(
           store.policy.clients.some((c) => c.id === request.caller && c.level === 'read'))),
       async (result) => {
         const id = store.save(result.grant, accountId)
-        google.connect(id, result.access)
+        google.connect(id, result.access, login.logId)
         return id
       }
     )
     signs.terminal = login
-    if (request) request.direct = login
-    signal.addEventListener('abort', () => login.end('cancelled'), { once: true })
+    if (request) {
+      request.direct = login
+      login.logId = request.logId
+    }
+    started = true
+    login.started('login.mjs ' + action + (port ? ' over SSH' : ''), email)
+    signal.addEventListener('abort', () => login.cancel('the command stopped'), { once: true })
     try {
       if (port) {
         const name = 'google-' + randomToken(12) + '.sock'
@@ -85,10 +96,11 @@ export async function terminal(
       line(login.view().link!)
       while (login.active) {
         await sleep(250, undefined, { signal: login.finished.signal }).catch(() => {})
+        if (request && Date.now() >= request.expiresAt) login.cancel('the request expired')
         if (login.active) login.check()
       }
     } finally {
-      login.end('cancelled')
+      login.cancel('the command stopped')
       signs.terminal = undefined
       if (request) signs.finish(request, login)
     }
@@ -107,6 +119,7 @@ export async function terminal(
     throw new Failure(409, 'sync_pending')
   } catch (error) {
     const code = error instanceof Failure ? error.code : 'disconnected'
+    if (!started) log(`Login refused${what}: ${cause(error)}`)
     if (!socket.destroyed) line('Stopped: ' + code + '. ' + (explain(code) ?? 'Start again.'))
   } finally {
     input.close()

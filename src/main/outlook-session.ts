@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Account } from '../shared/api'
 import { getAccount } from './db/accounts'
 import type { Db } from './db/db'
+import { cause, log, type SyncCount } from './log'
 import { OutlookAuthError, type OutlookDeps, type OutlookToken } from './providers/outlook/client'
 import { syncOutlookAccount } from './providers/outlook/sync'
 import { parseOutlookToken } from './providers/outlook/token'
@@ -272,11 +273,12 @@ export async function signInOutlook(
   }
 }
 
-export function syncOutlook(db: Db, account: Account): Promise<void> {
+export function syncOutlook(db: Db, account: Account): Promise<SyncCount> {
   return withOutlook(db, account, async (deps, partition) => {
-    await syncOutlookAccount({ ...deps, db, now: Date.now }, account.id)
+    const count = await syncOutlookAccount({ ...deps, db, now: Date.now }, account.id)
     // Microsoft rotates its cookies, so keep the saved copy fresh. Also covers a crash or a reboot.
     await saveOutlookSessionCookies(partition)
+    return count
   })
 }
 
@@ -300,6 +302,7 @@ export async function withOutlook<T>(
     return await fn(deps, partition)
   } catch (error) {
     if (!(error instanceof OutlookAuthError)) throw error
+    log(`Renewal ${account.email}: Outlook refused the current token. Asking for a new one`)
     tokens.delete(partition)
     await renewOutlookToken(partition, account)
     return await fn(deps, partition)
@@ -320,11 +323,19 @@ async function renewOutlookToken(partition: string, account: Pick<Account, 'id' 
     openOutlook(partition, {
       timeout,
       accept: (token) => token.upn === account.email && (!old || token.exp > old.exp)
+    }).then((token) => {
+      log(
+        `Renewal ${account.email}: ok, token lasts ${Math.round((token.exp - Date.now()) / 1000)} s`
+      )
+      return token
     })
   try {
     return await load(RENEW_TIMEOUT)
   } catch (error) {
     const at = new Date().toISOString()
+    log(
+      `Renewal ${account.email}: failed: ${cause(error)}${error instanceof OutlookRenewalTimeout ? '. Trying once more' : ''}`
+    )
     if (error instanceof NeedsSignInError) {
       await logRenewal(account.id, at, 'Timed out on the Microsoft sign-in page')
       throw error
@@ -337,6 +348,7 @@ async function renewOutlookToken(partition: string, account: Pick<Account, 'id' 
       await logRenewal(account.id, at, 'Outlook timed out. Retry renewed access')
       return token
     } catch (retryError) {
+      log(`Renewal ${account.email}: failed: ${cause(retryError)}`)
       await logRenewal(
         account.id,
         at,

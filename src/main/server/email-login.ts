@@ -3,6 +3,7 @@ import type { Socket } from 'node:net'
 import type { Interface } from 'node:readline/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { getAccount, listAccounts } from '../db/accounts'
+import { cause, log } from '../log'
 import { BrowserLogin } from './browser-login'
 import type { Config, Google } from './google'
 import type { SignIns } from './sign-in'
@@ -11,10 +12,10 @@ import { explain, Failure, type Store } from './store'
 // The address of the last page. A chat can add quotes, spaces and line breaks to it.
 function paste(login: BrowserLogin, text: string): Promise<void> {
   const clean = text.replace(/[\s"'`<>“”‘’]/g, '')
-  if (!clean) throw new Failure(400, 'empty_address')
+  if (!clean) throw login.refuse(400, 'empty_address')
   const url = URL.parse(/^https?:/i.test(clean) ? clean : 'http://' + clean)
-  if (url && /(^|\.)google\.[a-z.]+$/.test(url.hostname)) throw new Failure(400, 'google_address')
-  if (url?.hostname !== '127.0.0.1') throw new Failure(400, 'other_address')
+  if (url && /(^|\.)google\.[a-z.]+$/.test(url.hostname)) throw login.refuse(400, 'google_address')
+  if (url?.hostname !== '127.0.0.1') throw login.refuse(400, 'other_address')
   return login.reply(url.searchParams, url.origin + url.pathname)
 }
 
@@ -61,12 +62,21 @@ export async function emailLogin(
   }
 
   try {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Failure(400, 'invalid_email')
+    // The log shows the email. An address of the last page pasted without a space must not pass.
+    if (!/^[^\s@:/?%=]+@[^\s@:/?%=&'"]+\.[^\s@:/?%=&'"]+$/.test(email))
+      throw new Failure(400, 'invalid_email')
     if (!config.clientId) throw new Failure(409, 'google_not_configured')
     const last = signs.emails.get(email)
     if (request.address !== undefined) {
-      if (!last) return fail('No sign-in is open for ' + email + '.', true)
-      if (last.savedId) throw new Failure(409, 'used_address')
+      if (!last) {
+        log('Login for ' + email + ': address refused, no login is open')
+        return fail('No sign-in is open for ' + email + '.', true)
+      }
+      if (last.savedId) {
+        last.note('address refused: used_address')
+        throw new Failure(409, 'used_address')
+      }
+      if (!last.active) last.note('address refused: the login has ended')
       try {
         await paste(last, request.address)
       } catch (error) {
@@ -77,7 +87,7 @@ export async function emailLogin(
       }
       return await report(last)
     }
-    last?.end('cancelled', 'replaced')
+    last?.end('cancelled', 'replaced', undefined, 'replaced by a newer login')
     const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
     const login = new BrowserLogin(
       { via: 'local', accountId },
@@ -93,10 +103,11 @@ export async function emailLogin(
             `You logged in as ${grant.email}, but this command is for ${email}. Nothing was saved.`
           )
         const id = store.save(grant, accountId)
-        login.firstSync = google.connect(id, access)
+        login.firstSync = google.connect(id, access, login.logId)
         return id
       }
     )
+    login.started('busy-peasy login', email)
     signs.emails.set(email, login)
     const link = await login.direct(email)
     const text =
@@ -124,6 +135,14 @@ export async function emailLogin(
     if (login.active) await once(login.finished.signal, 'abort')
     await report(login)
   } catch (error) {
+    // The other failures have a line with the ID of their login.
+    if (
+      !(error instanceof Failure) ||
+      ['invalid_email', 'google_not_configured'].includes(error.code)
+    )
+      log(
+        `Login refused${(error as Failure).code === 'invalid_email' ? '' : ' for ' + email}: ${cause(error)}`
+      )
     fail(error instanceof Failure ? error.message : explain('verification_failed')!)
   }
 }

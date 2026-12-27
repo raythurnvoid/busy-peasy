@@ -1,6 +1,7 @@
 import type { Account, DataChanged } from '../../shared/api'
 import { finishSync, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
 import type { Db } from '../db/db'
+import { cause, log, stillSignedOut, synced, syncName, type SyncCount } from '../log'
 
 // The account must be signed in again by the user. Polls skip it until then.
 export class NeedsSignInError extends Error {}
@@ -14,7 +15,7 @@ export interface SchedulerDeps {
   db: Db
   now(): number
   notify(change: DataChanged): void
-  syncAccount(account: Account): Promise<void>
+  syncAccount(account: Account): Promise<SyncCount | void>
   // first: the account starts needing a sign-in. Called again while it still does: at app start, then every 4 h in the day.
   onNeedsSignIn(account: Account, first: boolean): void
 }
@@ -46,6 +47,7 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
         const hour = new Date(deps.now()).getHours()
         if (last === undefined || (deps.now() - last >= NOTICE_GAP && hour >= DAY_START && hour < DAY_END)) {
           notices.set(account.id, deps.now())
+          log(stillSignedOut(account))
           deps.onNeedsSignIn(account, false)
         }
         done.forEach((resolve) => resolve())
@@ -53,9 +55,17 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       }
       setAccountStatus(deps.db, account.id, 'syncing', null)
       deps.notify({ accounts: true, calendars: false, events: false, reminders: false, settings: false })
+      const name = syncName(account)
+      const start = Date.now()
+      // A request that never ends also holds back the accounts after this one.
+      const slow = setInterval(
+        () => log(`${name} still running after ${Math.round((Date.now() - start) / 60_000)} min`),
+        10 * 60_000
+      )
       try {
-        await deps.syncAccount(account)
+        const count = await deps.syncAccount(account)
         finishSync(deps.db, account.id, 'ok', null, deps.now())
+        log(`${name} ${synced(count, start)}`)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         const needsSignIn = error instanceof NeedsSignInError
@@ -65,11 +75,16 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
           needsSignIn ? 'needs-sign-in' : 'error',
           message
         )
-        console.error(`Sync failed for account ${account.id}:`, message)
+        const next = needsSignIn ? 'after a new sign-in' : 'in two minutes'
+        if (current) log(`${name} failed: ${cause(error)}. Next try ${next}`)
+        else log(`${name} stopped: the account was removed or connected again`)
         if (current && needsSignIn) {
+          log(`Account #${account.id} ${account.email}: must sign in again: ${cause(error)}`)
           notices.set(account.id, deps.now())
           deps.onNeedsSignIn(account, true)
         }
+      } finally {
+        clearInterval(slow)
       }
       done.forEach((resolve) => resolve())
       deps.notify({ accounts: true, calendars: true, events: true, reminders: false, settings: false })

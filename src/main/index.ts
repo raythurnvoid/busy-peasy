@@ -33,6 +33,7 @@ import { appUrl, handleAppProtocol, hardenApp, registerAppScheme } from './secur
 import { installSkill } from './skill'
 import { handleSignInNotices, showSignInNotice } from './sign-in-notice'
 import { createSyncScheduler, type SyncScheduler } from './sync/scheduler'
+import { cause, log, logTo, trace } from './log'
 import { createTray, enableStartAtLoginOnce, HIDDEN_ARG } from './tray'
 import { checkForUpdates, downloadedUpdate, installUpdate, startUpdates } from './updater'
 
@@ -199,7 +200,19 @@ if (!app.requestSingleInstanceLock()) {
   // The agent CLI starts the app with --hidden when it finds no agent API: that must not bring up the window.
   app.on('second-instance', (_, argv) => !argv.includes(HIDDEN_ARG) && showMainWindow())
 
+  // Only watches. Electron still shows its own error dialog.
+  process.on('uncaughtExceptionMonitor', (error) => {
+    log(`App ${app.getVersion()} error: ${trace(error)}`)
+  })
+  // With this listener Electron no longer prints the error itself.
+  process.on('unhandledRejection', (error) => {
+    console.error(error)
+    log(`App ${app.getVersion()} error in the background: ${trace(error)}`)
+  })
+
   void app.whenReady().then(async () => {
+    logTo(join(app.getPath('userData'), 'busy-peasy.log'))
+    log('App started ' + app.getVersion())
     // Dev runs get their own id, so a click on a dev toast never goes to the installed app.
     if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID : APP_ID + '.dev')
     hardenApp(devUrl)
@@ -305,13 +318,17 @@ if (!app.requestSingleInstanceLock()) {
       agentsChanged: () => tray.showAgents()
     })
     exposeToUiAutomation()
-    app.on('quit', () => agent?.stop())
+    app.on('quit', () => {
+      login.cancel(undefined, 'the app stopped')
+      agent?.stop()
+      log('App stopped ' + app.getVersion())
+    })
     // Not in dev runs: their CLI is the repo copy, and the installed app owns the skill.
     if (app.isPackaged) {
       try {
         installSkill(app.getPath('home'), cli)
       } catch (error) {
-        console.warn('Agent skill not written:', error)
+        log('Agent skill not written: ' + cause(error))
       }
     }
     reminders.check()

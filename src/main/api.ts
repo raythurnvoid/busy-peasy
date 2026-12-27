@@ -52,6 +52,7 @@ import { getOutlookSchedule } from './providers/outlook/schedule'
 import { OWN_KEYS, type EventChange } from './providers/write'
 import type { ReminderScheduler } from './reminders'
 import { openExternal } from './security'
+import { agentName, cause, emailMatch, firstSyncs, log, loginId } from './log'
 import { checkSignInEmail, signInFailure } from './sign-in'
 import type { SyncScheduler } from './sync/scheduler'
 
@@ -67,6 +68,23 @@ const ALL = { accounts: true, calendars: true, events: true, reminders: false, s
 const EVENTS = { accounts: false, calendars: false, events: true, reminders: false, settings: false }
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const TIME_KEYS = ['start', 'end', 'allDay', 'startDate', 'endDate'] as const
+// For the log: the only words of a change that it may show.
+const LOGGED_FIELDS: (keyof EventInput)[] = [
+  'title',
+  ...TIME_KEYS,
+  'location',
+  'description',
+  'reminders',
+  'guests',
+  'guestsCanModify',
+  'guestsCanInviteOthers',
+  'guestsCanSeeOtherGuests',
+  'conference',
+  'timeZone',
+  'endTimeZone',
+  'repeat',
+  'colorKey'
+]
 // Dismiss all: one window's list. Far more than a window shows.
 const MAX_DISMISS = 100
 const FREQS = ['daily', 'weekly', 'monthly', 'yearly']
@@ -209,16 +227,18 @@ export function createApi(
   let active: { target: NonNullable<SignIn>; controller: AbortController } | null = null
   const removingGoogle = new Map<number, Promise<void>>()
 
-  function cancelSignIn(): void {
+  function cancelSignIn(why = 'by the user'): void {
     if (!active) return
     const previous = active
     active = null
-    previous.controller.abort()
+    previous.controller.abort(new DOMException(why, 'AbortError'))
     notifySignIn(main().webContents, null)
   }
 
   async function connect(target: NonNullable<SignIn>, signal: AbortSignal): Promise<void> {
     const { provider, accountId } = target
+    const login = loginId()
+    const note = (text: string): void => log(`Login ${login}: ${text}`)
     const window = main()
     let trial: string | undefined
     try {
@@ -227,9 +247,15 @@ export function createApi(
         signal.throwIfAborted()
       }
       const account = accountId === undefined ? null : getAccount(db, accountId)
-      if (accountId !== undefined && account?.provider !== provider) return cancelSignIn()
+      if (accountId !== undefined && account?.provider !== provider) {
+        note(`refused: account #${accountId} is gone`)
+        return cancelSignIn()
+      }
+      note(
+        `started in the app window, ${provider === 'google' ? 'Google' : 'Microsoft'}, ${account ? `account #${account.id} ${account.email}` : 'new account'}`
+      )
       if (provider === 'google') {
-        await addGoogle(db, signal, account?.email)
+        await addGoogle(db, signal, account?.email, login)
       } else {
         // Detach only a signed-out session. Every later try, even after a crash, gets a clean one.
         if (account?.status === 'needs-sign-in' && account.session) {
@@ -239,9 +265,12 @@ export function createApi(
         const saved = account?.secret ? await readOutlookPassword(account.secret) : undefined
         const { email, password } = await signInOutlook(trial, window, signal, saved)
         signal.throwIfAborted()
+        note(`Microsoft gave a token for ${email}${emailMatch(email, account?.email)}`)
         checkSignInEmail(account?.email, email)
         const old = findAccount(db, 'outlook', email)?.session
         const id = upsertAccount(db, 'outlook', email, null, Date.now(), trial)
+        note(`saved account #${id} ${email}`)
+        firstSyncs.set(id, login)
         const partition = trial
         trial = undefined
         if (old && old !== partition) trackWrite(forgetOutlookSession(old))
@@ -257,9 +286,12 @@ export function createApi(
       notifyDataChanged(ALL)
       void scheduler.syncNow()
     } catch (error) {
-      if (signal.aborted) return
-      if (error instanceof Error && error.name === 'AbortError') return cancelSignIn()
-      target.error = signInFailure(provider === 'google' ? 'Google' : 'Microsoft', error)
+      if (signal.aborted) return note('cancelled: ' + cause(signal.reason))
+      if (error instanceof Error && error.name === 'AbortError') {
+        note('cancelled: ' + cause(error))
+        return cancelSignIn()
+      }
+      target.error = signInFailure(provider === 'google' ? 'Google' : 'Microsoft', error, login)
       notifySignIn(window.webContents, target)
     } finally {
       if (provider === 'google' && !signal.aborted) {
@@ -275,7 +307,47 @@ export function createApi(
       if (trial) await forgetOutlookSession(trial)
     }
   }
-  return {
+
+  // One line for each change, from an agent or the app window. Never the text of the event.
+  function logged<A extends [number | EventRef | EventInput, ...unknown[]], T>(
+    name: string,
+    run: (...args: A) => Promise<T>
+  ): (...args: A) => Promise<T> {
+    return async (...args) => {
+      const [target, detail] = args
+      const isNew = name === 'createEvent'
+      const id =
+        !isNew && validEvent(target as EventRef)
+          ? typeof target === 'number'
+            ? target
+            : (target as EventRef).id
+          : null
+      const calendarId = isNew
+        ? (target as EventInput)?.calendarId
+        : id !== null && getEvent(db, id)?.calendarId
+      const calendar = Number.isSafeInteger(calendarId)
+        ? getCalendarAccount(db, calendarId as number)
+        : null
+      // Only the names of the fields, or the answer to an invite.
+      const names =
+        name === 'updateEvent'
+          ? LOGGED_FIELDS.filter((field) => Object.hasOwn(detail ?? {}, field)).join(', ')
+          : ['accepted', 'declined', 'tentative'].find((answer) => answer === detail)
+      const line =
+        `Change by ${agentName.getStore() ?? 'the app window'}: ${name}${id === null ? '' : ' #' + id}${names ? ` (${names})` : ''}` +
+        (calendar ? `, calendar #${calendarId} of ${calendar.email}` : '')
+      try {
+        const result = await run(...args)
+        log(line + ': ok')
+        return result
+      } catch (error) {
+        log(`${line}: failed: ${cause(error)}`)
+        throw error
+      }
+    }
+  }
+
+  const api: Api<number | EventRef> = {
     listAccounts: async () => listAccounts(db),
     listCalendars: async () => listCalendars(db),
     listEvents: async (range) => {
@@ -329,7 +401,7 @@ export function createApi(
       const controller = new AbortController()
       const previous = active
       active = { target, controller }
-      previous?.controller.abort()
+      previous?.controller.abort(new DOMException('replaced by a newer login', 'AbortError'))
       notifySignIn(main().webContents, target)
       trackWrite(connect(target, controller.signal))
     },
@@ -356,7 +428,7 @@ export function createApi(
         target?.provider === provider &&
         (target.accountId === accountId || target.accountId === undefined)
       )
-        cancelSignIn()
+        cancelSignIn('an account was removed')
       if (provider === 'google') {
         const removal = forgetGoogle(accountId, account.secret)
         removingGoogle.set(accountId, removal)
@@ -364,6 +436,7 @@ export function createApi(
         removingGoogle.delete(accountId)
       }
       deleteAccount(db, accountId)
+      log(`Account #${accountId} ${email}: removed in the app`)
       onAccountRemoved(provider === 'google' ? accountId : undefined)
       notifyDataChanged(ALL)
       if (account.session) trackWrite(forgetOutlookSession(account.session))
@@ -605,4 +678,9 @@ export function createApi(
       update.install()
     }
   }
+  api.createEvent = logged('createEvent', api.createEvent)
+  api.updateEvent = logged('updateEvent', api.updateEvent)
+  api.deleteEvent = logged('deleteEvent', api.deleteEvent)
+  api.respondEvent = logged('respondEvent', api.respondEvent)
+  return api
 }

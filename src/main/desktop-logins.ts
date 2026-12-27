@@ -3,6 +3,7 @@ import { clipboard, dialog, shell } from 'electron'
 import { getAccount } from './db/accounts'
 import type { Db } from './db/db'
 import { client, loginSettings, saveLogin, serverLogin, type LoginSettings } from './google-session'
+import { agentName, cause, firstSyncs } from './log'
 import { BrowserLogin, target, type LoginState as State, type Target } from './server/browser-login'
 import type { Renewal } from './server/google'
 import { Failure, hash } from './server/store'
@@ -28,14 +29,15 @@ export class DesktopLogins {
 
   removed(id: number): void {
     for (const job of this.jobs.values()) {
-      if (!job.target.accountId || job.target.accountId === id) this.stop(job)
+      if (!job.target.accountId || job.target.accountId === id)
+        this.stop(job, 'an account was removed')
     }
   }
 
-  cancel(caller?: string): void {
+  cancel(caller?: string, why = 'the agent or its access changed'): void {
     for (const [id, job] of this.jobs) {
       if (caller && caller !== id) continue
-      this.stop(job)
+      this.stop(job, why)
       this.jobs.delete(id)
     }
   }
@@ -66,9 +68,10 @@ export class DesktopLogins {
     else clipboard.writeText(link)
   }
 
-  private async stop(job: Job): Promise<void> {
+  // why: only for the log.
+  private async stop(job: Job, why?: string): Promise<void> {
     job.cancelled = true
-    if (job.local) job.local.end('cancelled')
+    if (job.local) job.local.end('cancelled', undefined, undefined, why)
     else if (job.state && ['waiting', 'open'].includes(job.state.status)) {
       job.state.status = 'cancelled'
       job.state.link = undefined
@@ -85,6 +88,7 @@ export class DesktopLogins {
       job.settings,
       check
     )
+    if (job.local) firstSyncs.set(id, job.local.logId)
     job.syncing = true
     void this.scheduler.syncAccount(id).finally(() => {
       job.syncing = false
@@ -150,7 +154,7 @@ export class DesktopLogins {
         throw new Error('request_not_found')
       if (method === 'cancelSignIn') {
         if (!['waiting', 'open'].includes(current.status)) throw new Error('stale_request')
-        await this.stop(old)
+        await this.stop(old, 'by its caller')
         return old.local?.view() ?? current
       }
       const account =
@@ -165,7 +169,7 @@ export class DesktopLogins {
       throw new Error('sign_in_busy')
     }
     const settings = loginSettings()
-    const previous = t.accountId && getAccount(this.db, t.accountId)
+    const previous = t.accountId ? getAccount(this.db, t.accountId) : undefined
     if (t.accountId && (!previous || previous.provider !== 'google' || !previous.secret))
       throw new Error('account_not_found')
     const job: Job = {
@@ -185,6 +189,10 @@ export class DesktopLogins {
           { clientId: client.id, clientSecret: client.secret, windows: true },
           () => !job.cancelled,
           (result, check) => this.save(job, result, check)
+        )
+        job.local.started(
+          `agent ${agentName.getStore() ?? ''} (${caller}) over ${t.via}`,
+          previous?.email
         )
         await job.local.listen()
         const state = job.local.view()
@@ -224,7 +232,7 @@ export class DesktopLogins {
       void this.receive(job, state)
       return { ...state }
     } catch (e) {
-      this.stop(job)
+      this.stop(job, 'could not open it: ' + cause(e))
       if (this.jobs.get(caller) === job) this.jobs.delete(caller)
       throw new Error(e instanceof Failure ? e.code : 'login_unavailable', { cause: e })
     }

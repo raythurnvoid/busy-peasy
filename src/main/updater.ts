@@ -1,8 +1,9 @@
 import { app, dialog } from 'electron'
 import * as updates from 'electron-updater'
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateCheck } from '../shared/api'
+import { append, cause, log } from './log'
 import { WindowsUpdater } from './windows-updater'
 
 const autoUpdater = process.platform === 'win32' ? new WindowsUpdater() : updates.autoUpdater
@@ -22,24 +23,20 @@ export function startUpdates(onDownloaded: (version: string) => void): void {
   if (!app.isPackaged) return
   // What the updater did in this app run, so a check that fails is not silent (updater.log in the userData folder).
   const logFile = join(app.getPath('userData'), 'updater.log')
-  const log =
+  const write =
     (level: string) =>
-    (message: unknown): void => {
-      try {
-        appendFileSync(logFile, `${new Date().toISOString()} ${level} ${String(message)}\n`)
-      } catch {
-        // Ignore.
-      }
-    }
+    (message: unknown): void =>
+      append(logFile, `${new Date().toISOString()} ${level} ${String(message)}`)
   try {
     writeFileSync(logFile, '')
   } catch {
     // Ignore.
   }
   // No debug: it dumps whole block maps.
-  autoUpdater.logger = { info: log('info'), warn: log('warn'), error: log('error') }
+  autoUpdater.logger = { info: write('info'), warn: write('warn'), error: write('error') }
   autoUpdater.on('update-downloaded', (info) => {
     downloaded = info.version
+    log(`Update ${info.version}: downloaded, waits for the next quit`)
     onDownloaded(info.version)
   })
   // Offline or no release yet: the next check tries again. Without a listener, an 'error' event throws.
@@ -63,13 +60,20 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
     .checkForUpdates()
     .then(async (result): Promise<UpdateCheck> => {
       if (!result) return { status: 'error', currentVersion }
-      if (!result.isUpdateAvailable) return { status: 'current', currentVersion }
+      if (!result.isUpdateAvailable) {
+        log(`Update check: ${currentVersion} is the latest`)
+        return { status: 'current', currentVersion }
+      }
+      log(`Update ${result.updateInfo.version}: found, downloading`)
       await result.downloadPromise
       return downloaded
         ? { status: 'ready', currentVersion, updateVersion: downloaded }
         : { status: 'error', currentVersion }
     })
-    .catch((): UpdateCheck => ({ status: 'error', currentVersion }))
+    .catch((error): UpdateCheck => {
+      log(`Update check or download failed: ${cause(error)}. Next try in four hours`)
+      return { status: 'error', currentVersion }
+    })
     .finally(() => {
       checking = null
     })
@@ -80,11 +84,14 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
 // Silent, so no installer wizard shows, then the app starts again.
 export function installUpdate(): void {
   // On Windows a refused launch emits an error before quitAndInstall returns.
-  const failed = (): void =>
+  const failed = (error: unknown): void => {
+    log(`Update ${downloaded}: the installer did not start: ${cause(error)}`)
     dialog.showErrorBox(
       'Busy Peasy',
       'Busy Peasy could not start the update. Open the app again and check for updates.'
     )
+  }
+  log(`Update ${downloaded}: starting the installer`)
   autoUpdater.once('error', failed)
   try {
     autoUpdater.quitAndInstall(true, true)

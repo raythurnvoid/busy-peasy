@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { getCalendarSyncState, listCalendars, upsertAccount } from '../../db/accounts'
 import { openDb, type Db } from '../../db/db'
 import { deleteEvents, listEventsInRange, upsertEvents } from '../../db/events'
+import { watchLog } from '../../log-lines'
 import { noteLocalWrite } from '../../sync/local-writes'
 import { OUTLOOK_BASE } from './client'
 import { toRecord, type OutlookEvent } from './map'
@@ -88,7 +89,8 @@ describe('syncOutlookAccount', () => {
     route = (path) =>
       path === 'calendars' ? { value: [{ Id: 'cal1', Name: 'Calendar' }] } : path === `${CAL}?$deltatoken=d2` ? page([], 'd2') : undefined
     calls = []
-    await syncOutlookAccount(deps(), account)
+    const count = await syncOutlookAccount(deps(), account)
+    expect(count).toEqual({ calendars: 1, full: 0, changes: 0 })
     expect(calls).toEqual(['calendars', 'MasterCategories', `${CAL}?$deltatoken=d2`])
   })
 
@@ -133,12 +135,30 @@ describe('syncOutlookAccount', () => {
     const saved = (): string | null => (db.prepare('SELECT categories FROM accounts').get() as { categories: string | null }).categories
     await syncWith({ value: [{ DisplayName: 'Red category', Color: 'Preset0' }] }, 'a')
     expect(saved()).toBe('{"Red category":"Preset0"}')
+    const lines = watchLog()
     // A 401 here must not fail the sync (that would renew the token and sync again, every time).
     await syncWith(new Response('', { status: 403 }), 'b')
     await syncWith(new Response('', { status: 401 }), 'c')
     await syncWith({}, 'd')
     expect(saved()).toBe('{"Red category":"Preset0"}')
     expect(titles()).toEqual(expect.arrayContaining(['a@27', 'b@27', 'c@27', 'd@27']))
+    const missing = `Sync of account #${account}: Outlook categories not read: `
+    expect(lines()).toEqual([
+      missing + 'Outlook 403 unknown',
+      missing + 'Outlook token rejected',
+      missing + "Cannot read properties of undefined (reading 'map')"
+    ])
+  })
+
+  it('logs which calendar stopped the sync', async () => {
+    const lines = watchLog()
+    route = (path) => {
+      if (path === 'calendars') return { value: [{ Id: 'cal1', Name: 'Calendar' }] }
+      if (path === 'MasterCategories') return { value: [] }
+      return new Response('', { status: 404 })
+    }
+    await expect(syncOutlookAccount(deps(), account)).rejects.toThrow('Outlook 404')
+    expect(lines()).toEqual(['Calendar #1: not read. The sync of its account stops here'])
   })
 
   it('deletes a single event and a whole series from wrapped removal ids', async () => {
@@ -192,7 +212,8 @@ describe('syncOutlookAccount', () => {
       if (path === `${CAL}?$deltatoken=f1`) return page([], 'f2')
       return undefined
     }
-    await syncOutlookAccount(deps(), account)
+    const count = await syncOutlookAccount(deps(), account)
+    expect(count).toEqual({ calendars: 1, full: 1, changes: 1 })
     expect(titles()).toEqual(['Lunch@27'])
     expect(getCalendarSyncState(db, 1)!.cursor).toBe(OUTLOOK_BASE + `${CAL}?$deltatoken=f2`)
   })
@@ -232,6 +253,7 @@ describe('syncOutlookAccount during a local write', () => {
 
   it('keeps an event created during a full sync', async () => {
     db.prepare('UPDATE calendars SET last_full_sync = NULL').run()
+    const lines = watchLog()
     const created = { ...single, Id: 'n1', Subject: 'New', Start: at(28, 9), End: at(28, 10) }
     route = (path) => {
       if (path === 'calendars') return { value: [{ Id: 'cal1', Name: 'Calendar' }] }
@@ -246,6 +268,7 @@ describe('syncOutlookAccount during a local write', () => {
     }
     await syncOutlookAccount(deps(), account)
     expect(titles()).toContain('New@28')
+    expect(lines().at(-1)).toBe('Sync skipped for calendar 1: an event changed in the app')
     expect(getCalendarSyncState(db, 1)!.cursor).toBe(OUTLOOK_BASE + `${CAL}?$deltatoken=d2`)
   })
 })
