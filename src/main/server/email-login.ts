@@ -9,7 +9,7 @@ import type { SignIns } from './sign-in'
 import { explain, Failure, type Store } from './store'
 
 // The address of the last page. A chat can add quotes, spaces and line breaks to it.
-export function lastPage(text: string): URLSearchParams {
+function lastPage(text: string): URLSearchParams {
   const clean = text.replace(/[\s"'`<>“”‘’]/g, '')
   if (!clean) throw new Failure(400, 'empty_address')
   const url = URL.parse(/^https?:/i.test(clean) ? clean : 'http://' + clean)
@@ -68,13 +68,14 @@ export async function emailLogin(
       return await report(last)
     }
     last?.end('cancelled', 'replaced')
+    const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
     const login = new BrowserLogin(
-      { via: 'local' }, '', '', config, () => true,
+      { via: 'local', accountId }, '', '', config, () => true,
       async ({ grant, access }) => {
         if (grant.email !== email)
           throw new Failure(409, 'wrong_account',
             `You logged in as ${grant.email}, but this command is for ${email}. Nothing was saved.`)
-        const id = store.save(grant, listAccounts(store.db).find((a) => a.email === email)?.id)
+        const id = store.save(grant, accountId)
         google.connect(id, access)
         return id
       }

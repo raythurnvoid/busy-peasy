@@ -60,6 +60,10 @@ export class SignIns {
 
   sweep(): void {
     this.links?.sweep()
+    // Keep the result briefly so a second command can explain a used or expired link.
+    for (const [email, login] of this.emails) {
+      if (Date.now() >= login.expiresAt + 10 * minute) this.emails.delete(email)
+    }
     for (const r of this.requests.values()) {
       if (r.direct && !r.direct.active) this.finish(r, r.direct)
       if (Date.now() >= r.expiresAt) {
@@ -310,7 +314,11 @@ export class SignIns {
 
   removed(id: number): void {
     this.terminal?.end('cancelled')
-    for (const login of this.emails.values()) login.end('cancelled')
+    for (const [email, login] of this.emails) {
+      if (login.target.accountId !== id && login.savedId !== id) continue
+      login.end('cancelled')
+      this.emails.delete(email)
+    }
     this.links?.sweep(id)
     for (const r of this.requests.values())
       if (r.accountId === id && active(r)) this.end(r, 'cancelled')

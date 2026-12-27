@@ -608,6 +608,20 @@ async function emailLogins() {
   assert.ok(t.text.endsWith("The link still works for ten minutes. To finish run:\nbusy-peasy login three@example.com '<address>'\n"))
   await connected('three@example.com', open, 'a second command finishes a stopped one')
 
+  // Removing one account must leave the other sign-in open.
+  const pending = lastPage(await start(one), 'one')
+  service.kill('SIGHUP')
+  await waitFor(() => existsSync(path('r/pair-code')), 'pairing for account removal')
+  pairKey = (await dashboard('/pair', { code: read('r/pair-code').trim() })).key
+  await dashboard('/accounts/remove', { id: 3 })
+  await connected(one, pending, 'removing another account keeps this login open')
+  await fails(['three@example.com', open], 'No sign-in is open for three@example.com.' + again('three@example.com'), 'removed account')
+  google({ offset: 21 * 60_000 })
+  await dashboard()
+  await fails([one, pending], 'No sign-in is open for one@example.com.' + again(one), 'old login results are forgotten')
+  google()
+  pairKey = undefined
+
   // No access to the socket means no administrator. An agent gets a plain next step.
   mkdirSync(path('bin'))
   writeFileSync(path('bin/sudo'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/sudo-args"\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o700 })
