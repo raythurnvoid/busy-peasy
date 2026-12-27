@@ -1,0 +1,63 @@
+name: Test Windows updates
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Short runs each path once. Full repeats A, B and C and tests both stops.
+        type: choice
+        options: [short, full]
+        default: short
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: ${{ matrix.test }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      # The WMI control runs separately in both sets.
+      matrix:
+        test: ${{ fromJSON(inputs.run == 'full' && '["A1","A2","A3","A4","A5","B1","B2","B3","B4","B5","C1","C2","C3","C4","C5","D1","D2","Control"]' || '["A1","B1","C1","D2","Control"]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/windows
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.0
+      - name: Check Latest and select the starting source
+        id: start
+        run: node scripts/windows/test-update.mjs ${{ matrix.test }} prepare
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.start.outputs.ref }}
+          path: source
+          persist-credentials: false
+          lfs: ${{ steps.start.outputs.fixture == 'true' }}
+      - uses: pnpm/action-setup@v4
+        if: steps.start.outputs.fixture == 'true'
+        with:
+          package_json_file: source/package.json
+      - name: Package the signed updater with an older version number
+        if: steps.start.outputs.fixture == 'true'
+        working-directory: source
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec electron-builder --win --publish never -c.extraMetadata.version=${{ steps.start.outputs.version }}
+      - name: Let Windows record process starts
+        run: |
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key ProcessCreationIncludeCmdLine_Enabled 1 -Type DWord
+      - name: Update the installed app
+        run: node scripts/windows/test-update.mjs ${{ matrix.test }}
