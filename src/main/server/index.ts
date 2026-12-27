@@ -16,7 +16,7 @@ import { readBody } from '../agent'
 import { openDb } from '../db/db'
 import { agentApi } from './api'
 import { Google } from './google'
-import { Links } from './links'
+import { Links, type LoginSettings } from './links'
 import { forbidden, Owner } from './owner'
 import { SignIns, type Body } from './sign-in'
 import { Failure, randomToken, Store } from './store'
@@ -132,9 +132,14 @@ async function start(): Promise<void> {
   const runtime = directory('RUNTIME_DIRECTORY', 0o750)
   new Intl.DateTimeFormat('en', { timeZone: setting('TZ') })
   const credentials = setting('CREDENTIALS_DIRECTORY')
-  const hasLogin = existsSync(join(credentials, 'login'))
-  const override = !!process.env.GOOGLE_CLIENT_ID || existsSync(join(credentials, 'google-client-secret'))
-  const hostedOnly = hasLogin && !override
+  const login: LoginSettings | undefined = existsSync(join(credentials, 'login'))
+    ? JSON.parse(credential('login').toString())
+    : undefined
+  const override = process.env.GOOGLE_CLIENT_ID !== undefined || existsSync(join(credentials, 'google-client-secret'))
+  // A name alone enables local links without changing the database's Desktop client.
+  const nameOnly = login && login.name && Object.keys(login).length === 1
+  const hostedOnly = login !== undefined && !override && !nameOnly
+  if (hostedOnly && !login.private) throw new Error()
   const config = {
     origin: '',
     clientId: hostedOnly ? '' : override ? setting('GOOGLE_CLIENT_ID') : DESKTOP_CLIENT_ID,
@@ -149,14 +154,11 @@ async function start(): Promise<void> {
   const database = join(state, 'calendar.db')
   const initialize = !existsSync(database)
   const db = openDb(database)
-  const store = new Store(db, key, config.clientId, initialize)
+  const store = new Store(db, key, config.clientId, initialize, override)
   const google = new Google(store, config)
-  const links = hasLogin
-    ? new Links(JSON.parse(credential('login').toString()), config, store, google)
-    : undefined
+  const links = login === undefined ? undefined : new Links(login, config, store, google)
   const signs = new SignIns(store, google, config, links)
   const privateLogin = links?.serve(runtime, 'private')
-  if (hostedOnly && !privateLogin) throw new Error()
   const publicLogin = links?.serve(runtime, 'public')
   const owner = new Owner(store, google, signs, runtime, SERVER_VERSION)
   const token = randomToken()

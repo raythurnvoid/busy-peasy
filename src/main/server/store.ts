@@ -59,7 +59,8 @@ export class Store {
     readonly db: Db,
     private key: Buffer,
     private clientId: string,
-    initialize: boolean
+    initialize: boolean,
+    explicitClient: boolean
   ) {
     if (key.length !== 32) throw new Error('Invalid data key')
     db.exec('PRAGMA synchronous = FULL; PRAGMA secure_delete = ON')
@@ -76,6 +77,9 @@ export class Store {
     const row = db.prepare('SELECT * FROM server WHERE id=1').get()
     if (row?.hosted) this.clientId = ''
     this.policy = this.open('policy', row!.policy as Uint8Array)
+    // Only explicit Desktop credentials can enroll a hosted-only database.
+    if (row?.hosted && clientId && !this.policy.desktopClient && !explicitClient)
+      throw new Error('Desktop credentials required')
     if (this.policy.desktopClient && this.policy.desktopClient !== clientId) throw new Error('Wrong Desktop client')
     for (const account of listAccounts(db)) this.grant(account.id)
     // Drop inaccessible events immediately. Remember the gap until Google returns the calendar

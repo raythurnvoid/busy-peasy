@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeTheme, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, safeStorage } from 'electron'
 import { join } from 'node:path'
 // Unpacked: an outside Node runs it, and it cannot read inside app.asar.
 import cli from '../../resources/busy-peasy.mjs?asset&asarUnpack'
@@ -237,6 +237,9 @@ if (!app.requestSingleInstanceLock()) {
         exposeToUiAutomation()
       },
       agents: () => agent?.agents() ?? [],
+      googleLogin: (id) => void login.showForOwner(id).catch(() => {
+        dialog.showErrorBox('Busy Peasy', 'Could not open the Google sign-in. Check the request and try again.')
+      }),
       setAgentLevel: (id, level) => agent?.setAgentLevel(id, level),
       removeAgent: (id) => agent?.removeAgent(id),
       quit: () => app.quit()

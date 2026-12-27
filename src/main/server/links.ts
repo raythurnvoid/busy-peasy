@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { getAccount } from '../db/accounts'
-import { BrowserLogin, header, json, rejectLogin, target, type Target } from './browser-login'
+import { BrowserLogin, header, json, rejectLogin, target, type LoginState, type Target } from './browser-login'
 import {
   needsSignIn,
   renew,
@@ -182,7 +182,7 @@ export class Links {
     return login
   }
 
-  status(caller: string, id: string, cancel: boolean): object {
+  status(caller: string, id: string, cancel: boolean): LoginState & { sync?: string } {
     this.sweep()
     const entry = this.requests.get(id)
     if (!entry || entry.caller !== caller) throw new Failure(404, 'request_not_found')

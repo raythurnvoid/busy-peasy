@@ -22,6 +22,7 @@ export function createTray(actions: {
   agentAccess(): AgentAccess
   setAgentAccess(access: AgentAccess): void
   agents(): Agent[]
+  googleLogin(id: string): void
   setAgentLevel(id: string, level: AccessLevel): void
   removeAgent(id: string): void
   quit(): void
@@ -35,6 +36,9 @@ export function createTray(actions: {
   const entry = (agent: Agent): MenuItemConstructorOptions => ({
     label: `${agent.name}: ${AGENT_LEVEL_LABELS[agent.level]}`,
     submenu: [
+      ...(agent.level === 'full'
+        ? [{ label: 'Google sign-in…', click: () => actions.googleLogin(agent.id) }]
+        : []),
       ...levelsOf(agent).map((level) => ({
         label: AGENT_LEVEL_LABELS[level],
         type: 'radio' as const,

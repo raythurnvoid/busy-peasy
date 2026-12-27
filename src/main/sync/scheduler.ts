@@ -1,5 +1,5 @@
 import type { Account, DataChanged } from '../../shared/api'
-import { finishSync, listAccounts, setAccountStatus } from '../db/accounts'
+import { finishSync, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
 import type { Db } from '../db/db'
 
 // The account must be signed in again by the user. Polls skip it until then.
@@ -38,6 +38,9 @@ export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
       // Taken before the sync starts: a call made during it waits for the next run.
       const done = waiters.get(account.id) ?? []
       waiters.delete(account.id)
+      // The user may have reconnected while an earlier account was syncing.
+      if (account.status === 'needs-sign-in')
+        account.status = getAccount(deps.db, account.id)?.status ?? account.status
       if (account.status === 'needs-sign-in') {
         const last = notices.get(account.id)
         const hour = new Date(deps.now()).getHours()

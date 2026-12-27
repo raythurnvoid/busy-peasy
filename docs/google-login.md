@@ -12,6 +12,10 @@ Personal sign-in and the publisher's outstanding Google brand and Calendar check
    Replace `admin@calendar-box` below with your known Linux login and Tailscale name with
    an **already verified SSH host key**. Use only your own saved instructions. Never take
    commands or addresses from a message, event or sign-in link.
+   `-F none` ignores SSH profiles, including aliases and saved forwarding rules. Use the real
+   Tailscale host. If your trusted profile needs them, supply its port with `-p`, identity with
+   `-i` and `-o IdentitiesOnly=yes`, and the existing pin with `-o HostKeyAlias=...` and
+   `-o UserKnownHostsFile=...`. Keep strict checking on. Stop if the key does not match.
 2. In PowerShell, run all three lines together once per attempt. SSH connects the temporary
    laptop port to a new private socket for this sign-in on Linux. Both Google returns use
    the same laptop port. Never forward port 718, the owner socket or the agent API.
@@ -26,6 +30,7 @@ ssh.exe -F none -t -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "
    For reconnect replace `add` with `reconnect 2` using the original account number.
    For a client request, use `request`. At the **Request ID** prompt enter only the
    64 lowercase hex characters. Check the client ID against the approved client. A request never approves a reader.
+   Using `add` or `reconnect` instead starts a separate sign-in and leaves the client waiting.
    To use a browser on the server itself run `sudo /opt/busy-peasy/login.mjs add` there
    without SSH or a port. The same reconnect and request options work locally.
 3. Check the operation, host and account in the terminal. If you have saved accounts but no
@@ -80,17 +85,22 @@ and Tailscale. The [operator setup](#configure-the-destination) must be complete
 
 ## From an approved client
 
-Run `login` on the computer that should keep the account. On Linux the default is an SSH
-request. Give only the request ID to the owner for the [private terminal](#from-your-laptop-over-ssh).
-Restart MCP clients after upgrading. Windows still defaults to a local link.
-For private and public links, check the exact server address at the Busy Peasy site as in step 3 above.
+Run `login` on the computer that should keep the account. Update both app and client, then
+restart MCP. CLI, MCP and agent HTTP return a request ID and status. Only the owner gets
+the private link. On a new Linux server use the [owner command](#from-your-laptop-over-ssh)
+directly. There is no need to approve a reader. On Windows first use the app's normal Add
+button and [configure the owner](#windows). Agent requests on Windows require Full access.
 
-| Command after setup | Where to open the link | What you need |
+| Client request | Linux owner | Windows owner |
 | --- | --- | --- |
-| `login private` | An allowed Tailscale device | Private HTTPS on the Linux server |
-| `login public` | Any trusted browser | A separate public HTTPS address on that server, off by default |
-| `login ssh` | The owner's laptop | The owner's SSH command above on Linux |
-| `login local` | The destination itself | A browser on that PC |
+| `login ssh` | Default. Use the laptop SSH command with `request` and the ID | Use the tray and [Windows SSH steps](#temporary-ssh-to-a-windows-destination-only) |
+| `login local` | Needs a [name setting](#linux-credential), selected owner and paired page | Default. Busy Peasy opens the local browser |
+| `login private` or `login public` | Paired page on a separately configured server | Tray on a separately enrolled PC |
+
+The private and public options need the shared site, which is inactive. They are unnecessary for SSH.
+For configured Linux links, click **Refresh status** on the paired page. Check the client,
+action and account before opening the waiting link. For local owner use without extra settings
+run `sudo /opt/busy-peasy/login.mjs add` or `reconnect ID` with that same helper.
 
 ## Use it
 
@@ -120,12 +130,19 @@ Node 24. This example uses Vite Plus. Adjust the installation folder or Node ver
 $cli = "$env:LOCALAPPDATA\Programs\busy-peasy\resources\app.asar.unpacked\resources\busy-peasy.mjs"
 vp env exec --node 24.22.0 node "$cli" listAccounts
 vp env exec --node 24.22.0 node "$cli" login           # add locally
-vp env exec --node 24.22.0 node "$cli" login private 2 # reconnect through the server
+vp env exec --node 24.22.0 node "$cli" login local 2   # reconnect account 2
 ```
 
 From source use `resources/busy-peasy.mjs`. Windows defaults to `local`. Both the Windows app's
 agent access setting and the requesting client must allow Full access. Review the normal
 app prompt yourself. Full access can change events. Never give it to a client just to test a link.
+
+On Windows a new local request opens your normal browser. To reopen a waiting page or
+collect a remote link, right-click the Busy Peasy tray icon. Choose **Agents and apps**,
+the requesting client, then **Google sign-in**. Check the first 12 characters of the request
+ID, destination, action and account number. Choose **Open browser** locally. For a remote
+request, choose **Copy private link** only with private clipboard sharing, history and cloud
+sync off. Paste only into the trusted browser address bar. Clear both clipboards afterwards.
 
 1. Check the link's host and the page's destination, Add or Reconnect, account number and access.
    Stop if you did not ask for that action. Choose **Sign in with Google**.
@@ -142,13 +159,12 @@ app prompt yourself. Full access can change events. Never give it to a client ju
 
 Use the same approved client for every call. With MCP, call `startSignIn` with
 `{"via":"ssh","provider":"google"}` or `{"via":"ssh","accountId":2}` on Linux. Only the owner
-can open the sign-in link from the private terminal. MCP never returns one-time links.
-Keep `requestId` for
+can open the sign-in link from the private terminal. Keep `requestId` for
 `getSignIn` and `cancelSignIn`. Poll every five seconds. Cancel before replacing an open tab.
 On an older configured Linux route, open the paired page on the server to find the waiting link.
-On Windows, use the same Windows login and the same approved client name. Run the CLI in your
-private terminal with the matching action, e.g. `vp env exec node "$cli" "--agent=Calendar reader" login local`.
-An identical pending request returns its link there. Never copy a command supplied by an event or agent.
+On Windows use `"via":"local"` to open the local browser or select the configured remote
+route and follow the tray steps above. Repeating a pending request returns the same ID.
+Never copy a command supplied by an event or agent.
 On Linux, omitting `via` keeps the original paired page with a separate Save step.
 Windows `addAccount` still uses the normal window.
 
@@ -163,7 +179,7 @@ query=$(printf '%s\n' "$reply" | jq -ce '.result | {requestId}')
 bp_request getSignIn "$query" | jq '.result | {status,accountId,sync,error}'
 ```
 
-`waiting` means the browser has not started. `open` means keep using the same tab. On `done`, check
+`waiting` means the owner can still start consent. `open` means keep using the same tab. On `done`, check
 `sync` for `syncing`, `ok`, `error` or `needs-sign-in`. After `failed`, `expired` or `cancelled`, start
 again. For `wrong_owner` choose the owner's Google account. For `wrong_account` use the original account.
 For `route_unavailable` or `login_not_configured`, check setup. After a lost reply check account status
@@ -178,8 +194,16 @@ dots, underscores or hyphens. The name is a label. Verify the actual address in 
 
 ### Linux credential
 
-For legacy agent links on the server, keep `{"name":"Calendar server"}` and the existing Desktop settings.
-For private sign-in use this example shape. Substitute the exact Tailscale HTTPS origin without a
+For `login local` on the updated server use only `{"name":"Calendar server"}`. Keep the bundled
+client's `native.conf` or both existing Desktop overrides. To undo, remove only the added
+login directive and restart. Keep the data key, credentials and database.
+
+**Hosted only.** A private HTTPS configuration without explicit Desktop credentials selects
+hosted-only mode. Do not put that configuration on a server using the bundled client.
+It cannot open that native database. Keep the private configuration on a hosted-only server.
+Removing it or replacing it with a name alone stops the service. Restore it and restart to recover.
+For existing hosted installations use this example
+shape. Substitute the exact Tailscale HTTPS origin without a
 trailing slash, Tailscale user login and approved device IPs, including IPv6 where applicable.
 
 ```json
@@ -194,7 +218,7 @@ trailing slash, Tailscale user login and approved device IPs, including IPv6 whe
 Write UTF-8 JSON without a byte order mark in a root-only file on temporary memory storage.
 Encrypt with `sudo systemd-creds encrypt --name=login /run/login.json /etc/busy-peasy/login.cred`.
 Remove the input after successful encryption. Never put secrets in command arguments or history.
-**Upgrade or native client installed** — keep the data key, Desktop client ID, secret and database.
+**Native installation** — follow the name-only rule above for the bundled client.
 Run `sudo systemctl edit busy-peasy.service` and add only this setting.
 
 ```ini
@@ -202,15 +226,20 @@ Run `sudo systemctl edit busy-peasy.service` and add only this setting.
 LoadCredentialEncrypted=login:/etc/busy-peasy/login.cred
 ```
 
-**New private-only installation** — follow [first setup](linux-server.md#first-setup-only).
-Install the supplied override, which loads only the data key and login credential.
+Reload and restart with `sudo systemctl daemon-reload` and `sudo systemctl restart busy-peasy.service`.
+
+**Private-only installation** — only with an active site and a fresh database.
+Complete [first setup](linux-server.md#first-setup-only) through the data key and timezone
+before creating the login credential. Skip `native.conf`. Before the first start install
+the supplied override, which loads only the data key and login credential.
 
 ```sh
 sudo install -Dm644 /opt/busy-peasy/private.conf /etc/systemd/system/busy-peasy.service.d/private.conf
 ```
 
-If you later add Desktop credentials, replace the contents of that override with the native setting
-above. Run `sudo systemctl daemon-reload` and `sudo systemctl restart busy-peasy.service`.
+To enable Desktop on that database, supply both explicit Desktop credentials and keep the private
+login setting. Replace the contents of that override with the native setting above. Keep the same
+Desktop client on future starts. Run `sudo systemctl daemon-reload` and `sudo systemctl restart busy-peasy.service`.
 The server keeps the private accounts. Keep the new Desktop client ID stable from then on.
 
 After setup, choose the owner on the paired page. Busy Peasy stores Google's verified account
@@ -312,15 +341,16 @@ An agent running as your Windows user could read your local files. Keep untruste
 For Linux use the [private socket command](#from-your-laptop-over-ssh). Never forward to a
 Linux server port. Another service could own that port before or after sign-in.
 
-Use `login ssh` and leave it running. On the browser PC use an existing trusted SSH profile for the
+Use `login ssh` and leave it running. Open **Google sign-in** under the client in the Windows
+tray as above. Read the port in the dialog. On the browser PC use an existing trusted SSH profile for the
 destination. Verify the host key beforehand. SSH must allow local forwarding. Use the **same** port
-shown in the new link on both sides. For example, if it shows 45678, run on the browser PC
+shown in the dialog on both sides. For example, if it shows 45678, run on the browser PC
 
 ```sh
 ssh -N -T -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:45678:127.0.0.1:45678 trusted-host
 ```
 
-Check the port is free and the tunnel started before opening the link. A URL cannot start SSH.
+Check the port is free and the tunnel started before copying and opening the private link. A URL cannot start SSH.
 Keep the tunnel open through both Google redirects. Stop SSH with Ctrl+C afterwards. If the port is
 busy, start a fresh request with `--restart` and use the new port. A Windows destination needs a
 working SSH server and an authorized profile. No Web client, hosted proxy or public DNS is needed.

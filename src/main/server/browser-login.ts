@@ -17,6 +17,14 @@ export interface LoginState extends Target {
   expiresAt: number
   link?: string
 }
+
+// Keep the original URL for the paired page, desktop owner or private relay.
+export function agentState(state: LoginState): Omit<LoginState, 'link'> {
+  const result = { ...state }
+  delete result.link
+  return result
+}
+
 export function target(body: Record<string, unknown>): Target {
   const { via, accountId, provider } = body
   requireValid(via === 'private' || via === 'public' || via === 'ssh' || via === 'local')

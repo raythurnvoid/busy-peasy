@@ -32,6 +32,7 @@ const actions = (): Parameters<typeof createTray>[0] => ({
   agentAccess: () => 'off',
   setAgentAccess: vi.fn(),
   agents: () => [],
+  googleLogin: vi.fn(),
   setAgentLevel: vi.fn(),
   removeAgent: vi.fn(),
   quit: vi.fn()
@@ -128,6 +129,19 @@ describe('createTray', () => {
     agents = []
     showAgents()
     expect(agentMenu().slice(3)).toEqual([{ type: 'separator' }, { label: 'No agents yet', enabled: false }])
+  })
+
+  it('offers the native Google handoff only under the Full client and uses its ID', () => {
+    const googleLogin = vi.fn()
+    createTray({ ...actions(), googleLogin, agentAccess: () => 'full', agents: () => [
+      { id: 'a', name: 'Reader', level: 'read' },
+      { id: 'b', name: 'Calendar', level: 'full' }
+    ] })
+    const item = (index: number): MenuItemConstructorOptions | undefined =>
+      (agentMenu()[index].submenu as MenuItemConstructorOptions[]).find((i) => i.label === 'Google sign-in…')
+    expect(item(4)).toBeUndefined()
+    item(5)!.click!({} as never, undefined, {} as never)
+    expect(googleLogin).toHaveBeenCalledWith('b')
   })
 
   it('lists the programs after the agents, with their own levels', () => {

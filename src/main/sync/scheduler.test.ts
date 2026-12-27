@@ -54,6 +54,28 @@ describe('syncAccount', () => {
     await scheduler.syncAccount(id)
     expect(started).toEqual([])
   })
+
+  it('waits for a reconnected second account while the first is syncing', async () => {
+    const { scheduler, db, id, started, release } = setup()
+    const signIn = (): number => upsertAccount(db, 'google', 'second@example.com', null, 0)
+    const second = signIn()
+    setAccountStatus(db, second, 'needs-sign-in', 'Sign in again')
+    const run = scheduler.syncNow()
+    signIn()
+    let done = false
+    const waited = scheduler.syncAccount(second).then(() => (done = true))
+    release()
+    await vi.waitFor(() => expect(started).toHaveLength(2))
+    expect(done, 'reconnect waits for the second account sync').toBe(false)
+    expect(started).toEqual([id, second])
+    release()
+    await waited
+    for (const count of [3, 4]) {
+      await vi.waitFor(() => expect(started).toHaveLength(count))
+      release()
+    }
+    await run
+  })
 })
 
 describe('sign-in notice', () => {

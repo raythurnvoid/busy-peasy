@@ -9,8 +9,10 @@ description: Read and change the user's calendars (Google and Microsoft 365, all
 
 If MCP reports a read-only Linux server, use only its listed tools. It has no window or writes.
 Check listEvents for the exact range. With any warning, tell the user why free time is unknown.
-Use startSignIn with provider google to add, or accountId to reconnect. The owner uses the saved
-page on the Linux desktop. Never ask for a code or token. Check getSignIn and then listAccounts for a fresh sync.
+For an approved Linux client use startSignIn with `via: "ssh"` and provider google to add, or accountId
+to reconnect. Give the owner only the request ID. They use `request` in the trusted laptop SSH command
+and enter the ID at the prompt. Other routes use the paired Linux page. Never ask for links, codes or tokens.
+Check getSignIn and then listAccounts for a fresh sync.
 The rest of this guide applies to Windows.
 
 Busy Peasy is a Windows app on this PC. It syncs every calendar account the user has (Google and Microsoft 365) and
@@ -22,7 +24,9 @@ gives agents a local API. Every calendar action goes through it.
   browser, and do not use Playwright, Playwriter or computer use for calendar work.
 - Never click, type in or send keys to the Busy Peasy window with outside tools, and never read its token files. Use
   the tools below.
-- Do not sign in to accounts yourself. `addAccount` starts the sign-in; the user finishes it.
+- Only the user signs in. Use `addAccount` for the normal window. With Full access and a configured
+  Google owner, `startSignIn` with `via: "local"` opens the browser here. For remote routes the owner
+  uses the Busy Peasy tray under Agents and apps. Poll `getSignIn`. Never ask for links, codes or tokens.
 - Before you create, change or delete an event that has guests, say what you will do. Guests get emails (`notify`).
 - Show times to the user in their time zone. `listEvents` gives `startLocal` and `endLocal`.
 - If the user asks you to write an app or a script that reads the calendar, do not use this CLI in it. Use the App API:

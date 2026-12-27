@@ -1272,9 +1272,29 @@ describe('busy-peasy.mjs', () => {
   const cliPath = join(process.cwd(), 'resources/busy-peasy.mjs')
   const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, BUSY_PEASY_AGENT: '' })
 
+  it('never prints the private URL or matching request ID from an older app', async () => {
+    const secret = 'a'.repeat(64)
+    const login = { call: vi.fn(async () => ({ requestId: secret, link: 'http://127.0.0.1:1234/signin/' + secret })), cancel: vi.fn() }
+    const answers = heldAsk()
+    start('full', login)
+    await apiFile()
+    const invoke = (method: string): Promise<{ stdout: string; stderr: string }> =>
+      promisify(execFile)(process.execPath, [cliPath, '--dev', method, '{"via":"local","provider":"google"}'], {
+        env: { ...childEnv(), BUSY_PEASY_AGENT: 'old app test', BUSY_PEASY_WAIT_MS: '10000' }
+      }).catch((e) => e)
+    const run = invoke('startSignIn')
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    answers[0]('full')
+    const result = await run
+    expect(result.stdout === '' && result.stderr.includes('Update Busy Peasy'), 'older app URL and ID stay private').toBe(true)
+    const spaced = await invoke('startSignIn ')
+    expect(spaced.stdout === '' && spaced.stderr.includes('Invalid method'), 'reject a method the URL parser would trim').toBe(true)
+    expect(login.call).toHaveBeenCalledTimes(1)
+  }, 10000)
+
   it('the desktop login CLI waits for Full approval and reports a saved account before a sync failure', async () => {
     const answers = heldAsk()
-    const login = { call: vi.fn().mockResolvedValueOnce({ requestId: 'id', link: 'http://127.0.0.1:1234/test' })
+    const login = { call: vi.fn().mockResolvedValueOnce({ requestId: 'id' })
       .mockResolvedValueOnce({ status: 'done', accountId: 7, sync: 'error' }), cancel: vi.fn() }
     start('full', login)
     await apiFile()

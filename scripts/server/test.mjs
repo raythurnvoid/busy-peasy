@@ -440,11 +440,25 @@ async function links(agent, rpc) {
   assert.equal(changedResult.status, 409, 'first owner must still have the selected address')
   await dashboard('/accounts/owner', { id: ownerId })
   await agent('accounts/owner', { id: ownerId }, 404)
-  const request = async (body = add) => (await agent('startSignIn', body)).result
-  const get = async (r) => (await agent('getSignIn', { requestId: r.requestId })).result
+  const ownerRequest = async (result) =>
+    (await dashboard()).requests.find((q) => q.requestId === result.requestId)
+  const request = async (body = add) => {
+    const result = (await agent('startSignIn', body)).result
+    if (body.via) assert.ok(!result.link, 'agent start never returns a private link')
+    return result
+  }
+  const get = async (r) => {
+    const result = (await agent('getSignIn', { requestId: r.requestId })).result
+    if (result.via) assert.ok(!result.link, 'agent poll never returns a private link')
+    return result
+  }
   let r = await request()
   assert.equal((await request()).requestId, r.requestId)
-  assert.ok(r.link.startsWith(settings.private + '/signin/') && !r.link.includes(r.requestId))
+  const alias = (await agent('addAccount', add)).result
+  assert.ok(!alias.link && alias.requestId === r.requestId, 'Add alias returns only status and ID')
+  assert.equal((await get(r)).status, 'waiting')
+  const ownerView = await ownerRequest(r)
+  assert.ok(ownerView.link.startsWith(settings.private + '/signin/') && !ownerView.link.includes(r.requestId))
   for (const extra of [
     { 'x-forwarded-for': '192.0.2.8' },
     { 'tailscale-user-login': 'other' },
@@ -453,26 +467,27 @@ async function links(agent, rpc) {
     { 'x-forwarded-proto': 'http' }
   ]) {
     assert.equal(
-      (await proxy('private', new URL(r.link).pathname, undefined, extra)).status,
+      (await proxy('private', new URL(ownerView.link).pathname, undefined, extra)).status,
       403,
       'private proxy identity required'
     )
   }
-  assert.equal((await proxy('public', new URL(r.link).pathname)).status, 403)
+  assert.equal((await proxy('public', new URL(ownerView.link).pathname)).status, 403)
   await rpc('getSignIn', { requestId: r.requestId }, true)
-  let b = await browser(r)
+  let b = await browser(ownerView)
+  assert.equal((await get(r)).status, 'open')
   assert.equal((await b.send(b.auth, { origin: settings.public })).status, 400)
   assert.equal((await b.send({ ...b.auth, tab: randomUUID() })).status, 400, 'wrong browser')
   assert.equal((await b.send({ ...b.auth, reply: b.auth.reply + '&state=wrong' })).status, 400)
   assert.equal((await b.send(await b.wrong())).status, 409, 'same owner email with a different Google ID')
   assert.equal((await get(r)).error, 'wrong_owner')
   r = await request()
-  b = await browser(r, settings.name, 'https://other.example.com')
+  b = await browser(await ownerRequest(r), settings.name, 'https://other.example.com')
   assert.equal((await b.send(await b.consent('web'))).status, 409, 'changed browser destination refused')
   assert.equal((await get(r)).error, 'wrong_destination')
   const second = await browser(await dashboard('/sign-in/private', { provider: 'google' }))
   r = await request({ ...add, via: 'public' })
-  b = await browser(r)
+  b = await browser(await ownerRequest(r))
   const privateAnswer = await second.consent('web')
   const publicAnswer = await b.consent('web')
   assert.equal((await second.send({ ...privateAnswer, receipt: publicAnswer.receipt })).status, 409)
@@ -481,25 +496,25 @@ async function links(agent, rpc) {
   assert.equal((await dashboard()).accounts.length, 1)
   console.log('PASS actual origin checked, two simultaneous hosts cannot swap replies')
   r = await request()
-  b = await browser(r)
+  b = await browser(await ownerRequest(r))
   const cancelled = await b.consent('web')
-  await agent('cancelSignIn', { requestId: r.requestId })
+  assert.ok(!(await agent('cancelSignIn', { requestId: r.requestId })).result.link)
   assert.equal((await b.send(cancelled)).status, 409)
   r = await request()
-  b = await browser(r)
+  b = await browser(await ownerRequest(r))
   const expired = await b.consent('web')
   control({ offset: 11 * 60_000 })
   assert.equal((await b.send(expired)).status, 409)
   assert.equal((await get(r)).status, 'expired')
   control()
   r = await request()
-  b = await browser(r)
+  b = await browser(await ownerRequest(r))
   assert.equal((await b.send(await b.consent(null))).status, 409)
   assert.equal((await get(r)).error, 'consent_failed')
   const pending = await register('Remote test')
   await approve(pending.id)
   r = (await call(pending.token, 'startSignIn', add)).result
-  b = await browser(r)
+  b = await browser(await ownerRequest(r))
   const revoked = await b.consent('web')
   control({ delayGrant: true })
   const finishing = b.send(revoked)
@@ -570,8 +585,6 @@ async function links(agent, rpc) {
     if (command.exitCode === null) command.kill()
   }
   console.log('PASS approved Linux CLI defaults to SSH, owner completes, same MCP client checks sync')
-  const ownerRequest = async (result) =>
-    (await dashboard()).requests.find((q) => q.requestId === result.requestId)
   for (const via of ['private', 'public', 'ssh', 'local']) {
     const sub = ['ssh', 'local'].includes(via) ? 'tunnel' : 'web'
     const start = await rpc('startSignIn', { ...add, via })
@@ -597,7 +610,7 @@ async function links(agent, rpc) {
       r = await request({ accountId, via })
       b = via === 'ssh'
         ? await browser({ via, link: (await terminalRequest(r)).link }, hostname().slice(0, 48))
-        : await browser(r)
+        : await browser(await ownerRequest(r))
       const reply = await b.send(await b.consent(identity))
       if (identity === 'other') {
         assert.equal(reply.status, 409)
@@ -700,8 +713,10 @@ async function links(agent, rpc) {
     output += data
   })
   try {
-    const { value: link } = await out.next()
-    assert.ok(link?.startsWith(settings.private + '/signin/'), 'approved CLI uses private link')
+    const first = (await out.next()).value
+    assert.ok(/^Google sign-in request: [a-f0-9]{64}$/.test(first), 'approved CLI prints only the ID')
+    assert.match((await out.next()).value, /paired Linux owner page/)
+    const { link } = await ownerRequest({ requestId: first.split(' ').at(-1) })
     assert.ok(link !== closed.link)
     assert.equal((await previous.send(previous.auth)).status, 409, 'old tab cancelled')
     b = await browser({ link, via: 'private' })
@@ -765,6 +780,14 @@ async function freshPrivate() {
   write('credentials/login', JSON.stringify({
     name: settings.name, private: settings.private, devices: settings.devices, user: settings.user
   }))
+  env.GOOGLE_CLIENT_ID = ''
+  await refuse('empty Desktop override cannot fall back to hosted mode')
+  env.GOOGLE_CLIENT_ID = native.GOOGLE_CLIENT_ID
+  await refuse('missing Desktop secret')
+  delete env.GOOGLE_CLIENT_ID
+  write('credentials/google-client-secret', 'mock-client-secret')
+  await refuse('missing Desktop ID')
+  rmSync(path('credentials/google-client-secret'))
   await boot()
   const pair = async () => {
     service.kill('SIGHUP')
@@ -804,7 +827,15 @@ async function freshPrivate() {
   const accountId = (await status()).accountId
   assert.equal((await dashboard()).ownerSet, true)
   await stop()
-  await boot()
+  const hostedLogin = read('credentials/login')
+  write('credentials/login', JSON.stringify({ name: settings.name }))
+  await refuse('a name alone cannot enroll a Desktop client on a hosted-only database')
+  rmSync(path('credentials/login'))
+  await refuse('removing the private setting cannot enroll a Desktop client either')
+  write('credentials/login', hostedLogin)
+  await boot('hosted-only login still works after restoring the setting')
+  assert.deepEqual((await dashboard()).routes, { native: false, private: true, links: true })
+  assert.equal((await dashboard()).ownerId, accountId)
   await waitFor(async () => (await dashboard()).accounts[0]?.status === 'ok', 'fresh host restart')
   const again = await browser(await dashboard('/sign-in/private', { accountId }))
   assert.equal((await again.send(await again.consent('owner'))).status, 200)
@@ -852,6 +883,26 @@ async function test() {
     await refuse('wrong key length ' + n)
   }
   write('c/data-key', key)
+  // The release package supports native.conf without a client override.
+  if (existsSync(join(source, 'native.conf'))) {
+    const native = { ...env }
+    mkdirSync(path('bundled'))
+    env.STATE_DIRECTORY = path('bundled')
+    write('bundled/fake', '{}')
+    delete env.GOOGLE_CLIENT_ID
+    rmSync(path('c/google-client-secret'))
+    await boot('package has a Desktop client')
+    await stop()
+    write('c/login', JSON.stringify({ name: settings.name }))
+    await boot('name-only login keeps the bundled Desktop client')
+    await stop()
+    rmSync(path('c/login'))
+    await boot('removing the optional name keeps the bundled Desktop client')
+    await stop()
+    Object.assign(env, native)
+    write('c/google-client-secret', 'mock-client-secret')
+    console.log('PASS native package restart with and without a name')
+  }
   await firstOwner()
   await boot()
   assert.ok(!existsSync(path('r/private.sock')) && !existsSync(path('r/public.sock')))

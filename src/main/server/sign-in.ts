@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { begin, exchange, renew, type Config, type Google } from './google'
 import { getAccount } from '../db/accounts'
-import { target, type BrowserLogin } from './browser-login'
+import { agentState, target, type BrowserLogin } from './browser-login'
 import type { Links } from './links'
 import { Failure, randomToken, requireValid, type Grant, type Store } from './store'
 
@@ -163,14 +163,14 @@ export class SignIns {
       }
       if ('via' in body) {
         if (!this.links) throw new Failure(409, 'route_unavailable')
-        return (await this.links.start(caller, target(body))).view()
+        return agentState((await this.links.start(caller, target(body))).view())
       }
       if (!this.config.clientId) throw new Failure(409, 'google_not_configured')
       return this.view(this.create(caller, body))
     }
     requireValid(typeof body.requestId === 'string')
     if (this.links?.has(body.requestId))
-      return this.links.status(caller, body.requestId, method === 'cancelSignIn')
+      return agentState(this.links.status(caller, body.requestId, method === 'cancelSignIn'))
     const r = this.requests.get(body.requestId)
     if (!r || r.caller !== caller) throw new Failure(404, 'request_not_found')
     if (method === 'cancelSignIn') {

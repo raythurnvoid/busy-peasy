@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { safeStorage } from 'electron'
+import { clipboard, dialog, safeStorage, shell } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deleteAccount, getAccount, listAccounts, upsertAccount } from './db/accounts'
 import { openDb } from './db/db'
@@ -30,6 +30,8 @@ vi.mock('electron', () => ({
   app: { getPath: () => 'fixture' },
   net: { fetch: vi.fn() },
   shell: { openExternal: vi.fn() },
+  dialog: { showMessageBox: vi.fn(async () => ({ response: 1 })) },
+  clipboard: { writeText: vi.fn() },
   safeStorage: {
     isAsyncEncryptionAvailable: async () => true,
     encryptStringAsync: vi.fn(async (value: string) => Buffer.from(value)),
@@ -57,12 +59,18 @@ const scheduler = createSyncScheduler({
   onNeedsSignIn: vi.fn()
 })
 const login = new DesktopLogins(db, scheduler)
-const start = (via: string, accountId?: number): Promise<LoginState> =>
-  login.call(
+async function start(via: string, accountId?: number): Promise<LoginState> {
+  const state = await login.call(
     'startSignIn',
     'A',
     accountId ? { via, accountId } : { via, provider: 'google' }
-  ) as Promise<LoginState>
+  ) as LoginState
+  expect(!state.link, 'Windows start never returns a private link').toBe(true)
+  if (via !== 'local') await login.showForOwner('A')
+  const link = via === 'local' ? vi.mocked(shell.openExternal).mock.lastCall?.[0] : vi.mocked(clipboard.writeText).mock.lastCall?.[0]
+  expect(!!link, 'the Windows owner can continue sign-in').toBe(true)
+  return { ...state, link }
+}
 const poll = ({ requestId }: LoginState): Promise<LoginState & { sync?: string }> =>
   login.call('getSignIn', 'A', { requestId }) as Promise<LoginState & { sync?: string }>
 
@@ -89,6 +97,31 @@ afterEach(() => {
 })
 
 describe('Windows Google login', () => {
+  it('keeps the URL out of retries and polls and only reopens from the tray', async () => {
+    const { requestId } = await start('local')
+    const retry = await login.call('startSignIn', 'A', { via: 'local', provider: 'google' }) as LoginState
+    expect(retry.requestId).toBe(requestId)
+    expect('link' in retry || 'link' in await poll(retry)).toBe(false)
+    expect(shell.openExternal).toHaveBeenCalledTimes(1)
+    await login.showForOwner('A')
+    expect(shell.openExternal).toHaveBeenCalledTimes(2)
+    expect('link' in await login.call('cancelSignIn', 'A', { requestId })).toBe(false)
+    await login.showForOwner('A')
+    expect(shell.openExternal).toHaveBeenCalledTimes(2)
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+  })
+  it('does not copy a cancelled or replaced SSH request from a stale dialog', async () => {
+    const params = { via: 'ssh', provider: 'google' }
+    const state = await login.call('startSignIn', 'A', params) as LoginState
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+    vi.mocked(dialog.showMessageBox).mockImplementationOnce(async () => {
+      await login.call('cancelSignIn', 'A', { requestId: state.requestId })
+      await login.call('startSignIn', 'A', params)
+      return { response: 1, checkboxChecked: false }
+    })
+    await login.showForOwner('A')
+    expect(vi.mocked(clipboard.writeText).mock.calls.length, 'stale tray dialog cannot copy a link').toBe(0)
+  })
   it('uses the saved owner and stops when the owner is removed', async () => {
     vi.mocked(exchange).mockResolvedValue(grant)
     const request = await start('local')
@@ -208,6 +241,8 @@ describe('Windows Google login', () => {
         )
       const request = await start(via)
       expect(request.requestId === requestId, 'keep the Windows relay ID private').toBe(false)
+      expect(request.link === state.link).toBe(true)
+      expect('link' in await poll(request)).toBe(false)
       await vi.waitFor(async () => expect((await poll(request)).status).toBe('done'), {
         timeout: 4500
       })

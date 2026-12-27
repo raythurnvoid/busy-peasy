@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { clipboard, dialog, shell } from 'electron'
 import { getAccount } from './db/accounts'
 import type { Db } from './db/db'
 import { client, loginSettings, saveLogin, savedGoogleId, serverLogin, type LoginSettings } from './google-session'
-import { BrowserLogin, target, type LoginState as State, type Target } from './server/browser-login'
+import { agentState, BrowserLogin, target, type LoginState as State, type Target } from './server/browser-login'
 import type { Renewal } from './server/google'
 import { Failure, hash } from './server/store'
 import type { SyncScheduler } from './sync/scheduler'
@@ -38,6 +39,33 @@ export class DesktopLogins {
       this.stop(job)
       this.jobs.delete(id)
     }
+  }
+
+  // Only the native tray can offer a link to the person at this PC.
+  async showForOwner(caller: string): Promise<void> {
+    const job = this.jobs.get(caller)
+    const state = job?.local?.view() ?? job?.state
+    const link = state?.link
+    if (!job || !state || !link || state.status !== 'waiting' || Date.now() >= state.expiresAt) {
+      await dialog.showMessageBox({ message: 'No Google sign-in is waiting. Check the original browser tab or start again.' })
+      return
+    }
+    const local = state.via === 'local'
+    const destination = state.via === 'ssh' ? 'Forward only loopback port ' + new URL(link).port + ' over SSH.' : new URL(link).origin
+    const { response } = await dialog.showMessageBox({
+      title: 'Busy Peasy',
+      message: (state.accountId ? 'Reconnect Google account #' + state.accountId : 'Add Google Calendar') + ' on ' + job.settings.name,
+      detail: 'Check request ' + state.requestId.slice(0, 12) + ' (' + state.via + ').\n' +
+        (local ? 'Continue in your browser on this PC.' :
+          destination + '\nUse only a private clipboard with history and cloud sync off. Never share the link in chat.'),
+      buttons: ['Cancel', local ? 'Open browser' : 'Copy private link'],
+      defaultId: 0,
+      cancelId: 0
+    })
+    if (response !== 1 || this.jobs.get(caller) !== job || job.cancelled ||
+        (job.local?.status ?? state.status) !== 'waiting' || Date.now() >= state.expiresAt) return
+    if (local) await shell.openExternal(link)
+    else clipboard.writeText(link)
   }
 
   private async stop(job: Job): Promise<void> {
@@ -125,18 +153,18 @@ export class DesktopLogins {
       if (method === 'cancelSignIn') {
         if (!['waiting', 'open'].includes(current.status)) throw new Error('stale_request')
         await this.stop(old)
-        return old.local?.view() ?? current
+        return agentState(old.local?.view() ?? current)
       }
       const account =
         current.status === 'done' && current.accountId
           ? getAccount(this.db, current.accountId)
           : null
-      return { ...current, sync: old.syncing ? 'syncing' : account?.status }
+      return { ...agentState(current), sync: old.syncing ? 'syncing' : account?.status }
     }
     const t = target(body)
     if (old && (!current || ['open', 'waiting'].includes(current.status))) {
       if (current && old.target.via === t.via && old.target.accountId === t.accountId)
-        return current
+        return agentState(current)
       throw new Error('sign_in_busy')
     }
     const settings = loginSettings()
@@ -167,7 +195,10 @@ export class DesktopLogins {
           (result, check) => this.save(job, result, check)
         )
         await job.local.listen()
-        return job.local.view()
+        const state = job.local.view()
+        if (t.via === 'ssh') return agentState(state)
+        await shell.openExternal(state.link!)
+        return { ...agentState(state), browserOpened: true }
       }
       const origin = t.via === 'private' ? settings.server : settings.public
       if (!origin || new URL(origin).origin !== origin || !origin.startsWith('https://'))
@@ -200,7 +231,7 @@ export class DesktopLogins {
       )
         throw new Failure(409, 'invalid_login')
       void this.receive(job, state)
-      return state
+      return agentState(state)
     } catch (e) {
       this.stop(job)
       if (this.jobs.get(caller) === job) this.jobs.delete(caller)
