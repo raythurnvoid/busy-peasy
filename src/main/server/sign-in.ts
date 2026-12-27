@@ -38,6 +38,8 @@ const stale = (): Failure => new Failure(409, 'stale_request')
 export class SignIns {
   private requests = new Map<string, Request>()
   terminal?: BrowserLogin
+  // The last sign-in of `busy-peasy login` for each email.
+  readonly emails = new Map<string, BrowserLogin>()
   constructor(
     private store: Store,
     private google: Google,
@@ -308,6 +310,7 @@ export class SignIns {
 
   removed(id: number): void {
     this.terminal?.end('cancelled')
+    for (const login of this.emails.values()) login.end('cancelled')
     this.links?.sweep(id)
     for (const r of this.requests.values())
       if (r.accountId === id && active(r)) this.end(r, 'cancelled')

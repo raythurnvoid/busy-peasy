@@ -49,6 +49,14 @@ sudo test -S /run/busy-peasy/login.sock
 # An agent runs the login command with no terminal. It must print the link.
 login=$(sudo timeout 5 /opt/busy-peasy/login.mjs add 54887 "$(openssl rand -hex 16)" </dev/null || true)
 grep -q '^http://127\.0\.0\.1:54887/signin/' <<< "$login"
+# The command prints the Google link for an administrator, also from a login that calls sudo itself.
+login=$(busy-peasy login test@example.com </dev/null)
+grep -q '^https://accounts\.google\.com/.*login_hint=test%40example\.com' <<< "$login"
+grep -qF "busy-peasy login test@example.com '<address>'" <<< "$login"
+if busy-peasy login test@example.com 'http://127.0.0.1:1/callback?state=1&code=1' </dev/null; then exit 1; fi
+# A login without sudo gets no link.
+if login=$(sudo -u bp-test busy-peasy login test@example.com </dev/null 2>&1); then exit 1; fi
+grep -q 'needs administrator rights' <<< "$login"
 test "$(sudo -u bp-test curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:718/state)" = 403
 if sudo -u bp-test test -r /var/lib/busy-peasy/calendar.db; then exit 1; fi
 if sudo -u bp-test test -r /run/credentials/busy-peasy.service/data-key; then exit 1; fi

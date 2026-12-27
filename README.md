@@ -4,8 +4,8 @@ An Electron application with Svelte and TypeScript
 
 For Google calendar reads on a Linux server, see [Run without a desktop](docs/linux-server.md).
 The server has a private dashboard for sign-in and client approval. It supports local MCP and HTTP.
-To sign in from a laptop, use [Google in your own browser over SSH](docs/google-login.md).
-The server saves the account and renews access directly. The laptop can disconnect after setup.
+To add a Google calendar, run `busy-peasy login name@gmail.com` on the server and open the link it prints in any browser.
+[The guide](docs/google-login.md) shows each step. The server saves the account and renews access directly.
 The Windows app, its CLI and its Microsoft 365 support are separate.
 
 ## Recommended IDE Setup

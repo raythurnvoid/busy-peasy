@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { GoogleAuthError } from '../providers/google/client'
 import { begin, exchange, renew, type OAuthClient, type Renewal } from './google'
 import { explain, Failure, randomToken, requireValid } from './store'
 import { exchangeHosted, prepare, site } from './hosted'
@@ -134,18 +135,18 @@ button.onclick = () => {
 }
 `
 
-function page(res: ServerResponse, title: string, message: string, hosted = false): void {
+function page(res: ServerResponse, title: string, message: string, code = script): void {
   const nonce = randomToken()
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-    'Cross-Origin-Opener-Policy': hosted ? 'same-origin-allow-popups' : 'same-origin'
+    'Cross-Origin-Opener-Policy': code === hostedScript ? 'same-origin-allow-popups' : 'same-origin'
   })
   res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Busy Peasy · Google</title>
 <style nonce="${nonce}">body{margin:0;display:grid;place-items:center;min-height:100vh;background:#f6efe3;color:#2a1e16;font:18px/1.5 Georgia,serif}main{max-width:28rem;padding:2rem}strong{color:#985022;letter-spacing:.13em;font-size:.8rem}h1{font-size:1.75rem;line-height:1.2}button{background:#713e21;color:white;font:inherit;border:0;border-radius:.5rem;padding:.7rem 1.2rem;cursor:pointer}</style>
 <main><strong>BUSY PEASY</strong><h1>${title}</h1><p>${message}</p><button hidden>Sign in with Google</button></main>
-<script nonce="${nonce}">${hosted ? hostedScript : script}</script>`)
+<script nonce="${nonce}">${code}</script>`)
 }
 
 export function rejectLogin(res: ServerResponse, error: unknown): void {
@@ -162,9 +163,12 @@ export class BrowserLogin {
   readonly expiresAt = Date.now() + 10 * 60_000
   status: LoginState['status'] = 'waiting'
   error?: string
+  message?: string
   savedId?: number
   private server?: Server
-  private attempt?: { oauth: ReturnType<typeof begin>; tab: string; source: string }
+  // Without a tab the link goes straight to Google.
+  private attempt?: { oauth: ReturnType<typeof begin>; tab?: string; source?: string }
+  private isDirect = false
   private hosted?: { request: ReturnType<typeof prepare>; tab: string; source: string }
   private timer = setTimeout(() => this.end('expired'), 10 * 60_000).unref()
 
@@ -204,6 +208,41 @@ export class BrowserLogin {
     }
   }
 
+  // Google sends the browser to this address. On another computer that page does not load.
+  async direct(email: string): Promise<string> {
+    this.isDirect = true
+    await this.listen()
+    const oauth = begin(this.client, this.origin + '/callback', email)
+    this.attempt = { oauth }
+    this.status = 'open'
+    return oauth.url
+  }
+
+  // The pasted address, or the callback of a browser on this computer. The first one wins.
+  async reply(args: URLSearchParams): Promise<void> {
+    this.check()
+    const a = this.attempt
+    if (!a) throw new Failure(409, 'busy_address')
+    if (args.get('state') !== a.oauth.state) throw new Failure(400, 'old_address')
+    this.attempt = undefined
+    try {
+      const code = args.get('code')
+      if (!code) throw new Failure(409, 'consent_failed')
+      const grant = await exchange(this.client, code, a.oauth).catch((error) => {
+        // A cut-off code. The whole address can still follow.
+        if (this.isDirect && this.active && error instanceof GoogleAuthError) this.attempt = a
+        throw error
+      })
+      this.check()
+      await this.complete(grant)
+    } catch (error) {
+      if (this.attempt) throw new Failure(409, 'refused_address')
+      if (error instanceof Failure) this.end('failed', error.code, error.message)
+      else this.end('failed', 'verification_failed')
+      throw new Failure(409, this.error ?? this.status, this.message)
+    }
+  }
+
   get active(): boolean {
     return this.status === 'waiting' || this.status === 'open'
   }
@@ -214,11 +253,12 @@ export class BrowserLogin {
     if (!this.active) throw new Failure(409, 'stale_request')
   }
 
-  end(status: 'done' | 'cancelled' | 'failed' | 'expired', error?: string): void {
+  end(status: 'done' | 'cancelled' | 'failed' | 'expired', error?: string, message?: string): void {
     if (!this.active) return
     this.status = status
     this.finished.abort()
     this.error = error
+    this.message = message
     this.attempt = undefined
     this.hosted = undefined
     clearTimeout(this.timer)
@@ -245,8 +285,16 @@ export class BrowserLogin {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    if (this.server && req.method === 'GET' && req.url?.startsWith('/callback?'))
-      return page(res, 'Checking Google’s reply', 'Keep this tab open.')
+    if (this.server && req.method === 'GET' && req.url?.startsWith('/callback?')) {
+      if (!this.isDirect) return page(res, 'Checking Google’s reply', 'Keep this tab open.')
+      res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
+      try {
+        await this.reply(new URLSearchParams(req.url.slice('/callback?'.length)))
+        return page(res, 'Calendar saved', 'You can close this tab.', '')
+      } catch (error) {
+        return page(res, 'Sign-in did not finish', (error as Error).message, '')
+      }
+    }
     requireValid(req.url === '/signin/' + this.browserId)
     if (req.method === 'GET') {
       const action = this.target.accountId
@@ -260,13 +308,14 @@ export class BrowserLogin {
         res,
         action + ' on ' + this.destination,
         access + ' Choose the Google account for this calendar and tick every box Google shows. Only proceed if you requested this change.',
-        !this.server
+        this.server ? script : hostedScript
       )
     }
     requireValid(header(req, 'origin') === this.origin)
     const { tab, reply, receipt, error } = await json(req)
     this.check()
     requireValid(typeof tab === 'string' && /^[0-9a-f-]{36}$/.test(tab))
+    res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
     if (!this.server) {
       requireValid(reply === undefined)
       if (this.status === 'waiting') {
@@ -284,11 +333,12 @@ export class BrowserLogin {
         if (error) throw new Failure(409, 'consent_failed')
         const grant = await exchangeHosted(a.request, String(receipt))
         this.check()
-        await this.complete(grant, res)
+        await this.complete(grant)
       } catch (e) {
         this.end('failed', e instanceof Failure ? e.code : 'verification_failed')
         throw new Failure(409, 'sign_in_failed')
       }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
       return
     }
     if (reply === undefined) {
@@ -309,25 +359,14 @@ export class BrowserLogin {
         args.get('state') === a.oauth.state &&
         args.getAll('code').length + args.getAll('error').length === 1
     )
-    this.attempt = undefined
-    try {
-      const code = args.get('code')
-      if (!code) throw new Failure(409, 'consent_failed')
-      const grant = await exchange(this.client, code, a.oauth)
-      this.check()
-      await this.complete(grant, res)
-    } catch (error) {
-      this.end('failed', error instanceof Failure ? error.code : 'verification_failed')
-      throw new Failure(409, this.error ?? this.status)
-    }
+    await this.reply(args)
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
   }
 
-  private async complete(grant: Renewal['grant'], res: ServerResponse): Promise<void> {
-    res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
+  private async complete(grant: Renewal['grant']): Promise<void> {
     const result = await renew(this.client, grant, AbortSignal.timeout(20_000))
     this.check()
     this.savedId = await this.save(result, () => this.check())
     this.end('done')
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
   }
 }

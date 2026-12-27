@@ -1,0 +1,102 @@
+import { once } from 'node:events'
+import type { Socket } from 'node:net'
+import type { Interface } from 'node:readline/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { getAccount, listAccounts } from '../db/accounts'
+import { BrowserLogin } from './browser-login'
+import type { Config, Google } from './google'
+import type { SignIns } from './sign-in'
+import { explain, Failure, type Store } from './store'
+
+// The address of the last page. A chat can add quotes, spaces and line breaks to it.
+export function lastPage(text: string): URLSearchParams {
+  const clean = text.replace(/[\s"'`<>“”‘’]/g, '')
+  if (!clean) throw new Failure(400, 'empty_address')
+  const url = URL.parse(/^https?:/i.test(clean) ? clean : 'http://' + clean)
+  if (url && /(^|\.)google\.[a-z.]+$/.test(url.hostname)) throw new Failure(400, 'google_address')
+  if (url?.hostname !== '127.0.0.1') throw new Failure(400, 'other_address')
+  const args = url.searchParams
+  if (!args.get('state') || !(args.get('code') || args.get('error')))
+    throw new Failure(400, 'cut_address')
+  return args
+}
+
+// Serves `busy-peasy login EMAIL [ADDRESS]`. Without an address it makes a new link. The sign-in stays
+// open here for ten minutes, so a second command can finish it. Replies are JSON lines. The last one has the exit code.
+export async function emailLogin(
+  request: { email: string; address?: string; terminal: boolean },
+  input: Interface,
+  socket: Socket,
+  signs: SignIns,
+  config: Config,
+  store: Store,
+  google: Google
+): Promise<void> {
+  const say = (text: string, more: { ask?: true; code?: number } = {}): void => {
+    if (!socket.destroyed) socket.write(JSON.stringify({ text, ...more }) + '\n')
+  }
+  const email = request.email.toLowerCase()
+  const fail = (text: string, again = false): void =>
+    say(text + (again ? '\nNew link: busy-peasy login ' + email : '') + '\n', { code: 1 })
+
+  async function report(login: BrowserLogin): Promise<void> {
+    if (!login.savedId)
+      return fail(login.message ?? explain(login.error ?? login.status)!, login.error !== 'replaced')
+    say('Connected ' + email + '.')
+    const status = (): string | undefined => getAccount(store.db, login.savedId!)?.status
+    for (let i = 0; status() === 'syncing' && i < 240; i++) await sleep(250)
+    if (status() === 'ok') return say(' Calendar synced.\n', { code: 0 })
+    if (status() === 'syncing')
+      return say(' The first sync is still running. It goes on by itself.\n', { code: 0 })
+    fail(' The first sync failed. The account is saved, and the server tries again every two minutes.')
+  }
+
+  try {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Failure(400, 'invalid_email')
+    if (!config.clientId) throw new Failure(409, 'google_not_configured')
+    const last = signs.emails.get(email)
+    if (request.address !== undefined) {
+      if (!last) return fail('No sign-in is open for ' + email + '.', true)
+      if (last.savedId) throw new Failure(409, 'used_address')
+      try {
+        await last.reply(lastPage(request.address))
+      } catch (error) {
+        // The sign-in is still open after a wrong paste. A shell cuts an address without quotes.
+        const { code, message } = error as Failure
+        if (last.active) return fail(message + (code === 'cut_address' ? ' Put it in single quotes.' : ''))
+      }
+      return await report(last)
+    }
+    last?.end('cancelled', 'replaced')
+    const login = new BrowserLogin(
+      { via: 'local' }, '', '', config, () => true,
+      async ({ grant, access }) => {
+        if (grant.email !== email)
+          throw new Failure(409, 'wrong_account',
+            `You logged in as ${grant.email}, but this command is for ${email}. Nothing was saved.`)
+        const id = store.save(grant, listAccounts(store.db).find((a) => a.email === email)?.id)
+        google.connect(id, access)
+        return id
+      }
+    )
+    signs.emails.set(email, login)
+    const link = await login.direct(email)
+    const text = 'Open this link in any browser:\n' + link +
+      '\nLog in. The last page will not load. That is normal.\nCopy the address of that page'
+    if (!request.terminal)
+      return say(text + '. Then run this within ten minutes:\nbusy-peasy login ' + email + " '<address>'\n", { code: 0 })
+    say(text + ' and paste it here:\n', { ask: true })
+    input.on('line', async (line) => {
+      try {
+        await login.reply(lastPage(line))
+      } catch (error) {
+        if (login.active) say((error as Error).message + '\n', { ask: true })
+      }
+    })
+    // A paste, or a browser on this computer.
+    if (login.active) await once(login.finished.signal, 'abort')
+    await report(login)
+  } catch (error) {
+    fail(error instanceof Failure ? error.message : explain('verification_failed')!)
+  }
+}

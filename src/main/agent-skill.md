@@ -9,10 +9,14 @@ description: Read and change the user's calendars (Google and Microsoft 365, all
 
 If MCP reports a read-only Linux server, use only its listed tools. It has no window or writes.
 Check listEvents for the exact range. With any warning, tell the user why free time is unknown.
-To add a Google account there or sign in again, run the SSH command from
-https://github.com/raythurnvoid/busy-peasy/blob/main/docs/google-login.md on the computer with the browser.
-It needs sudo on the server and no approval. It prints a link. The user opens it on that computer, picks the
-Google account and signs in there. Never ask for passwords, codes or tokens. Then check listAccounts for a fresh sync.
+To add a Google account there or sign in again:
+
+1. Run `busy-peasy login name@gmail.com` on that server. It prints a Google link and ends. It needs sudo and no approval.
+2. Give the user the link. They log in with any browser. The last page does not load. That is normal.
+3. Ask the user for the address of that last page. It starts with `http://127.0.0.1`.
+4. Within ten minutes run `busy-peasy login name@gmail.com '<address>'`. It prints `Connected` and `Calendar synced.`
+
+If it fails, it prints the reason and what to do. Never ask for passwords or tokens.
 The rest of this guide applies to Windows.
 
 Busy Peasy is a Windows app on this PC. It syncs every calendar account the user has (Google and Microsoft 365) and

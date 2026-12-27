@@ -2,8 +2,8 @@
 
 The server runs without a desktop. It syncs Google calendars at startup and every two minutes.
 Agents use local MCP. Scripts can use HTTP over a Unix socket, a file only approved Linux users can open.
-For [Google sign-in](google-login.md), run one SSH command on your laptop and open the link it prints.
-You need no agent or server desktop for this. Approving a new reader still uses the paired browser
+To [sign in to Google](google-login.md), run `busy-peasy login name@gmail.com` on the server and open the link it prints
+in any browser. You need no agent or server desktop for this. Approving a new reader still uses the paired browser
 on the server. You can close it after setup. The service keeps running.
 The server has no event changes, Microsoft 365, scheduling tools, reminders or screen controls.
 
@@ -98,7 +98,8 @@ sudo systemctl enable --now busy-peasy.service
 systemctl is-active busy-peasy.service busy-peasy.socket
 ```
 
-If startup failed, stop here. Otherwise [add or reconnect Google](google-login.md) from your laptop.
+If startup failed, stop here. Otherwise add a calendar with `busy-peasy login name@gmail.com`.
+[The guide](google-login.md) explains each step.
 For a server with no readers, that completes setup.
 Only if you want an agent, use `sudo usermod -aG busy-peasy-agents approved-linux-login` and start
 a fresh login session. Each new client still needs separate approval.
@@ -143,9 +144,9 @@ Configure Claude Code or Codex with the same stdio command and environment in th
 
 ```json
 {
-  "command": "/opt/busy-peasy/bin/node",
-  "args": ["/opt/busy-peasy/busy-peasy.mjs", "mcp"],
-  "env": { "BUSY_PEASY_SERVER": "1", "BUSY_PEASY_AGENT": "Calendar reader" }
+  "command": "/usr/bin/busy-peasy",
+  "args": ["mcp"],
+  "env": { "BUSY_PEASY_AGENT": "Calendar reader" }
 }
 ```
 
@@ -204,14 +205,15 @@ bp_request getSignIn "$query"
 ```
 
 Use the dates you need. For reconnect send `{"via":"ssh","accountId":2}` with the real ID.
-Use the request ID in the [SSH command](google-login.md). Then `getSignIn` returns the link.
+Use the request ID in the [SSH command](google-login.md#from-your-laptop-over-ssh). Then `getSignIn` returns the link.
 Poll `getSignIn` every five seconds until `done`, `failed`, `cancelled` or `expired`. Only the requesting
 agent can poll it. `cancelSignIn` takes the same ID while waiting or during SSH sign-in.
 Completed results expire after 30 minutes or earlier if the 256 request slots fill up.
 After `request_not_found` check the account and sync status before asking again.
 `addAccount` accepts the same provider as `startSignIn`. Without `via`, the link opens on the Linux desktop only.
 Use your own bookmark there. Opening that address on a laptop would contact the laptop.
-Never send Google codes, callback addresses or keys through chat.
+Never send passwords or keys through chat. The address you copy for `busy-peasy login` is fine there. It works once
+and only on this server.
 
 ## Read the results
 

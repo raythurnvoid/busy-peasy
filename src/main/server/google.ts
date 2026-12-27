@@ -36,7 +36,8 @@ function permissions(config: OAuthClient): string[] {
 
 export function begin(
   config: OAuthClient,
-  redirect: string
+  redirect: string,
+  email?: string
 ): {
   url: string
   redirect: string
@@ -54,6 +55,8 @@ export function begin(
     response_type: 'code',
     access_type: 'offline',
     prompt: 'select_account consent',
+    // Google opens the login of this account.
+    ...(email && { login_hint: email, prompt: 'consent' }),
     code_challenge_method: 'S256',
     code_challenge: challenge(verifier),
     nonce,

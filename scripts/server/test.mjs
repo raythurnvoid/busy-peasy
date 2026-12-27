@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 // Run as a non-root Linux user. The build directory may be an unpacked Debian package.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +23,7 @@ import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 import { product } from './fake-google.mjs'
 
 process.env.TZ = 'America/New_York'
@@ -434,6 +436,192 @@ async function terminalLogin() {
   console.log('PASS local terminal Add on an empty and a used server, no input, same account on reconnect, no agent, fresh sync')
 }
 
+// The address Google sends the browser to after the login.
+function lastPage(link, sub, more) {
+  const args = new URL(link).searchParams
+  const code = JSON.stringify({
+    sub,
+    email: sub + '@example.com',
+    redirect: args.get('redirect_uri'),
+    nonce: args.get('nonce'),
+    challenge: args.get('code_challenge'),
+    scopes: args.get('scope'),
+    ...more
+  })
+  const reply = sub ? { code, scope: args.get('scope'), authuser: '0', prompt: 'consent' } : { error: 'access_denied' }
+  return args.get('redirect_uri') + '?' +
+    new URLSearchParams({ state: args.get('state'), iss: 'https://accounts.google.com', ...reply })
+}
+
+// busy-peasy login EMAIL
+async function emailLogins() {
+  const saved = env.STATE_DIRECTORY
+  mkdirSync(path('mail'))
+  env.STATE_DIRECTORY = path('mail')
+  const google = (options = {}) => write('mail/fake', JSON.stringify(options))
+  google()
+  await boot()
+  const accounts = async () => (await privateTerminal('status  0')).text()
+  // As an agent runs it. There is no terminal.
+  const login = (...args) =>
+    new Promise((resolve) => {
+      const file = join(source, 'busy-peasy.mjs')
+      execFile(runtime, [file, 'login', ...args], { env }, (error, stdout, stderr) =>
+        resolve({ code: error ? error.code : 0, text: stdout + stderr })
+      )
+    })
+  const start = async (email) => {
+    const { code, text } = await login(email)
+    assert.equal(code, 0)
+    return text.split('\n')[1]
+  }
+  const fails = async (args, text, label) => assert.deepEqual(await login(...args), { code: 1, text }, label)
+  const connected = async (email, address, label) =>
+    assert.deepEqual(await login(email, address), { code: 0, text: 'Connected ' + email + '. Calendar synced.\n' }, label)
+  const again = (email) => '\nNew link: busy-peasy login ' + email + '\n'
+  const one = 'one@example.com'
+  const two = 'two@example.com'
+
+  const first = await login('One@Example.com')
+  const link = first.text.split('\n')[1]
+  assert.deepEqual(first, {
+    code: 0,
+    text: 'Open this link in any browser:\n' + link +
+      '\nLog in. The last page will not load. That is normal.\nCopy the address of that page. Then run this within ten minutes:\n' +
+      "busy-peasy login one@example.com '<address>'\n"
+  }, 'the first command ends and shows the next one')
+  const args = new URL(link).searchParams
+  assert.ok(link.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'), 'the link is the Google link')
+  assert.equal(args.get('login_hint'), one, 'Google gets the email')
+  assert.equal(args.get('code_challenge_method'), 'S256')
+  assert.match(args.get('redirect_uri'), /^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+  await connected(one, lastPage(link, 'one'), 'the second command adds the account')
+  await assert.rejects(fetch(lastPage(link, 'one')), 'the callback works once')
+  await fails([one, lastPage(link, 'one')], 'This address was already used, and the account is saved. An address works only once.\n', 'one use')
+  assert.equal(await accounts(), '#1 one@example.com ok\nEnd of accounts.\n')
+
+  const old = await start(one)
+  const before = secret(1)
+  await connected(one, lastPage(await start(one), 'one'), 'a saved email signs in again')
+  assert.notEqual(secret(1), before)
+  assert.equal(await accounts(), '#1 one@example.com ok\nEnd of accounts.\n', 'no second account')
+
+  const saveNothing = async (email, address, text, label) => {
+    const state = secret(1)
+    await fails([email, address], text + again(email), label)
+    assert.equal(secret(1), state)
+    assert.equal(await accounts(), '#1 one@example.com ok\nEnd of accounts.\n', label)
+  }
+  for (const [email, sub] of [[two, 'one'], [two, 'other'], [one, 'two']]) {
+    const text = 'You logged in as ' + sub + '@example.com, but this command is for ' + email + '. Nothing was saved.'
+    const address = lastPage(await start(email), sub)
+    await saveNothing(email, address, text, 'the email decides')
+    await saveNothing(email, address, text, 'the reason stays')
+  }
+  await saveNothing(two, lastPage(await start(two), null), 'Access was not allowed at Google. Nothing changed. Start again.', 'consent refused')
+  await saveNothing(two, lastPage(await start(two), 'two', { scopes: args.get('scope').replace(/ \S+$/, '') }),
+    'Not every calendar box was ticked at Google. Nothing changed. Start again and tick them all.', 'one box not ticked')
+  const late = lastPage(await start(two), 'two')
+  google({ offset: 10 * 60_000 })
+  await saveNothing(two, late, 'This sign-in has ended. Links last ten minutes. Start again for a new one.', 'expired')
+  google()
+  google({ revoked: true })
+  await saveNothing(two, lastPage(await start(two), 'two'), 'Google did not finish the sign-in. Nothing changed. Start again.', 'the trial renewal must work')
+  google()
+  await saveNothing('new@example.com', late, 'No sign-in is open for new@example.com.', 'nothing open')
+  await fails(['name@example'], 'This is not an email address. Use: busy-peasy login name@gmail.com\n')
+  await fails([], 'Use: busy-peasy login name@gmail.com\n')
+
+  // Wrong pastes. The sign-in stays open for the right one.
+  const next = await start(two)
+  const address = lastPage(next, 'two')
+  const wrong = [
+    ['', 'Nothing was pasted. Copy the address of the last page and try again.'],
+    [next, 'This is still a Google page. Finish the login there. The address of the last page starts with http://127.0.0.1. Copy that one and try again.'],
+    ['I logged in', 'This is not the address of the last page. That one starts with http://127.0.0.1. Copy it and try again.'],
+    [address.split('&')[0], 'This address is not complete. Copy the whole address of the last page and try again.', ' Put it in single quotes.'],
+    [lastPage(old, 'two'), 'This address belongs to another link. Open the newest link, log in, copy the address of its last page and try again.'],
+    [address.slice(0, address.indexOf('code=') + 30), 'Google did not accept this address. Check that you copied all of it from the last page and try again.']
+  ]
+  for (const [paste, text, more = ''] of wrong) await fails([two, paste], text + more + '\n', 'wrong paste')
+  const spoiled = ' "' + address.slice(7).replace(/(.{90})/g, '$1 \n') + '"\n'
+  await connected(two, spoiled, 'quotes, spaces, line breaks and no http://')
+
+  // A browser on this computer needs no paste.
+  const local = await start(two)
+  const reply = await fetch(lastPage(local, 'two'))
+  assert.match(await reply.text(), /<h1>Calendar saved<\/h1>/, 'the callback finishes the sign-in')
+  await fails([two, lastPage(local, 'two')], 'This address was already used, and the account is saved. An address works only once.\n', 'the first reply wins')
+  const bad = await (await fetch(lastPage(await start(two), 'one'))).text()
+  assert.match(bad, /You logged in as one@example\.com, but this command is for two@example\.com\./, 'the page says the reason')
+
+  google({ failEvents: true })
+  await fails([two, lastPage(await start(two), 'two')],
+    'Connected two@example.com. The first sync failed. The account is saved, and the server tries again every two minutes.\n', 'no false sync')
+  google()
+
+  // As a person runs it, in a real terminal. The prompt waits for the paste.
+  const typed = (email) => {
+    const command = [runtime, join(source, 'busy-peasy.mjs'), 'login', email].join(' ')
+    const child = spawn('script', ['-qec', command, '/dev/null'], { env: { ...env, PATH: process.env.PATH, TERM: 'xterm' } })
+    const t = { child, text: '', exit: once(child, 'close') }
+    let raw = ''
+    child.stdout.on('data', (data) => {
+      raw += data
+      t.text = stripVTControlCharacters(raw).replaceAll('\r', '')
+    })
+    t.asks = (count) => waitFor(() => t.text.split(/^.*> /m).length > count, 'prompt ' + count)
+    t.paste = (text) => child.stdin.write(text)
+    return t
+  }
+  let t = typed('three@example.com')
+  await t.asks(1)
+  const asked = t.text.match(/https:\S+/)[0]
+  assert.ok(t.text.includes('Copy the address of that page and paste it here:\n'))
+  for (const [i, [paste, text]] of wrong.entries()) {
+    t.paste((i === 4 ? lastPage(old, 'two') : i === 5 ? lastPage(asked, 'three').split('%22')[0] : paste) + '\r')
+    await waitFor(() => t.text.includes(text), text)
+    await t.asks(i + 2)
+  }
+  const long = lastPage(asked, 'three', { filler: 'x'.repeat(4500) })
+  // Three pasted lines. The person presses Enter later.
+  t.paste(long.slice(0, 100) + '\r' + long.slice(100, 2000) + '\r' + long.slice(2000))
+  await sleep(500)
+  t.paste('\r')
+  assert.equal((await t.exit)[0], 0, t.text.slice(-300))
+  assert.ok(t.text.endsWith('\nConnected three@example.com. Calendar synced.\n'), 'a long address in a real terminal')
+
+  t = typed('three@example.com')
+  await t.asks(1)
+  await fetch(lastPage(t.text.match(/https:\S+/)[0], 'three'))
+  assert.equal((await t.exit)[0], 0)
+  assert.ok(t.text.endsWith('> \nConnected three@example.com. Calendar synced.\n'), 'a local browser ends the prompt')
+
+  t = typed('three@example.com')
+  await t.asks(1)
+  const open = lastPage(t.text.match(/https:\S+/)[0], 'three')
+  t.paste('\x03')
+  assert.equal((await t.exit)[0], 130, 'Ctrl+C')
+  assert.ok(t.text.endsWith("The link still works for ten minutes. To finish run:\nbusy-peasy login three@example.com '<address>'\n"))
+  await connected('three@example.com', open, 'a second command finishes a stopped one')
+
+  // No access to the socket means no administrator. An agent gets a plain next step.
+  mkdirSync(path('bin'))
+  writeFileSync(path('bin/sudo'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/sudo-args"\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o700 })
+  chmodSync(path('r/login.sock'), 0)
+  env.PATH = path('bin') + ':' + process.env.PATH
+  await fails([one, 'http://x'],
+    'sudo: a password is required\nThis needs administrator rights, and sudo wants a password. Ask the user to run this command in their own terminal on this server:\nbusy-peasy login one@example.com\n', 'sudo without a password')
+  assert.equal(read('sudo-args'), '-n\n/usr/bin/busy-peasy\nlogin\none@example.com\nhttp://x\n')
+  delete env.PATH
+  chmodSync(path('r/login.sock'), 0o600)
+
+  await stop()
+  await fails([one], 'Busy Peasy is not running on this server. Start it with: sudo systemctl start busy-peasy\n')
+  env.STATE_DIRECTORY = saved
+  console.log('PASS login with an email: two commands, a terminal paste, a local browser, reconnect, every refusal and wrong paste')
+}
+
 async function terminalRequest({ requestId }) {
   const t = await privateTerminal('request  0', requestId)
   assert.ok(t.link, 'the terminal can claim the waiting request')
@@ -575,13 +763,13 @@ async function links(agent, rpc) {
   assert.equal((await get(r)).status, 'expired')
   control()
   console.log('PASS private SSH request, caller isolation, cancellation, revocation and expiry')
-  const command = spawn(runtime, [join(source, 'busy-peasy.mjs'), '--agent=Test', 'login'], { env })
+  const command = spawn(runtime, [join(source, 'busy-peasy.mjs'), '--agent=Test', 'login', 'ssh'], { env })
   const exit = once(command, 'exit')
   const lines = createInterface({ input: command.stdout })[Symbol.asyncIterator]()
   try {
     const first = (await lines.next()).value
     assert.match(first, /^Google sign-in request: [a-f0-9]{64}$/)
-    assert.match((await lines.next()).value, /login\.mjs request over SSH/, 'Linux CLI defaults to SSH')
+    assert.match((await lines.next()).value, /login\.mjs request over SSH/, 'the client asks for the SSH command')
     const requestId = first.split(' ').at(-1)
     t = await terminalRequest({ requestId })
     assert.equal((await lines.next()).value,
@@ -598,7 +786,7 @@ async function links(agent, rpc) {
   } finally {
     if (command.exitCode === null) command.kill()
   }
-  console.log('PASS approved Linux CLI defaults to SSH, shows the link, same MCP client checks sync')
+  console.log('PASS approved Linux CLI login ssh shows the link, same MCP client checks sync')
   for (const via of ['private', 'public', 'ssh', 'local']) {
     const sub = ['ssh', 'local'].includes(via) ? 'tunnel' : 'web'
     const start = await rpc('startSignIn', { ...add, via })
@@ -898,6 +1086,7 @@ async function test() {
     console.log('PASS native package restart with and without a name')
   }
   await terminalLogin()
+  await emailLogins()
   await boot()
   assert.ok(!existsSync(path('r/private.sock')) && !existsSync(path('r/public.sock')))
   await stop()

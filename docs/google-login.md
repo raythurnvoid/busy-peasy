@@ -1,9 +1,69 @@
 # Add or reconnect Google Calendar
 
+## On the Linux server
+
+Run this on the server with the email of the Google account.
+
+```text
+$ busy-peasy login name@gmail.com
+Open this link in any browser:
+https://accounts.google.com/...
+Log in. The last page will not load. That is normal.
+Copy the address of that page and paste it here:
+> http://127.0.0.1:53124/callback?state=...&code=...
+Connected name@gmail.com. Calendar synced.
+```
+
+1. Open the link in any browser. It can be on your laptop or your phone.
+2. Log in to Google with that email and tick every calendar box.
+   Google may first say that it has not verified this app. Its check of Busy Peasy is not finished.
+   If you started this sign-in, choose **Advanced** and go on. A company account may be blocked by its administrator.
+3. The last page does not load. Its address starts with `http://127.0.0.1`. Copy the whole address from the address bar.
+4. Paste it into the command and press Enter.
+
+The server now syncs this calendar on its own. All approved readers on the server can read it.
+
+- If a saved account needs a new sign-in, run the same command again. It never adds the same account twice.
+- The command needs administrator rights. It asks for your `sudo` password if that is needed.
+- The link and the address work for ten minutes. The address works once, and only on this server.
+- If your browser runs on the server itself, the last page loads and you paste nothing.
+- `busy-peasy: command not found` means the server has version 0.5.19 or older.
+  [Upgrade](linux-server.md#install-or-upgrade) it first.
+
+### Let an agent on the server do it
+
+An agent cannot type into a running command. So it uses two commands.
+
+1. The agent runs `busy-peasy login name@gmail.com`. This prints the link and ends.
+2. You open the link, log in and give the agent the address of the last page.
+3. Within ten minutes the agent runs `busy-peasy login name@gmail.com '<address>'`.
+   The single quotes are needed, because the address contains `&`.
+
+The second command prints `Connected name@gmail.com. Calendar synced.` and exits with 0. After a failure it prints
+the reason and exits with another number. The agent needs a login that can use `sudo` without a password.
+Without it, the command says what you must run yourself. Never give an agent your password.
+
+### If it does not work
+
+The command prints the reason. If it also prints `New link:`, run the command behind it.
+After a wrong paste it does not. Then your link is still open and you only copy the address again.
+
+| The command says | What happened |
+| --- | --- |
+| This is still a Google page | You copied an address before the login was finished. Finish it, then copy the last one. |
+| This address is not complete | A part is missing. An agent must put the address in single quotes. |
+| This address belongs to another link | You used an older link. Use the newest one. |
+| You logged in as (another email) | Nothing was saved. Use a new link and choose the right account at Google. |
+| Not every calendar box was ticked | Nothing was saved. Use a new link and tick them all. |
+| Access was not allowed at Google | You or your company refused the access. Nothing was saved. |
+| The first sync failed | The account is saved. The server tries again every two minutes. |
+| Busy Peasy is not running on this server | Start it with `sudo systemctl start busy-peasy`. |
+
 ## From your laptop over SSH
 
-One command on your laptop gives you a link. Open it, sign in with Google once, and the server
-saves the calendar. You can run the command yourself or let an agent on the laptop run it.
+This is another way. You do not copy an address, but you run a longer command on your laptop. It
+gives you a link. Open it, sign in with Google once, and the server saves the calendar.
+You can run the command yourself or let an agent on the laptop run it.
 
 You need:
 
@@ -47,7 +107,7 @@ ssh.exe -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=ye
 - `Still waiting.` every ten seconds is normal.
 - After `sudo: a password is required` ask the user to run the first command in their own terminal.
 
-### If it does not work
+### If the SSH command does not work
 
 | You see | What to do |
 | --- | --- |
@@ -63,7 +123,7 @@ Do not forward port 718.
 
 ## From a paired Linux dashboard
 
-For the normal Linux package use [SSH above](#from-your-laptop-over-ssh) or
+For the normal Linux package use [the command above](#on-the-linux-server) or
 [local sign-in](linux-server.md#pair-and-sign-in). The following private and public website
 routes are for existing separately configured installations. The shared website is inactive.
 
@@ -88,7 +148,7 @@ and Tailscale. The [operator setup](#configure-the-destination) must be complete
 
 Run `login` on the computer that should keep the account. Update both app and client, then
 restart MCP. CLI, MCP and agent HTTP return the link, a request ID and the status. On a new
-Linux server use the [SSH command](#from-your-laptop-over-ssh) directly. There is no need to
+Linux server use [`busy-peasy login name@gmail.com`](#on-the-linux-server). There is no need to
 approve a reader. Agent requests on Windows require Full access.
 
 For `login ssh` replace `add` in the SSH command with `request`. At **Request ID** enter the ID from the
@@ -96,7 +156,7 @@ client. An agent sends it as one line of input. Using `add` starts another sign-
 
 | Client request | Linux | Windows |
 | --- | --- | --- |
-| `login ssh` | Default. Run the laptop SSH command with `request` and the ID. Then the client shows the link | Use the [Windows SSH steps](#temporary-ssh-to-a-windows-destination-only) |
+| `login ssh` | Run the laptop SSH command with `request` and the ID. Then the client shows the link | Use the [Windows SSH steps](#temporary-ssh-to-a-windows-destination-only) |
 | `login local` | Needs a [name setting](#linux-credential) | Default. Busy Peasy opens the local browser |
 | `login private` or `login public` | Needs a separately configured server | Needs a separately enrolled PC |
 
@@ -106,14 +166,13 @@ settings run `sudo /opt/busy-peasy/login.mjs add` or `reconnect ID` with that sa
 
 ## Use it
 
-On the Linux server, in a private terminal under an approved login, run
+On the Linux server, under an approved login, run
 
 ```sh
-bp() { BUSY_PEASY_SERVER=1 /opt/busy-peasy/bin/node /opt/busy-peasy/busy-peasy.mjs "$@"; }
-bp listAccounts
-bp login ssh 2      # request reconnect for account 2
+busy-peasy listAccounts
+busy-peasy login ssh 2      # request reconnect for account 2
 # Or, for a different calendar account:
-bp login            # add another calendar
+busy-peasy login ssh        # add another calendar
 ```
 
 Check `listAccounts` first. Skip healthy accounts. Choose one login command and use the actual ID
@@ -147,7 +206,7 @@ account number.
 1. Check the link's host and the page's destination, Add or Reconnect, account number and access.
    Stop if you did not ask for that action. Choose **Sign in with Google**.
 2. Select the calendar account and allow access. Complete Google's security checks in that tab.
-   Never send anyone a code, callback address, token or password.
+   Never send anyone a token or password.
 3. Check the terminal. **Saved account** means the destination stored access. **Sync complete** means
    it finished the first sync. If sync failed, check `listAccounts` and try `syncNow`. If it says
    `needs-sign-in`, reconnect that ID. A wrong account leaves the original in place.

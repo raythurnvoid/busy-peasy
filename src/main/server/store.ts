@@ -25,6 +25,23 @@ const texts: Record<string, string | undefined> = {
   sign_in_busy: 'Another sign-in is still open. Finish it, or stop it and wait 15 seconds.',
   sync_failed: 'The account is saved, but the first sync failed. The server tries again every two minutes.',
   sync_pending: 'The account is saved. The first sync is still running.',
+  // busy-peasy login EMAIL
+  invalid_email: 'This is not an email address. Use: busy-peasy login name@gmail.com',
+  google_not_configured: 'This server has no Google client for this command.',
+  callback_unavailable: 'The server could not start the sign-in. Try again.',
+  empty_address: 'Nothing was pasted. Copy the address of the last page and try again.',
+  google_address:
+    'This is still a Google page. Finish the login there. The address of the last page starts with http://127.0.0.1. Copy that one and try again.',
+  other_address:
+    'This is not the address of the last page. That one starts with http://127.0.0.1. Copy it and try again.',
+  cut_address: 'This address is not complete. Copy the whole address of the last page and try again.',
+  old_address:
+    'This address belongs to another link. Open the newest link, log in, copy the address of its last page and try again.',
+  refused_address:
+    'Google did not accept this address. Check that you copied all of it from the last page and try again.',
+  busy_address: 'This sign-in is being finished right now.',
+  used_address: 'This address was already used, and the account is saved. An address works only once.',
+  replaced: 'A newer command made a new link. Use that one.',
   stale_request: ended,
   expired: ended,
   cancelled: ended,

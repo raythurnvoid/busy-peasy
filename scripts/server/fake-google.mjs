@@ -80,8 +80,13 @@ globalThis.fetch = async (input, init) => {
     )
       return reply({}, 400)
     if (params.has('code')) {
-      if (params.get('redirect_uri') !== JSON.parse(params.get('code')).redirect)
-        return reply({}, 400)
+      let code
+      try {
+        code = JSON.parse(params.get('code'))
+      } catch {
+        return reply({ error: 'invalid_grant' }, 400)
+      }
+      if (params.get('redirect_uri') !== code.redirect) return reply({}, 400)
       if (mode.delayGrant) await sleep(350)
       return grant(params.get('code'), params.get('code_verifier'))
     }

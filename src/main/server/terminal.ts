@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { getAccount, listAccounts } from '../db/accounts'
 import { BrowserLogin } from './browser-login'
+import { emailLogin } from './email-login'
 import type { Config, Google } from './google'
 import type { SignIns } from './sign-in'
 import { explain, Failure, randomToken, requireValid, type Store } from './store'
@@ -30,6 +31,8 @@ export async function terminal(
   const line = (message: string): void => { socket.write(message + '\n') }
   try {
     const command = await input.question('', { signal })
+    if (command.startsWith('{'))
+      return await emailLogin(JSON.parse(command), input, socket, signs, config, store, google)
     const [action, value, portText, ...extra] = command.split(' ')
     const port = Number(portText)
     requireValid(!extra.length && (port === 0 || (Number.isInteger(port) && port >= 49152 && port <= 65535)))

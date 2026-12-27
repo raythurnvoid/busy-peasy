@@ -1,0 +1,4 @@
+#!/bin/sh
+# The command for this server, with the Node and settings of this package.
+export BUSY_PEASY_SERVER=1
+exec /opt/busy-peasy/bin/node /opt/busy-peasy/busy-peasy.mjs "$@"
