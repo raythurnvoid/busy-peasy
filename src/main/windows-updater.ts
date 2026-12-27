@@ -106,7 +106,7 @@ export class WindowsUpdater extends NsisUpdater {
     )
     execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', launch], {
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       env: {
         ...process.env,
         BP_INSTALLER: ready.path,
@@ -129,8 +129,14 @@ try {
   }
   $hash = [Security.Cryptography.SHA512]::Create().ComputeHash($file)
   if ([Convert]::ToBase64String($hash) -cne $env:BP_SHA512) { throw 'Installer changed' }
-  $start = [Diagnostics.ProcessStartInfo]::new($env:BP_INSTALLER, $env:BP_ARGS)
-  $start.UseShellExecute = $false
-  [Diagnostics.Process]::Start($start) | Out-Null
+  # A detached child still belongs to the agent's Windows job. It can die mid-update
+  # when the agent ends. Ask local WMI to start the installer outside that job.
+  $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -OperationTimeoutSec 15 -Arguments @{
+    CommandLine = ('"{0}" {1}' -f $env:BP_INSTALLER, $env:BP_ARGS)
+    CurrentDirectory = [Environment]::CurrentDirectory
+  }
+  if ($result.ReturnValue -ne 0 -or !$result.ProcessId) {
+    throw "Windows could not start the Busy Peasy installer (WMI $($result.ReturnValue))"
+  }
 } finally { $file.Dispose() }
 `
