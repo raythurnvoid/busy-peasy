@@ -14,7 +14,7 @@
 
 // Plain JavaScript, so any Node can run it without a build: it has no return types.
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import {
@@ -342,16 +342,45 @@ async function callOnce(method, params, askForAccess, signal) {
     if (file && e.cause?.code !== 'ECONNREFUSED') throw e
     if (dev || started || !exe || !existsSync(exe)) throw notRunning()
     started = true
-    const child = spawn(exe, ['--hidden'], { detached: true, stdio: 'ignore' })
-    child.unref()
+    let pid = await startApp()
+    if (!pid) {
+      const child = spawn(exe, ['--hidden'], { detached: true, stdio: 'ignore' })
+      child.unref()
+      pid = child.pid
+      // stderr: MCP uses stdout for its messages.
+      console.error('Busy Peasy started as a child of this agent: ending the agent can end Busy Peasy.')
+    }
     let end = Date.now() + START_WAIT_MS
-    child.on('exit', () => (end = Math.min(end, Date.now() + EXIT_WAIT_MS)))
     for (; Date.now() < end; await sleep(500, undefined, { signal })) {
       const next = readApiFile()
       if (next && next.pid !== file?.pid) return requestAsAgent(next, method, params, askForAccess, signal)
+      try {
+        process.kill(pid, 0)
+      } catch {
+        end = Math.min(end, Date.now() + EXIT_WAIT_MS)
+      }
     }
     throw notRunning()
   }
+}
+
+// Starts the app through WMI, like a start from the Start menu: the app is not a child of this process and does not
+// get its environment. An agent host such as T3 Code ends an agent with its whole process tree (taskkill /T), and the
+// calendar app must not end with it. Gives the new process id, or null when WMI could not start it.
+function startApp() {
+  const script =
+    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ ' +
+    'CommandLine = """$env:BUSY_PEASY_EXE"" --hidden"; ' +
+    'CurrentDirectory = Split-Path $env:BUSY_PEASY_EXE }; if ($r.ReturnValue -eq 0) { $r.ProcessId }'
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  return new Promise((resolve) =>
+    execFile(
+      powershell,
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+      { env: { ...process.env, BUSY_PEASY_EXE: exe }, windowsHide: true, timeout: 15_000 },
+      (error, stdout) => resolve((!error && Number(stdout.trim())) || null)
+    )
+  )
 }
 
 const notRunning = () =>
