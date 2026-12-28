@@ -29,6 +29,7 @@ release() {
 release 0.0.0 "$RUNNER_TEMP/busy-peasy-server_0.0.0_amd64.deb" "$RUNNER_TEMP/busy-peasy-install.sh"
 release "$version" "$new" dist/busy-peasy-install.sh
 cp scripts/server/fake-google.mjs "$web/"
+echo 'await new Promise((done) => setTimeout(done, 700))' >"$web/slow-start.mjs"
 chmod -R a+rX "$web"
 
 # Each call is a new login session of that user.
@@ -39,7 +40,7 @@ own() { as bp-own "$1"; }
 refused() {
   local text=$1
   shift
-  if "$@" >"$RUNNER_TEMP/refused" 2>&1; then return 1; fi
+  if "$@" >"$RUNNER_TEMP/refused" 2>&1; then echo "Not refused at line ${BASH_LINENO[0]}"; return 1; fi
   grep -qF "$text" "$RUNNER_TEMP/refused" || { cat "$RUNNER_TEMP/refused"; return 1; }
 }
 pid() { pgrep -u "$1" -f 'busy-peasy/program/server.mjs' || true; }
@@ -51,15 +52,23 @@ sudo useradd -m -s /bin/bash bp-other
 # Only the folder of the install may protect the files, not the home folder.
 sudo chmod 755 /home/bp-own
 own 'id; ! sudo -n -l; mkdir -p ~/.local/share'
-own "umask 077; mkdir -p $data/data $data/key ~/.config/systemd/user/busy-peasy.service.d
+# Files of the user with our names stay as they are.
+unit='~/.config/systemd/user/busy-peasy.service'
+own "mkdir -p ~/.config/systemd/user; echo mine >$unit"
+refused 'busy-peasy.service is there already' own "sh $web/install-0.0.0.sh"
+own "grep -qx mine $unit && rm $unit; mkdir $data; echo mine >$data/program.txt"
+refused '/share/busy-peasy is there already' own "sh $web/install-0.0.0.sh"
+test "$(own "ls -A $data")" = program.txt
+own "umask 077; mkdir -p $data/data $data/key $data/program.photos $unit.d
+touch $data/install.lock
 echo '{}' >$data/data/fake
 printf mock-client-secret >$data/key/google-client-secret
-cat >~/.config/systemd/user/busy-peasy.service.d/test.conf <<'UNIT'
+cat >$unit.d/test.conf <<'UNIT'
 [Service]
 UnsetEnvironment=
 Environment=GOOGLE_CLIENT_ID=test.apps.googleusercontent.com
 ExecStart=
-ExecStart=%h/.local/share/busy-peasy/program/bin/node --import $web/fake-google.mjs %h/.local/share/busy-peasy/program/server.mjs
+ExecStart=%h/.local/share/busy-peasy/program/bin/node --import $web/slow-start.mjs --import $web/fake-google.mjs %h/.local/share/busy-peasy/program/server.mjs
 UNIT"
 
 refused 'without sudo' sudo sh "$web/install-$version.sh"
@@ -102,11 +111,16 @@ answer 1 '.instructions | contains("~/.local/bin/busy-peasy login") and contains
 answer 2 '[.tools[].name] | contains(["listEvents"]) and (contains(["startSignIn"]) | not)'
 answer 3 '.content[0].text | contains("one@example.com")'
 answer 4 '.isError and (.content[0].text | contains("busy-peasy login"))'
+own "$installed help" | grep -F "$installed listEvents '{" >/dev/null
+refused 'not JSON. "help" shows' own "$installed logn one@example.com"
+# An agent that restarts the service reads at once.
+own "systemctl --user restart busy-peasy && $installed listAccounts" | grep one@example.com >/dev/null
+refused 'No sign-in is open' own "systemctl --user restart busy-peasy && $installed login one@example.com 'http://127.0.0.1:1/callback?state=1&code=1'"
 # The shell of an agent can have nothing but HOME.
 sudo -u bp-own env -i HOME=/home/bp-own /home/bp-own/.local/bin/busy-peasy listAccounts | grep -q one@example.com
 # No port is open. The private page is only in the shared install.
 if sudo ss -Hltnp | grep "pid=$(pid bp-own),"; then exit 1; fi
-echo 'PASS MCP, an empty shell and no open port'
+echo 'PASS MCP, help, an empty shell, a restart and no open port'
 
 for path in data data/calendar.db key key/data-key program; do
   sudo test -e "/home/bp-own/.local/share/busy-peasy/$path"
@@ -119,7 +133,7 @@ for socket in agent login; do
   if as bp-other "curl -sS --unix-socket $run/$socket.sock http://localhost/v1/help"; then exit 1; fi
 done
 sudo find /home/bp-own/.local/share/busy-peasy "$run" -maxdepth 2 \( -name '*.db*' -o -name data-key -o -type d \) \
-  ! -path '*/program*' -printf '%m %P\n' | sort | tee "$RUNNER_TEMP/out"
+  ! -path '*program*' -printf '%m %P\n' | sort | tee "$RUNNER_TEMP/out"
 if grep -vE '^(600|700) ' "$RUNNER_TEMP/out"; then exit 1; fi
 echo 'PASS a second user cannot read the files, the key or the sockets'
 
@@ -143,13 +157,13 @@ rm -r "$web/v$version"
 mv "$web/good" "$web/v$version"
 refused 'Another install' own "flock $data/install.lock sh $web/install-$version.sh"
 test "$(own "cat $data/program/version")" = 0.0.0
-test "$(own "ls -d $data/program.* | wc -l")" = 1
+test "$(own "ls -d $data/busy-peasy-program.* | wc -l")" = 1
 # An update ends an open login. The command says so and nothing is half saved.
 last=$(login)
 own "sh $web/install-$version.sh"
 refused 'No sign-in is open' own "$installed login one@example.com '$last'"
 test "$(own "cat $data/program/version")" = "$version"
-test "$(own "ls -d $data/program.* | wc -l")" = 1
+test "$(own "ls -d $data/busy-peasy-program.* | wc -l")" = 1
 reads
 refused 'It is newer than 0.0.0. Nothing changed.' own "sh $web/install-0.0.0.sh"
 echo 'PASS update, wrong signature, two installs, older version'
@@ -157,8 +171,9 @@ echo 'PASS update, wrong signature, two installs, older version'
 own "$installed uninstall" | tee "$RUNNER_TEMP/out"
 grep -qF /home/bp-own/.local/share/busy-peasy "$RUNNER_TEMP/out"
 test -z "$(pid bp-own)"
-own "test ! -e $installed && test ! -e $data/program && test ! -e ~/.config/systemd/user/busy-peasy.service"
+own "test ! -e $installed && test ! -e $data/program && test ! -e $unit"
 own "test -s $data/data/calendar.db && test -s $data/key/data-key"
+own "test -s $data/program.txt && test -d $data/program.photos"
 # A new key would make the saved sign-ins useless.
 own "mv $data/key/data-key ~/saved-key"
 refused 'data-key is missing' own "sh $web/install-$version.sh"

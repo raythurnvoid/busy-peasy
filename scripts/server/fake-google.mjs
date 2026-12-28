@@ -104,7 +104,8 @@ globalThis.fetch = async (input, init) => {
       if (params.get('redirect_uri') !== code.redirect) return reply({}, 400)
       if (mode.delayGrant) {
         log('delayed-grant')
-        await sleep(350)
+        // A second command must start in this time, also on a slow test machine.
+        await sleep(1500)
       }
       return grant(params.get('code'), params.get('code_verifier'))
     }

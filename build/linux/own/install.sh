@@ -67,11 +67,21 @@ lock() {
   flock -n 9 || stop 'Another install of Busy Peasy runs right now. Wait for it to end.'
 }
 
+not_ours() {
+  stop "$1 is there already and is not from this install. Move it away and run the install command again."
+}
+
+our_unit() {
+  grep -qs busy-peasy/program/server.mjs "$unit"
+}
+
 install_program() {
+  # Never change or delete files that this script did not make.
   if [ -e "$command" ] || [ -L "$command" ]; then
-    [ "$(readlink "$command")" = "$base/program/own/busy-peasy" ] ||
-      stop "$command is there already and is not from this install. Move it away and run the install command again."
+    [ "$(readlink "$command")" = "$base/program/own/busy-peasy" ] || not_ours "$command"
   fi
+  if [ -e "$unit" ] || [ -L "$unit" ]; then our_unit || not_ours "$unit"; fi
+  if [ ! -e "$base/install.lock" ] && [ -n "$(ls -A "$base" 2>/dev/null)" ]; then not_ours "$base"; fi
   mkdir -p "$base"
   chmod 700 "$base"
   # Two machines with the same home would open the same database.
@@ -92,7 +102,7 @@ install_program() {
       "Put the key back, or start again without the old data: rm -r $base"
   fi
 
-  new=$(mktemp -d "$base/program.XXXXXX")
+  new=$(mktemp -d "$base/busy-peasy-program.XXXXXX")
   trap 'rm -rf "$new"' EXIT
   trap 'exit 1' HUP INT TERM
   file="busy-peasy-server_${version}_amd64.deb"
@@ -133,7 +143,7 @@ KEY
   systemctl --user enable --quiet busy-peasy.service
   systemctl --user reset-failed busy-peasy.service 2>/dev/null || true
   systemctl --user restart busy-peasy.service
-  for old in "$base"/program.*; do
+  for old in "$base"/busy-peasy-program.*; do
     [ "$old" = "$new" ] || rm -rf "$old"
   done
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -157,14 +167,15 @@ show_next() {
 uninstall() {
   [ -d "$base" ] || stop "Busy Peasy is not installed for $name."
   lock
-  if [ -f "$unit" ]; then
+  if our_unit; then
     systemctl --user disable --now --quiet busy-peasy.service ||
       stop 'The service could not be stopped. Nothing was removed. Log in with ssh and try again.'
     rm "$unit"
     systemctl --user daemon-reload
   fi
   [ "$(readlink "$command")" != "$base/program/own/busy-peasy" ] || rm "$command"
-  rm -rf "$base"/program "$base"/program.*
+  rm -f "$base/program"
+  rm -rf "$base"/busy-peasy-program.*
   echo "Busy Peasy is removed for $name. The calendars, the logins and their key are still in $base"
   echo 'The install command uses them again.'
   echo "To delete them too: rm -r $base"
