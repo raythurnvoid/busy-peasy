@@ -47,7 +47,8 @@ chmod -R a+rX "$web"
 
 # Each call is a new login session of that user.
 as() {
-  sudo systemd-run --quiet --wait --pipe --collect -p PAMName=login -p User="$1" -- bash -lc "$2"
+  # GitHub sets XDG_CONFIG_HOME to /home/runner/.config for every user in /etc/environment.
+  sudo systemd-run --quiet --wait --pipe --collect -p PAMName=login -p User="$1" -- env -u XDG_CONFIG_HOME bash -lc "$2"
 }
 own() { as bp-own "$1"; }
 refused() {
