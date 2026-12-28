@@ -7,6 +7,11 @@ if [ "$1" = configure ]; then
     adduser --system --ingroup busy-peasy-agents --home /var/lib/busy-peasy --no-create-home --shell /usr/sbin/nologin busy-peasy
   fi
   test "$(getent passwd busy-peasy | cut -d: -f7)" = /usr/sbin/nologin
+  # Ubuntu gives the browser of the Outlook login its sandbox only with this file. AppArmor before 4.0 does not know it.
+  if [ -e /etc/apparmor.d/abi/4.0 ] && command -v apparmor_parser >/dev/null; then
+    install -m 0644 /opt/busy-peasy/browser.apparmor /etc/apparmor.d/busy-peasy-browser
+    apparmor_parser -r /etc/apparmor.d/busy-peasy-browser || true
+  fi
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     if [ -f /etc/busy-peasy/env ]; then

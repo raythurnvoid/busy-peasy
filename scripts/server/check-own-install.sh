@@ -38,7 +38,7 @@ release() {
 }
 release 0.0.0 "$RUNNER_TEMP/busy-peasy-server_0.0.0_amd64.deb" "$RUNNER_TEMP/busy-peasy-install.sh"
 release "$version" "$new" dist/busy-peasy-install.sh
-cp scripts/server/fake-google.mjs "$web/"
+cp scripts/server/fake-{google,outlook}.mjs "$web/"
 echo 'await new Promise((done) => setTimeout(done, 700))' >"$web/slow-start.mjs"
 chmod -R a+rX "$web"
 
@@ -105,12 +105,25 @@ login() {
   address "$(grep '^https://accounts\.google\.com/' "$RUNNER_TEMP/out")"
 }
 range="{\"start\":\"$(date -u +%F)T00:00Z\",\"end\":\"$(date -u -d tomorrow +%F)T00:00Z\"}"
+# After a start the answer has a warning until every account has synced. After an uninstall Outlook gets its browser again.
 reads() {
-  own "$installed listEvents '$range'" | jq -e 'type == "array" and any(.[]; .title == "marker-meeting")' >/dev/null
+  for i in {1..600}; do
+    own "$installed listEvents '$range'" | jq -e 'type == "array" and any(.[]; .title == "marker-meeting")' >/dev/null && return
+    sleep .5
+  done
+  return 1
 }
 own "$installed login one@example.com -" <<<"$(login)" | grep -qx 'Connected one@example.com. Calendar synced.'
 reads
 echo 'PASS install without sudo, login with an email, read at once without an approval'
+
+own "$installed login outlook </dev/null" >"$RUNNER_TEMP/outlook" &
+for i in {1..600}; do grep -q 'It works once' "$RUNNER_TEMP/outlook" && break; sleep .5; done
+node scripts/server/outlook-user.mjs "$(grep '^http://.*#' "$RUNNER_TEMP/outlook")" two@example.com
+wait $!
+grep -qx 'Connected two@example.com. Calendar synced.' "$RUNNER_TEMP/outlook"
+own "$installed listEvents '$range'" | jq -e 'any(.[]; .title == "marker-outlook two@example.com")' >/dev/null
+echo 'PASS Outlook login without administrator rights and without an address in the command'
 
 # The end of the input ends the calls that still run, so wait for the four answers.
 : >"$RUNNER_TEMP/out"
@@ -133,7 +146,7 @@ refused 'No sign-in is open' own "systemctl --user restart busy-peasy && $instal
 # The shell of an agent can have nothing but HOME.
 sudo -u bp-own env -i HOME=/home/bp-own /home/bp-own/.local/bin/busy-peasy listAccounts | grep -q one@example.com
 # No port is open. The private page is only in the shared install.
-if sudo ss -Hltnp | grep "pid=$(pid bp-own),"; then exit 1; fi
+if sudo ss -Hltnp | grep "pid=$(pid bp-own)," | grep -v ":$(own "cat $data/data/fake-port") "; then exit 1; fi
 echo 'PASS MCP, help, an empty shell, a restart and no open port'
 
 for path in data data/calendar.db key key/data-key program; do
@@ -200,7 +213,7 @@ own "$installed uninstall" | tee "$RUNNER_TEMP/out"
 grep -qF /home/bp-own/.local/share/busy-peasy "$RUNNER_TEMP/out"
 test -z "$(pid bp-own)"
 own "test ! -e $installed && test ! -e $data/program && test ! -e $unit"
-own "test -s $data/data/calendar.db && test -s $data/key/data-key"
+own "test -s $data/data/calendar.db && test -s $data/key/data-key && test ! -e $data/data/browser"
 own "test -s $data/program.txt && test -d $data/program.photos"
 # A new key would make the saved sign-ins useless.
 own "mv $data/key/data-key ~/saved-key"
@@ -209,6 +222,7 @@ own "test ! -e $data/key/data-key && mv ~/saved-key $data/key/data-key"
 own "sh $web/install-$version.sh"
 reads
 own "$installed disconnect ONE@example.com" | grep -q '^Disconnected one@example.com'
+own "$installed disconnect two@example.com" | grep -q '^Disconnected two@example.com'
 own "$installed listAccounts" | jq -e '.result == [] and .warnings[0].code == "no-accounts"' >/dev/null
 refused 'one@example.com is not connected' own "$installed disconnect one@example.com"
 echo 'PASS uninstall keeps the data, install uses it again, disconnect'

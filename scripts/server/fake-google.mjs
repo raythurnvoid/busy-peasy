@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
-// Loaded only by the integration test. No network request can leave through fetch.
+// Loaded only by the integration test. Only the download of the browser can leave through fetch.
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { Server } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { fakeOutlook, outlookApi } from './fake-outlook.mjs'
 
 export const product = 'https://busy-peasy.bonobo-senate.com'
 export const bindings = {
@@ -68,6 +69,7 @@ function signed(payload) {
   return data + '.' + signature
 }
 
+if (dir) await fakeOutlook(settings)
 const originalFetch = globalThis.fetch
 globalThis.fetch = async (input, init) => {
   const url = new URL(input)
@@ -80,6 +82,9 @@ globalThis.fetch = async (input, init) => {
   if (!dir && url.hostname === '127.0.0.1') return originalFetch(input, init)
   // Nothing listens there, so this is the error of a real broken connection.
   if (mode.networkDown) return originalFetch('http://127.0.0.1:65535')
+  // The real browser, for the Outlook login.
+  if (url.origin === 'https://storage.googleapis.com') return originalFetch(input, init)
+  if (url.origin === 'https://outlook.office.com') return outlookApi(url, init, mode, log)
   if (url.href === 'https://www.googleapis.com/oauth2/v3/certs')
     return reply({
       keys: [{ ...keys.publicKey.export({ format: 'jwk' }), kid: 'mock', alg: 'RS256', use: 'sig' }]

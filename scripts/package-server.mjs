@@ -65,6 +65,7 @@ try {
   put(root + 'own/busy-peasy.service', own('busy-peasy.service'))
   put(root + 'own/install.sh', install)
   writeFileSync(join(output, 'busy-peasy-install.sh'), install)
+  put(root + 'browser.apparmor', readFileSync(join(assets, 'browser.apparmor'), 'utf8').replaceAll('\r\n', '\n'))
   put(root + 'native.conf', readFileSync(join(assets, 'native.conf')))
   put(root + 'private.conf', readFileSync(join(assets, 'private.conf')))
   for (const file of [

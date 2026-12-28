@@ -3,10 +3,11 @@ import type { IncomingMessage } from 'node:http'
 import type { Range } from '../../shared/api'
 import { allDayFireAt } from '../../shared/reminders'
 import { cleanName, withLocalTimes } from '../agent'
-import { getCalendarAccount, listAccounts, listCalendars } from '../db/accounts'
+import { getAccount, getCalendarAccount, listAccounts, listCalendars } from '../db/accounts'
 import {
   getEvent,
   getEventDetails,
+  getRecord,
   listEventsInRange,
   listPeople,
   listProgramEvents,
@@ -15,6 +16,7 @@ import {
 } from '../db/events'
 import { getSettings } from '../db/settings'
 import { cause, log } from '../log'
+import { outlookSeries } from '../providers/outlook/write'
 import type { Google } from './google'
 import { id, type Body, type SignIns } from './sign-in'
 import { command, Failure, hash, own, randomToken, requireValid, type Client, type Store } from './store'
@@ -44,12 +46,13 @@ const methods = {
     }
   ),
   getEventDetails: method('Read guests, body, link and time zone.', { eventId }),
-  getSeries: method('Read the repeat rule from Google.', { eventId }),
+  getSeries: method('Read the repeat rule.', { eventId }),
   listPeople: method('Find people in cached events.', { accountId }),
   getSettings: method('Read calendar settings.'),
   syncNow: method('Request a sync. Check listAccounts for completion.'),
   startSignIn: method(
     'Another way to add Google (provider) or reconnect (accountId). Easier: run busy-peasy login name@gmail.com on this server. ' +
+      'Outlook has only the command busy-peasy login outlook. ' +
       'With via ssh run login.mjs request over SSH from the laptop with the request ID. Poll getSignIn for the link. ' +
       'Command: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/google-login.md',
     { provider: { ...provider, optional: true }, accountId: { ...accountId, optional: true }, via }
@@ -208,7 +211,7 @@ export function agentApi(
       throw new Failure(403, 'forbidden')
     if (desktop.includes(name)) throw new Failure(400, 'no_window', 'This service has no window.')
     if (own && pageOnly.includes(name))
-      throw new Failure(400, 'use_login', `Run this on the server: ${command} login name@gmail.com`)
+      throw new Failure(400, 'use_login', `Run this on the server: ${command} login name@gmail.com, or for Outlook: ${command} login outlook`)
     if (name === 'findFreeSlots' || name === 'getFreeBusy')
       throw new Failure(409, 'availability_unknown')
     let result: unknown
@@ -259,10 +262,13 @@ export function agentApi(
           throw new Failure(400, 'too_many_words', 'Use up to 10 search words.')
         result = searchEvents(db, body.text, Date.now(), 200)
         break
-      case 'listPeople':
+      case 'listPeople': {
         only = id(body.accountId)
-        result = listPeople(db, only, store.grant(only).email)
+        const account = getAccount(db, only)
+        if (!account) throw new Failure(404, 'account_not_found')
+        result = listPeople(db, only, account.email)
         break
+      }
       case 'getEventDetails':
       case 'getSeries': {
         const event = getEvent(db, id(body.eventId))
@@ -270,10 +276,12 @@ export function agentApi(
         const calendar = getCalendarAccount(db, event.calendarId)!
         only = calendar.accountId
         if (name === 'getEventDetails') result = getEventDetails(db, event.id)
+        else if (!event.seriesRemoteId) result = null
         else
-          result = event.seriesRemoteId
-            ? await google.series(only, calendar.remoteId, event.seriesRemoteId)
-            : null
+          result =
+            calendar.provider === 'outlook'
+              ? outlookSeries(getRecord(db, calendar.id, event.seriesRemoteId))
+              : await google.series(only, calendar.remoteId, event.seriesRemoteId)
         check()
         break
       }

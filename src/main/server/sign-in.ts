@@ -5,6 +5,7 @@ import { getAccount } from '../db/accounts'
 import { cause, emailMatch, log, loginId } from '../log'
 import { target, type BrowserLogin } from './browser-login'
 import type { Links } from './links'
+import type { OutlookLogin } from './outlook-login'
 import { explain, Failure, randomToken, requireValid, type Store } from './store'
 
 export type Body = Record<string, unknown>
@@ -47,6 +48,8 @@ function missing(r: Request): string {
 export class SignIns {
   private requests = new Map<string, Request>()
   terminal?: BrowserLogin
+  // The last sign-in of `busy-peasy login outlook`.
+  outlook?: OutlookLogin
   // The last sign-in of `busy-peasy login` for each email.
   readonly emails = new Map<string, BrowserLogin>()
   constructor(
@@ -78,6 +81,7 @@ export class SignIns {
   stop(): void {
     const why = 'the service stopped'
     this.terminal?.cancel(why)
+    this.outlook?.end('cancelled', undefined, undefined, why)
     for (const login of this.emails.values()) login.cancel(why)
     for (const r of this.requests.values()) if (active(r)) this.end(r, 'cancelled', undefined, why)
   }

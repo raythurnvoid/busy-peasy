@@ -9,7 +9,6 @@ import type {
 } from '../shared/api'
 import { EVENT_CHANGED, isInvite } from '../shared/events'
 import { mergeReminders } from '../shared/reminders'
-import { fromPattern, type OutlookRecurrence } from '../shared/repeat'
 import { getAccount, getCalendarAccount, getCalendarSyncState, type CalendarSyncState } from './db/accounts'
 import type { Db } from './db/db'
 import {
@@ -38,7 +37,7 @@ import {
   createOutlookEvent,
   deleteOutlookEvent,
   deleteOutlookSeries,
-  outlookSeriesZone,
+  outlookSeries,
   respondOutlookEvent,
   updateOutlookEvent,
   updateOutlookSeries
@@ -359,10 +358,7 @@ export async function getSeries(db: Db, eventId: number | EventRef): Promise<Ser
     )
   }
   const master = getRecord(db, calendar.id, event.seriesRemoteId)
-  if (!master?.recurrence) throw new Error('Could not load the repeat rule.')
-  const recurrence = JSON.parse(master.recurrence) as OutlookRecurrence
-  const zone = master.allDay ? null : outlookSeriesZone(recurrence, master.startTz)
-  const repeat = zone || master.allDay ? fromPattern(recurrence, { start: master.start, allDay: master.allDay, zone: zone ?? 'UTC' }) : null
-  const guests = typeof eventId === 'number' ? {} : { guestKey: seriesGuests(master) }
-  return { repeat, first: master.start, zone, ...guests }
+  const series = outlookSeries(master)
+  const guests = typeof eventId === 'number' ? {} : { guestKey: seriesGuests(master!) }
+  return { ...series, ...guests }
 }

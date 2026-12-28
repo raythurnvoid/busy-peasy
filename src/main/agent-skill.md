@@ -22,6 +22,10 @@ To add a Google account there or sign in again:
    `busy-peasy login name@gmail.com -` with the address on standard input to keep it out of command logs.
 5. `Connected` means saved. Only `Calendar synced` confirms the first sync. Report any delay or error.
 
+For an Outlook (Microsoft 365) account there, only when the user asks, run `busy-peasy login outlook`. To sign in again,
+add the address of the account. Keep the command running and give the user the link it prints at once. They open it, sign
+in at Microsoft there within ten minutes, and the command ends. There is no address to bring back.
+
 If sudo needs a password, tell the user to run the login command in a private terminal on the server.
 Never ask for passwords or tokens.
 The rest of this guide applies to Windows.

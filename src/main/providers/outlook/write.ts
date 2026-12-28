@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Answer, EventInput, GuestEdit } from '../../../shared/api'
+import type { Answer, EventInput, GuestEdit, Series } from '../../../shared/api'
 import { SHOWN } from '../../../shared/events'
 import { cutPattern, dayOf, firstDay, fromPattern, scopeChoices, toPattern, type OutlookRecurrence } from '../../../shared/repeat'
 import { canonicalZone, ianaZone, isZone, windowsZone } from '../../../shared/zones'
@@ -173,6 +173,15 @@ export function outlookSeriesZone(recurrence: OutlookRecurrence | undefined, sta
   const name = recurrence?.Range?.RecurrenceTimeZone ?? startZone ?? ''
   const zone = canonicalZone(ianaZone(name) ?? name)
   return isZone(zone) ? zone : null
+}
+
+// The repeat rule of a series, from its saved master.
+export function outlookSeries(master: EventRecord | null): Series {
+  if (!master?.recurrence) throw new Error('Could not load the repeat rule.')
+  const recurrence = JSON.parse(master.recurrence) as OutlookRecurrence
+  const zone = master.allDay ? null : outlookSeriesZone(recurrence, master.startTz)
+  const repeat = zone || master.allDay ? fromPattern(recurrence, { start: master.start, allDay: master.allDay, zone: zone ?? 'UTC' }) : null
+  return { repeat, first: master.start, zone }
 }
 
 function seriesZone(master: OutlookEvent): string {

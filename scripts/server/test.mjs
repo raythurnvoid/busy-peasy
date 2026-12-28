@@ -25,6 +25,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { product } from './fake-google.mjs'
+import { open, send, signIn } from './outlook-user.mjs'
 
 process.env.TZ = 'America/New_York'
 assert.equal(process.platform, 'linux')
@@ -99,6 +100,8 @@ async function logged(words, expected, label) {
           .replace(/port \d+/, 'port N')
           .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/, 'TIME')
           .replace(/in \d+\.\d s/, 'in N s')
+          // Google's always lasts an hour.
+          .replace(/token lasts (?!3600 )\d+ s/, 'token lasts N s')
       )
   for (let i = 0; i < 150 && lines().length < expected.length; i++) await sleep(30)
   assert.deepEqual(lines(), expected, label)
@@ -779,7 +782,7 @@ async function emailLogins() {
     ['name@example'],
     'This is not an email address. Use: busy-peasy login name@gmail.com\n'
   )
-  await fails([], 'Use: busy-peasy login name@gmail.com\n')
+  await fails([], 'Use: busy-peasy login name@gmail.com, or for Outlook: busy-peasy login outlook\n')
   for (const args of [[one + "'" + late], [one + late, late], [late + one]])
     await fails(
       args,
@@ -1158,6 +1161,263 @@ async function emailLogins() {
   env.STATE_DIRECTORY = saved
   console.log(
     'PASS login with an email: two commands, a terminal paste, a local browser, reconnect, every refusal and wrong paste'
+  )
+}
+
+// busy-peasy login outlook, with the real browser against a fake Microsoft. Runs as an own install.
+async function outlookLogins() {
+  const saved = env.STATE_DIRECTORY
+  mkdirSync(path('outlook'))
+  env.STATE_DIRECTORY = path('outlook')
+  env.BUSY_PEASY_OWN = '1'
+  chmodSync(path('r'), 0o700)
+  const microsoft = (options = {}) => write('outlook/fake', JSON.stringify(options))
+  microsoft()
+  write('outlook/actions', '')
+  write('outlook/secrets', 'marker-outlook\n')
+  await boot('an own install starts')
+  await skipLog()
+  const reads = () => read('outlook/actions').split('\n').filter(Boolean)
+  const accounts = async () => (await call(registration, 'listAccounts')).result
+  const run = (...args) => {
+    const child = spawn(runtime, [join(source, 'busy-peasy.mjs'), ...args], { env })
+    let text = ''
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (data) => {
+        text += data
+      })
+    return { child, text: () => text, ended: once(child, 'close').then(([code]) => ({ code, text })) }
+  }
+  const login = async (email) => {
+    const running = run('login', 'outlook', ...(email ? [email] : []))
+    // The first one downloads the browser. That can take minutes on a slow line.
+    for (let i = 0; i < 3000 && !/It works once|\nNew link/.test(running.text()); i++) await sleep(100)
+    const link = running.text().match(/http:\/\/\S+#[0-9a-f]{64}/)?.[0]
+    assert.ok(link, 'the command prints a link: ' + running.text())
+    markers.push(new URL(link).hash.slice(1))
+    return { ...running, link }
+  }
+  const command = '~/.local/bin/busy-peasy login outlook'
+  const link = 'link ready on port N on 127.0.0.1, open for ten minutes'
+  const microsoftPage = [
+    'the page was opened',
+    'the browser shows outlook.cloud.microsoft',
+    'the browser shows login.microsoftonline.com'
+  ]
+  const signedIn = (email, match = '') => [
+    ...microsoftPage,
+    'the browser shows outlook.cloud.microsoft',
+    'Microsoft account ' + email + match + ', token lasts N s'
+  ]
+  const began = (email) => 'started with busy-peasy login outlook' + (email ? ', account ' + email : '')
+  const done = 'You are signed in. The server reads the calendar now. You can close this tab.'
+  const synced = (email) => ({ code: 0, text: 'Connected ' + email + '. Calendar synced.\n' })
+  const last = ({ code, text }) => ({ code, text: text.split('stops the sign-in.\n')[1] })
+  const one = 'one@example.com'
+  const two = 'two@example.com'
+
+  let running = await login()
+  assert.equal(
+    running.text(),
+    'Getting the browser (132 MB).\nOpen this link in your browser:\n' +
+      running.link +
+      '\nIs the browser on another computer? Run this there first, in a second terminal, with your own login:\n' +
+      'ssh -N -L 47180:127.0.0.1:47180 user@server\n' +
+      'It works once, in one tab, for ten minutes. Ctrl+C here stops the sign-in.\n',
+    'the command prints the link and waits'
+  )
+  assert.match(running.link, /^http:\/\/127\.0\.0\.1:47180\/#/)
+  assert.equal(await signIn(running.link, one), done)
+  assert.deepEqual(last(await running.ended), synced(one), 'the new account is read at Outlook')
+  await logged(
+    ['Login'],
+    loginLines(
+      'A',
+      began(),
+      link,
+      ...signedIn(one),
+      'saved account #1 ' + one,
+      'first sync ok in N s, full, 3 events read'
+    ),
+    'each step of the login'
+  )
+  assert.deepEqual(
+    (await accounts()).map((a) => [a.id, a.provider, a.email, a.status]),
+    [[1, 'outlook', one, 'ok']]
+  )
+  const today = { start: new Date(day).toISOString(), end: new Date(day + 2 * 86400000).toISOString() }
+  const events = (await call(registration, 'listEvents', today)).result
+  assert.deepEqual(events.map((e) => e.title).sort(), ['marker-daily', 'marker-outlook ' + one])
+  const series = events.find((e) => e.title === 'marker-daily')
+  const { repeat } = (await call(registration, 'getSeries', { eventId: series.id })).result
+  assert.equal(repeat.freq, 'daily', 'the repeat rule')
+  const calendars = async () => (await call(registration, 'listCalendars')).result.map((c) => c.id)
+  const before = { calendars: await calendars(), secret: secret(1) }
+
+  // The page belongs to one tab. An address in the command is the only one that may sign in.
+  running = await login(one)
+  const { origin, hash } = new URL(running.link)
+  const tab = await open(running.link)
+  const second = await send(origin, '/open', { secret: hash.slice(1) })
+  assert.equal(second.status, 409, 'a second tab')
+  assert.equal((await send(origin, '/input', [], 'wrong')).status, 403, 'keys from another tab')
+  await tab.post('/cancel', {})
+  assert.deepEqual(last(await running.ended), {
+    code: 1,
+    text: 'The sign-in was cancelled on the page. Nothing was saved.\nNew link: ' + command + ' ' + one + '\n'
+  })
+  running = await login(one)
+  assert.match(
+    await signIn(running.link, two),
+    /^You signed in as two@example.com/,
+    'another account than in the command is refused'
+  )
+  assert.deepEqual(
+    last(await running.ended),
+    {
+      code: 1,
+      text:
+        'You signed in as two@example.com, but this command is for one@example.com. Nothing was saved.\nNew link: ' +
+        command + ' ' + one + '\n'
+    },
+    'the command names both accounts'
+  )
+  assert.equal(secret(1), before.secret, 'nothing was saved')
+  assert.equal((await accounts()).length, 1)
+  running = await login(one)
+  await signIn(running.link, one)
+  assert.deepEqual(last(await running.ended), synced(one))
+  assert.notEqual(secret(1), before.secret)
+  assert.deepEqual(await calendars(), before.calendars, 'a known account keeps its calendars')
+  await logged(
+    ['Login'],
+    [
+      ...loginLines(
+        'A',
+        began(one),
+        link,
+        ...microsoftPage,
+        'the page refused a second tab',
+        'cancelled: on the page'
+      ),
+      ...loginLines(
+        'B',
+        began(one),
+        link,
+        ...signedIn(two, ', but this login is for ' + one),
+        'failed: wrong_account'
+      ),
+      ...loginLines(
+        'C',
+        began(one),
+        link,
+        ...signedIn(one, ', the email matches'),
+        'saved account #1 ' + one,
+        'first sync ok in N s, partial, 0 changes'
+      )
+    ],
+    'the page and the accounts'
+  )
+
+  // Ctrl+C, then a login that a newer one replaces, then the page in Tailscale.
+  running = await login()
+  running.child.kill('SIGINT')
+  assert.equal((await running.ended).code, 130)
+  running = await login()
+  microsoft({ tailscale: '127.0.0.2' })
+  const newer = await login()
+  assert.equal(last(await running.ended).code, 1, 'a newer login replaces this one')
+  assert.match(newer.link, /^http:\/\/127\.0\.0\.2:47180\/#/)
+  assert.match(newer.text(), /^Open this link in the browser on one of your devices in Tailscale:\n/)
+  assert.equal((await send('http://127.0.0.2:47180', '/open', { secret: hash.slice(1) })).status, 403)
+  await signIn(newer.link, two)
+  assert.deepEqual(last(await newer.ended), synced(two))
+  await logged(
+    ['Login'],
+    [
+      ...loginLines('A', began(), link, 'cancelled: the command stopped'),
+      ...loginLines('B', began(), link),
+      ...loginLines('C', began()),
+      ...loginLines('B', 'cancelled: replaced by a newer login'),
+      ...loginLines(
+        'C',
+        link.replace('on 127.0.0.1', 'in Tailscale'),
+        'the page refused a wrong link',
+        ...signedIn(two),
+        'saved account #2 ' + two,
+        'first sync ok in N s, full, 3 events read'
+      )
+    ],
+    'only the newest login stays'
+  )
+  const removed = await run('disconnect', two).ended
+  assert.equal(removed.code, 0, removed.text)
+
+  // Renewal. The service has only the saved cookies, and nobody signs in.
+  const renewal = async (lines, label) => {
+    const from = checked
+    for (let i = 0; i < 200 && !/^Sync .*: (ok|failed)/m.test(output.slice(from)); i++) await sleep(100)
+    assert.deepEqual((await accounts()).map((a) => a.status), ['ok'], label)
+    await logged(['Renewal'], lines, label)
+  }
+  const fresh = 'Renewal ' + one + ': ok, token lasts N s'
+  microsoft({ tokenLife: 400 })
+  await stop()
+  await skipLog()
+  await boot()
+  await renewal([fresh], 'renewal from the saved cookies after a restart')
+  microsoft({ tokenLife: 400, offset: 401_000 })
+  let count = reads().length
+  await call(registration, 'syncNow')
+  await renewal([fresh], 'renewal after the token ended')
+  assert.ok(!reads().slice(count).includes('outlook-refused'), 'an ended token is not used')
+  await stop()
+  microsoft({ tokenLife: 400, offset: 900_000 })
+  await skipLog()
+  await boot()
+  await renewal([fresh], 'renewal after the token ended while the service was off')
+  microsoft({ tokenLife: 400, offset: 900_000, refuse: true })
+  await call(registration, 'syncNow')
+  await renewal(
+    ['Renewal ' + one + ': Outlook refused the current token. Asking for a new one', fresh],
+    'renewal after Outlook refused a token before its end'
+  )
+
+  // The same address at Google is another account.
+  microsoft()
+  const google = await run('login', one).ended
+  assert.equal(google.code, 0, google.text)
+  const connected = await run('login', one, lastPage(google.text.split('\n')[1], 'one')).ended
+  assert.deepEqual(connected, synced(one), 'the same address at Google')
+  assert.deepEqual(
+    (await accounts()).map((a) => [a.id, a.provider, a.email, a.status]),
+    [[1, 'outlook', one, 'ok'], [3, 'google', one, 'ok']],
+    'two accounts with one address'
+  )
+
+  // Microsoft has ended the session. The next step is in the account.
+  await skipLog()
+  await stop()
+  microsoft({ signedOut: true, shortDeadline: true })
+  await boot()
+  await waitFor(async () => (await accounts())[0].status === 'needs-sign-in', 'ended session')
+  assert.equal((await accounts())[0].lastError, 'Sign in again: ' + command + ' ' + one)
+  await logged(
+    ['Account'],
+    ['Account #1 ' + one + ': must sign in again: needs_sign_in'],
+    'the ended session is in the log'
+  )
+  microsoft()
+  running = await login(one)
+  await signIn(running.link, one)
+  assert.deepEqual(last(await running.ended), synced(one), 'the account works again')
+  assert.deepEqual(readdirSync(path('r')).filter((name) => name.startsWith('browser-')), [])
+  await stop()
+  delete env.BUSY_PEASY_OWN
+  env.STATE_DIRECTORY = saved
+  chmodSync(path('r'), 0o750)
+  console.log(
+    'PASS Outlook login: the page, one tab, the account in the command, restart, ended token, ended session, Google beside it'
   )
 }
 
@@ -1915,6 +2175,7 @@ async function test() {
   }
   await terminalLogin()
   await emailLogins()
+  await outlookLogins()
   await lostLogins()
   await boot()
   assert.ok(!existsSync(path('r/private.sock')) && !existsSync(path('r/public.sock')))
@@ -2636,7 +2897,7 @@ async function test() {
   db.prepare('UPDATE accounts SET secret=?').run(secret)
   db.close()
   await refuse('modified encrypted record', 'The data key does not fit the saved data')
-  for (const dir of ['new', 'mail', 'd', 'clean'])
+  for (const dir of ['new', 'mail', 'outlook', 'd', 'clean'])
     markers.push(
       ...read(dir + '/secrets')
         .trim()

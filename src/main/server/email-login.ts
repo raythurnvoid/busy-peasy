@@ -2,11 +2,12 @@ import { once } from 'node:events'
 import type { Socket } from 'node:net'
 import type { Interface } from 'node:readline/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { getAccount, listAccounts } from '../db/accounts'
+import { findAccount, getAccount, listAccounts } from '../db/accounts'
 import { cause, log } from '../log'
 import { BrowserLogin } from './browser-login'
 import { removeAccount } from './dashboard'
 import type { Config, Google } from './google'
+import { OutlookLogin } from './outlook-login'
 import type { SignIns } from './sign-in'
 import { command, explain, Failure, own, requireValid, type Store } from './store'
 
@@ -22,8 +23,9 @@ function paste(login: BrowserLogin, text: string): Promise<void> {
 
 // Serves `busy-peasy login EMAIL [ADDRESS]`. Without an address it makes a new link. The sign-in stays
 // open here for ten minutes, so a second command can finish it. Replies are JSON lines. The last one has the exit code.
+// `busy-peasy login outlook [EMAIL]` has no second command. It runs until the user has signed in.
 export async function emailLogin(
-  request: { email: string; address?: string; terminal: boolean; disconnect?: true },
+  request: { email?: string; address?: string; terminal: boolean; disconnect?: true; outlook?: true },
   input: Interface,
   socket: Socket,
   signs: SignIns,
@@ -34,11 +36,12 @@ export async function emailLogin(
   const say = (text: string, more: { ask?: true; code?: number } = {}): void => {
     if (!socket.destroyed) socket.write(JSON.stringify({ text, ...more }) + '\n')
   }
-  const email = request.email.toLowerCase()
-  const fail = (text: string, again = false): void =>
-    say(text + (again ? `\nNew link: ${command} login ${email}` : '') + '\n', { code: 1 })
+  let email = request.email?.toLowerCase() ?? ''
+  const again = `${command} login ${request.outlook ? 'outlook ' : ''}${email}`.trimEnd()
+  const fail = (text: string, retry = false): void =>
+    say(text + (retry ? '\nNew link: ' + again : '') + '\n', { code: 1 })
 
-  async function report(login: BrowserLogin): Promise<void> {
+  async function report(login: BrowserLogin | OutlookLogin): Promise<void> {
     if (!login.savedId)
       return fail(
         login.message ?? explain(login.error ?? login.status)!,
@@ -55,7 +58,10 @@ export async function emailLogin(
     if (result === 'syncing')
       return say(' The first sync is still running. It goes on by itself.\n', { code: 0 })
     if (result === 'needs-sign-in')
-      return fail(' The account is saved. Google refused calendar access. Sign in again.', true)
+      return fail(
+        ` The account is saved. ${request.outlook ? 'Outlook' : 'Google'} refused calendar access. Sign in again.`,
+        true
+      )
     if (!result) return fail(' The account was removed during sync.')
     fail(
       ' The first sync failed. The account is saved, and the server tries again every two minutes.'
@@ -64,17 +70,31 @@ export async function emailLogin(
 
   try {
     // The log shows the email. An address of the last page pasted without a space must not pass.
-    if (!/^[^\s@:/?%=]+@[^\s@:/?%=&'"]+\.[^\s@:/?%=&'"]+$/.test(email))
+    if (!(request.outlook && !email) && !/^[^\s@:/?%=]+@[^\s@:/?%=&'"]+\.[^\s@:/?%=&'"]+$/.test(email))
       throw new Failure(400, 'invalid_email')
-    if (!config.clientId) throw new Failure(409, 'google_not_configured')
-    const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
+    if (request.outlook) {
+      const login = new OutlookLogin(email || undefined, store, google)
+      signs.outlook?.end('cancelled', 'replaced', undefined, 'replaced by a newer login')
+      const { closed } = signs.outlook ?? {}
+      signs.outlook = login
+      socket.once('close', () => login.end('cancelled', undefined, undefined, 'the command stopped'))
+      // There is one page, so the older one must be closed.
+      await closed
+      say(await login.start(say))
+      if (login.active) await once(login.finished.signal, 'abort')
+      email = login.email ?? email
+      return await report(login)
+    }
     if (request.disconnect) {
+      const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
       // The shared install does this on its private page.
       requireValid(own)
       if (!accountId) return fail(email + ' is not connected.')
       removeAccount(store, google, signs, accountId, 'with busy-peasy disconnect')
       return say(`Disconnected ${email}. Its calendars and login are deleted here.\n`, { code: 0 })
     }
+    if (!config.clientId) throw new Failure(409, 'google_not_configured')
+    const accountId = findAccount(store.db, 'google', email)?.id
     const last = signs.emails.get(email)
     if (request.address !== undefined) {
       if (!last) {

@@ -103,6 +103,31 @@ sudo systemctl is-active --quiet busy-peasy.service
 test "$(systemctl show busy-peasy.service -p MainPID --value)" != "$old"
 test "$(sudo jq -r .version /run/busy-peasy/agent-api.json)" = "$(dpkg-deb -f "$file" Version)"
 read_accounts
+# An Outlook login with the real browser and its sandbox, against a fake Microsoft. The service cannot read a home folder.
+sudo install -Dm644 -t /opt/busy-peasy-fake scripts/server/fake-google.mjs scripts/server/fake-outlook.mjs
+sudo install -m644 /dev/stdin /var/lib/busy-peasy/fake <<< '{}'
+sudo install -Dm644 /dev/stdin /etc/systemd/system/busy-peasy.service.d/fake.conf <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=/opt/busy-peasy/bin/node --import /opt/busy-peasy-fake/fake-google.mjs /opt/busy-peasy/server.mjs
+UNIT
+sudo systemctl daemon-reload
+# This test restarts the service more often than the unit allows.
+sudo systemctl reset-failed busy-peasy.service
+sudo systemctl restart busy-peasy.service
+wait_ready
+busy-peasy login outlook </dev/null > "$RUNNER_TEMP/outlook" &
+for i in {1..600}; do grep -q 'It works once' "$RUNNER_TEMP/outlook" && break; sleep .5; done
+pgrep -u busy-peasy -f chrome-headless-shell >/dev/null
+if pgrep -u busy-peasy -f -- --no-sandbox; then exit 1; fi
+node scripts/server/outlook-user.mjs "$(grep '^http://.*#' "$RUNNER_TEMP/outlook")" one@example.com
+wait $!
+grep -qx 'Connected one@example.com. Calendar synced.' "$RUNNER_TEMP/outlook"
+# After a restart the service has only the saved cookies.
+sudo systemctl restart busy-peasy.service
+for i in {1..150}; do sudo journalctl -u busy-peasy.service | grep 'Sync one@example.com: ok' && break; sleep .2; done
+sudo journalctl -u busy-peasy.service | grep 'Renewal one@example.com: ok'
+echo 'PASS Outlook login and restart in the shared install, with the sandbox of the browser'
 env -u DISPLAY -u WAYLAND_DISPLAY pnpm test:server /opt/busy-peasy
 sudo dpkg -r busy-peasy-server
 sudo test -f /var/lib/busy-peasy/calendar.db

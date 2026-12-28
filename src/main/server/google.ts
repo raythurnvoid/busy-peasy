@@ -7,8 +7,9 @@ import { cause, firstSyncs, log, stillSignedOut, synced, syncName } from '../log
 import { GOOGLE_SCOPES, LABELS_SCOPE } from '../providers/google/oauth'
 import { syncGoogleAccount } from '../providers/google/sync'
 import { getGoogleSeries } from '../providers/google/write'
-import { Failure, randomToken, type Grant, type Store } from './store'
+import { command, Failure, randomToken, type Grant, type Store } from './store'
 import { renewHosted } from './hosted'
+import { syncOutlook, type OutlookAccess } from './outlook'
 
 const scopes = [
   'openid',
@@ -221,12 +222,14 @@ interface Session {
   controller: AbortController
   retryAt?: number
   access?: Renewal['access']
+  outlook?: OutlookAccess
   refreshing?: Promise<string>
   syncing?: Promise<void>
   queued?: boolean
   confirmed?: boolean
 }
 
+// Reads every account. Only the calls to Outlook are in outlook.ts.
 export class Google {
   private sessions = new Map<number, Session>()
   // When the log last said that an account must sign in again.
@@ -258,11 +261,12 @@ export class Google {
     return this.sessions.get(id)!
   }
 
-  connect(id: number, access: Renewal['access'], login: string): AbortSignal {
+  connect(id: number, access: Renewal['access'] | OutlookAccess, login: string): AbortSignal {
     this.invalidate(id, 'replaced')
     firstSyncs.set(id, login)
     const session = this.session(id)
-    session.access = access
+    if ('renewAt' in access) session.outlook = access
+    else session.access = access
     this.sync(id)
     return session.controller.signal
   }
@@ -283,10 +287,11 @@ export class Google {
 
   private async read<T>(
     id: number,
-    action: (deps: GoogleDeps, signal: AbortSignal) => Promise<T>
+    action: (deps: GoogleDeps, signal: AbortSignal) => Promise<T>,
+    timeout = 120_000
   ): Promise<T> {
     const session = this.session(id)
-    const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(120_000)])
+    const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(timeout)])
     const deps: GoogleDeps = {
       getAccessToken: async () => {
         signal.throwIfAborted()
@@ -338,7 +343,9 @@ export class Google {
           this.invalidate(id)
           log(`Account #${id} ${this.email(id)}: must sign in again: ${cause(error)}`)
           this.signedOut.set(id, Date.now())
-          setAccountStatus(this.store.db, id, 'needs-sign-in', 'Sign in again.')
+          const account = getAccount(this.store.db, id)
+          const how = account?.provider === 'outlook' ? `: ${command} login outlook ${account.email}` : '.'
+          setAccountStatus(this.store.db, id, 'needs-sign-in', 'Sign in again' + how)
           throw new Failure(409, 'needs-sign-in', undefined, { cause: error })
         }
         if (!session.access || session.access.until <= Date.now()) session.confirmed = false
@@ -376,8 +383,17 @@ export class Google {
       setAccountStatus(db, id, 'syncing', null)
       const name = syncName(account)
       const start = Date.now()
-      session.syncing = this.read(id, (deps, signal) =>
-        syncGoogleAccount({ ...deps, signal, readOnly: true, db, now: Date.now }, id)
+      session.syncing = (
+        account.provider === 'outlook'
+          ? // The first sync of a big calendar has many requests. Each one has its own limit.
+            this.read(
+              id,
+              (deps, signal) => syncOutlook(this.store, account, session, deps, signal),
+              30 * 60_000
+            )
+          : this.read(id, (deps, signal) =>
+              syncGoogleAccount({ ...deps, signal, readOnly: true, db, now: Date.now }, id)
+            )
       )
         .then((count) => {
           if (session.controller.signal.aborted) return

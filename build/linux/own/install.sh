@@ -163,7 +163,7 @@ KEY
 show_next() {
   short=busy-peasy
   [ "$(command -v busy-peasy)" = "$command" ] || short="$command"
-  echo "Connect a calendar: $short login name@gmail.com"
+  echo "Connect a calendar: $short login name@gmail.com, or for Outlook: $short login outlook"
   [ "$short" = busy-peasy ] || echo 'The short name busy-peasy can work after your next login.'
 }
 
@@ -178,7 +178,7 @@ uninstall() {
   fi
   [ "$(readlink "$command")" != "$base/program/own/busy-peasy" ] || rm "$command"
   rm -f "$base/program"
-  rm -rf "$base"/busy-peasy-program.*
+  rm -rf "$base"/busy-peasy-program.* "$base/data/browser"
   echo "Busy Peasy is removed for $name. The calendars, the logins and their key are still in $base"
   echo 'The install command uses them again.'
   echo "To delete them too: rm -r $base"

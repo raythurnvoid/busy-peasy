@@ -2,12 +2,13 @@
 
 An Electron application with Svelte and TypeScript
 
-For Google calendar reads on a Linux server, see [Run without a desktop](docs/linux-server.md). You can install it for
-yourself without administrator rights. Or an administrator installs it for the whole server, with a private dashboard for
+To read Google and Outlook calendars on a Linux server, see [Run without a desktop](docs/linux-server.md). You can
+install it for yourself without administrator rights. Or an administrator installs it for the whole server, with a private dashboard for
 sign-in and client approval. Both support local MCP and HTTP.
 To add a Google calendar, run `busy-peasy login name@gmail.com` on the server and open the link it prints in any browser.
 [The guide](docs/google-login.md) shows each step. The server saves the account and renews access directly.
-The Windows app, its CLI and its Microsoft 365 support are separate.
+To add an Outlook calendar, run `busy-peasy login outlook` there. [The Outlook guide](docs/outlook-login.md) shows each step.
+The Windows app and its CLI are separate.
 
 ## Recommended IDE Setup
 

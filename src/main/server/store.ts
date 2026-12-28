@@ -1,7 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { deleteAccount, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
+import type { Provider } from '../../shared/api'
+import { deleteAccount, findAccount, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
 import { tx, type Db } from '../db/db'
 import { cause, log } from '../log'
+import type { Cookie } from './browser'
 
 export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('hex')
@@ -36,6 +38,8 @@ const texts: Record<string, string | undefined> = {
   invalid_email: `This is not an email address. Use: ${command} login name@gmail.com`,
   google_not_configured: 'This server has no Google client for this command.',
   callback_unavailable: 'The server could not start the sign-in. Try again.',
+  browser_unavailable:
+    'The browser for the sign-in did not start on this server. The log of Busy Peasy has the reason.',
   empty_address: 'Nothing was pasted. Copy the address of the last page and try again.',
   google_address:
     'This is still a Google page. Finish the login there. The address of the last page starts with http://127.0.0.1. Copy that one and try again.',
@@ -136,7 +140,7 @@ export class Store {
     if (row?.hosted && clientId && !this.policy.desktopClient && !explicitClient)
       throw new Error('Desktop credentials required')
     if (this.policy.desktopClient && this.policy.desktopClient !== clientId) throw new Error('Wrong Desktop client')
-    for (const account of listAccounts(db)) this.grant(account.id)
+    for (const account of listAccounts(db)) this.secret(account.id, account.provider)
     // Drop inaccessible events immediately. Remember the gap until Google returns the calendar
     // or the user confirms it is gone. A later loss must get a new confirmation ID.
     db.exec(`
@@ -239,11 +243,20 @@ export class Store {
     }
   }
 
-  grant(id: number): Grant {
+  private secret<T>(id: number, provider: Provider): T {
     const account = getAccount(this.db, id)
-    if (!account?.secret || account.provider !== 'google')
+    if (!account?.secret || account.provider !== provider)
       throw new Failure(404, 'account_not_found')
-    return this.open('google:' + id + ':' + account.email, account.secret)
+    return this.open(provider + ':' + id + ':' + account.email, account.secret)
+  }
+
+  grant(id: number): Grant {
+    return this.secret(id, 'google')
+  }
+
+  // An Outlook account keeps the cookies of its Microsoft session.
+  cookies(id: number): Cookie[] {
+    return this.secret(id, 'outlook')
   }
 
   check(grant: Grant, target?: number): void {
@@ -255,43 +268,59 @@ export class Store {
         })
     } else {
       for (const account of listAccounts(this.db)) {
+        if (account.provider !== 'google') continue
         if (account.email === grant.email || this.grant(account.id).sub === grant.sub)
           throw new Failure(409, 'already_connected')
       }
     }
   }
 
+  private add(provider: Provider, email: string): number {
+    const row = this.db
+      .prepare('UPDATE server SET last_id=last_id+1 WHERE id=1 RETURNING last_id')
+      .get()
+    const id = Number(row!.last_id)
+    this.db
+      .prepare('INSERT INTO accounts (id,provider,email,created_at) VALUES (?,?,?,?)')
+      .run(id, provider, email, Date.now())
+    return id
+  }
+
   save(grant: Grant, target?: number): number {
     return tx(this.db, () => {
       this.check(grant, target)
-      let id = target
-      if (id === undefined) {
-        const row = this.db
-          .prepare('UPDATE server SET last_id=last_id+1 WHERE id=1 RETURNING last_id')
-          .get()
-        id = Number(row!.last_id)
-        this.db
-          .prepare("INSERT INTO accounts (id,provider,email,created_at) VALUES (?,'google',?,?)")
-          .run(id, grant.email, Date.now())
-      }
+      const id = target ?? this.add('google', grant.email)
       this.rotate(id, grant)
       setAccountStatus(this.db, id, 'syncing', null)
       return id
     })
   }
 
+  // A known account keeps its ID and its calendars.
+  saveOutlook(email: string, cookies: Cookie[]): number {
+    return tx(this.db, () => {
+      const id = findAccount(this.db, 'outlook', email)?.id ?? this.add('outlook', email)
+      this.keep(id, 'outlook', email, cookies)
+      setAccountStatus(this.db, id, 'syncing', null)
+      return id
+    })
+  }
+
   rotate(id: number, grant: Grant): void {
-    const secret = this.seal('google:' + id + ':' + grant.email, grant)
+    this.keep(id, 'google', grant.email, grant)
+  }
+
+  keep(id: number, provider: Provider, email: string, value: Grant | Cookie[]): void {
+    const secret = this.seal(provider + ':' + id + ':' + email, value)
     if (
-      !this.db
-        .prepare('UPDATE accounts SET secret=? WHERE id=? AND email=?')
-        .run(secret, id, grant.email).changes
+      !this.db.prepare('UPDATE accounts SET secret=? WHERE id=? AND email=?').run(secret, id, email)
+        .changes
     )
       throw new Failure(409, 'account_changed')
   }
 
   remove(id: number): void {
-    this.grant(id)
+    if (!getAccount(this.db, id)) throw new Failure(404, 'account_not_found')
     deleteAccount(this.db, id)
   }
 

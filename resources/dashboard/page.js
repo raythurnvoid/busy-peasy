@@ -96,7 +96,7 @@ async function privateLogin(params) {
 async function load() {
   const state = await api('/state')
   content.replaceChildren()
-  show(content, 'p', 'Google · Read only · Server ' + state.version)
+  show(content, 'p', 'Read only · Server ' + state.version)
   button(content, 'Refresh status', load, true)
   const requestId = sessionStorage.privateLogin
   if (requestId) {
@@ -160,8 +160,10 @@ async function load() {
   for (const account of state.accounts) {
     const card = show(content, 'article')
     show(card, 'strong', account.email + ' · #' + account.id)
-    show(card, 'p', account.status + ' · Last sync ' + date(account.lastSyncAt))
-    if (state.routes.private)
+    const outlook = account.provider === 'outlook'
+    show(card, 'p', (outlook ? 'Outlook · ' : 'Google · ') + account.status + ' · Last sync ' + date(account.lastSyncAt))
+    if (outlook && account.lastError) show(card, 'p', account.lastError)
+    if (!outlook && state.routes.private)
       button(card, 'Reconnect from another device', () => privateLogin({ accountId: account.id }))
     for (const w of state.warnings.filter((w) => w.accountId === account.id))
       show(card, 'p', w.code + ' · Calendar may be incomplete').className = 'warning'
@@ -177,7 +179,7 @@ async function load() {
         true
       )
     }
-    if (!open && state.routes.native) button(card, 'Reconnect', () => begin({ accountId: account.id }))
+    if (!outlook && !open && state.routes.native) button(card, 'Reconnect', () => begin({ accountId: account.id }))
     button(
       card,
       'Remove',

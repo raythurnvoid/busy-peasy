@@ -6,7 +6,8 @@
 //   node busy-peasy.mjs <method> ['<json params>']  one call, e.g. listEvents '{"start":"2026-11-09T00:00","end":"2026-11-16T00:00"}'
 //   node busy-peasy.mjs mcp                        MCP server on stdio, for Claude Code, Codex or Claude Desktop
 //   busy-peasy login name@gmail.com                Linux server: add a Google account or sign in again
-//   busy-peasy disconnect name@gmail.com           Linux, own install: remove a Google account
+//   busy-peasy login outlook                       Linux server: the same for an Outlook account
+//   busy-peasy disconnect name@gmail.com           Linux, own install: remove an account
 //   import { call } from './busy-peasy.mjs'         from a script: await call('listCalendars')
 //
 // --dev (or BUSY_PEASY_DEV=1) talks to a dev run (pnpm dev) instead of the installed app.
@@ -492,10 +493,11 @@ async function mcp() {
             capabilities: { tools: {} },
             serverInfo: { name: 'busy-peasy', version: '1.0.0' },
             instructions: server
-              ? `Read-only Google calendars. To add a Google account or sign in again, run this command on this server: ${program} login name@gmail.com. ` +
+              ? `Read-only Google and Outlook calendars. To add a Google account or sign in again, run this command on this server: ${program} login name@gmail.com. ` +
                 'It prints a Google link and ends. Give the user the link. They log in with any browser. The last page does not load, and that is normal. ' +
                 'Only for a login the user asked you to start, request the last address privately. Use a private input when available. Never repeat the address. ' +
                 `Within ten minutes run ${program} login name@gmail.com '<address>'. Prefer ${program} login name@gmail.com - with the address on standard input to keep it out of command logs. ` +
+                `For Outlook (Microsoft 365) run ${program} login outlook. It prints a link for the user and must keep running until the user has signed in there, up to ten minutes. ` +
                 'Connected means saved. Only Calendar synced confirms the first sync. Report any delay or error. Never ask for passwords, keys or tokens. ' +
                 (own
                   ? 'Nothing here needs admin rights or an approval. Check listAccounts. '
@@ -543,10 +545,10 @@ async function mcp() {
 }
 
 // Only an administrator may add a calendar. An agent cannot type a password.
-async function withSudo(email, address, terminal) {
+async function withSudo(account, address, terminal) {
   // Keep the address out of sudo's command log.
   const args = address === undefined ? [] : ['-']
-  const child = spawn('sudo', [...(terminal ? [] : ['-n']), '/usr/bin/busy-peasy', 'login', email, ...args], {
+  const child = spawn('sudo', [...(terminal ? [] : ['-n']), '/usr/bin/busy-peasy', 'login', ...account, ...args], {
     stdio: [address === undefined ? 'inherit' : 'pipe', 'inherit', 'pipe'],
     env: { ...process.env, LC_ALL: 'C' }
   })
@@ -567,14 +569,16 @@ async function withSudo(email, address, terminal) {
   else if (/^sudo: a (password|terminal) is|authentication is required/m.test(stderr))
     console.error(
       'This needs administrator rights, and sudo wants a password. Ask the user to run this command in their own terminal on this server:\n' +
-        `busy-peasy login ${email}\n${ownHint}`
+        `busy-peasy login ${account.join(' ')}\n${ownHint}`
     )
   process.exitCode = status ?? 1
 }
 
 // The service makes the link and checks the pasted address. It keeps the sign-in open when this command ends.
 // disconnect: the same talk with the service, but it removes the account.
-async function emailLogin(email, address, disconnect) {
+// outlook: the service prints a link to its own page, and this command runs until the user has signed in there.
+async function emailLogin(email, address, { disconnect, outlook } = {}) {
+  const account = [outlook && 'outlook', email].filter(Boolean)
   const terminal = !!(process.stdin.isTTY && process.stdout.isTTY)
   if (address === '-') {
     if (process.stdin.isTTY) throw new Error('Send the last address on standard input.')
@@ -586,7 +590,7 @@ async function emailLogin(email, address, disconnect) {
     await once(socket, 'connect')
   } catch (e) {
     if (own) throw notRunning()
-    if (e.code === 'EACCES') return withSudo(email, address, terminal)
+    if (e.code === 'EACCES') return withSudo(account, address, terminal)
     throw new Error(
       'Busy Peasy is not running on this server.\n' +
         'New install? Finish setup first: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#first-setup-only\n' +
@@ -628,7 +632,12 @@ async function emailLogin(email, address, disconnect) {
     })
     input.prompt()
   }
-  socket.write(JSON.stringify({ email, address, terminal, disconnect }) + '\n')
+  if (outlook)
+    process.once('SIGINT', () => {
+      console.log('\nStopped.')
+      process.exit(130)
+    })
+  socket.write(JSON.stringify({ email, address, terminal, disconnect, outlook }) + '\n')
   for await (const line of createInterface({ input: socket })) {
     const message = JSON.parse(line)
     if (asking) process.stdout.write('\n')
@@ -641,7 +650,7 @@ async function emailLogin(email, address, disconnect) {
   ended = true
   input?.close()
   if (code === undefined)
-    throw new Error(`Busy Peasy stopped before the end. Try again: ${program} ${disconnect ? 'disconnect' : 'login'} ${email}`)
+    throw new Error(`Busy Peasy stopped before the end. Try again: ${program} ${disconnect ? 'disconnect' : 'login'} ${account.join(' ')}`)
   process.exitCode = code
 }
 
@@ -651,11 +660,12 @@ async function login() {
     .slice(2).filter((a) => a !== '--dev' && a !== '--restart' && !a.startsWith('--agent=')).slice(1)
   if (server && via?.includes('@'))
     return emailLogin(via, id === undefined ? undefined : [id, ...extra].join(''))
+  if (server && via === 'outlook' && !extra.length) return emailLogin(id, undefined, { outlook: true })
   if (own || !['private', 'public', 'ssh', 'local'].includes(via) || extra.length ||
     (id !== undefined && !/^[1-9]\d*$/.test(id)))
     throw new Error(
       server
-        ? `Use: ${program} login name@gmail.com`
+        ? `Use: ${program} login name@gmail.com, or for Outlook: ${program} login outlook`
         : 'Use login private|public|ssh|local [accountId]'
     )
   const params = id ? { accountId: Number(id), via } : { provider: 'google', via }
@@ -715,7 +725,7 @@ async function cli() {
   if (server && command === 'disconnect') {
     if (!own) throw new Error('An administrator removes an account on the private page of this server.')
     if (!json?.includes('@')) throw new Error(`Use: ${program} disconnect name@gmail.com`)
-    return emailLogin(json, undefined, true)
+    return emailLogin(json, undefined, { disconnect: true })
   }
   if (!command || command === 'help' || command === '--help') {
     if (server)
@@ -726,8 +736,10 @@ async function cli() {
           `  An agent runs a second command to finish: ${program} login name@gmail.com '<address>'\n` +
           '  Share the address only with the trusted agent you asked. Use private input if available.\n' +
           `  Use ${program} login name@gmail.com - to read the address from standard input.\n` +
+          `${program} login outlook  Add an Outlook (Microsoft 365) account or sign in again.\n` +
+          '  It prints a link to a page of this server. Open it and sign in at Microsoft there. Keep the command running until then.\n' +
           (own
-            ? `${program} disconnect name@gmail.com  Remove a Google account and its calendars from this computer.\n` +
+            ? `${program} disconnect name@gmail.com  Remove an account and its calendars from this computer.\n` +
               `${program} uninstall  Remove Busy Peasy. The calendars and logins stay until you delete them.\n`
             : '  Login needs admin rights. Reading calendars needs a separate approval.\n') +
           `${program} listEvents '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}'  Read the events of a day.\n` +

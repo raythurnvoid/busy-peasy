@@ -1,9 +1,10 @@
-# Read Google calendars on a Linux server
+# Read Google and Outlook calendars on a Linux server
 
-Busy Peasy reads Google calendars on a Linux server that has no desktop. It reads them again every two minutes.
+Busy Peasy reads Google and Outlook (Microsoft 365) calendars on a Linux server that has no desktop. It reads them
+again every two minutes.
 AI agents use it through MCP, a standard way to connect an agent to a program. Scripts can use the command or HTTP
 over a Unix socket, a file that works like a local port.
-It is read only. It cannot change events, and it has no Microsoft 365, reminders or window.
+It is read only. It cannot change events, and it has no reminders or window.
 
 There are two ways to install it.
 
@@ -36,8 +37,10 @@ $ ~/.local/bin/busy-peasy listEvents '{"start":"2026-12-28T00:00","end":"2026-12
 ```
 
 In the answer, `startLocal` and `endLocal` are the times in the time zone of the server.
-[The login guide](google-login.md) shows each step of the login. Busy Peasy runs after you log out and after a
-restart of the server. After your next login to the server, the short name `busy-peasy` works too on most systems.
+[The login guide](google-login.md) shows each step of the login. For an Outlook calendar run
+`~/.local/bin/busy-peasy login outlook`. [The Outlook guide](outlook-login.md) shows its steps.
+Busy Peasy runs after you log out and after a restart of the server. After your next login to the
+server, the short name `busy-peasy` works too on most systems.
 If the server also has the install for the whole server, the command of that one is `/usr/bin/busy-peasy`.
 
 **Every program that runs as your Linux user can read these calendars**, also every AI agent. Busy Peasy does not ask you
@@ -86,7 +89,8 @@ the answers. If an answer has `warnings`, do not tell anyone that a time is free
 | To do this | Run |
 | --- | --- |
 | Update | The install command again. Calendars and logins stay. |
-| Log in to an account again | `~/.local/bin/busy-peasy login name@gmail.com` |
+| Log in to a Google account again | `~/.local/bin/busy-peasy login name@gmail.com` |
+| Log in to an Outlook account again | `~/.local/bin/busy-peasy login outlook name@company.com` |
 | Disconnect an account and delete its calendars here | `~/.local/bin/busy-peasy disconnect name@gmail.com` |
 | Remove Busy Peasy | `~/.local/bin/busy-peasy uninstall` |
 | Remove it from your agent too | `claude mcp remove --scope user busy-peasy` or `codex mcp remove busy-peasy` |
@@ -95,8 +99,8 @@ the answers. If an answer has `warnings`, do not tell anyone that a time is free
 After `disconnect`, Google still lists Busy Peasy as an app with access to the account. You can remove it on
 [Google's page](https://myaccount.google.com/connections). That also ends the login on your other computers with Busy Peasy.
 
-If you delete a calendar at Google, its events disappear here and answers keep the warning `calendar-unavailable`. To
-clear the warning, disconnect the account and log in again.
+If you delete a calendar at Google or in Outlook, its events disappear here and answers keep the warning
+`calendar-unavailable`. To clear the warning, disconnect the account and log in again.
 
 `uninstall` keeps the calendars, the logins and their key in `~/.local/share/busy-peasy`. A new install uses them again.
 To delete them too, remove that folder. The database is not encrypted, only the saved logins in it are. The key is in the
@@ -133,8 +137,9 @@ calendars after an approval for each program. The rest of this page is about thi
 [Read the results](#read-the-results), which is for both.
 
 To [sign in to Google](google-login.md), run `busy-peasy login name@gmail.com` on the server and open the link it prints
-in any browser. You need no agent or server desktop for this. Approving a new reader still uses the paired browser
-on the server. You can close it after setup. The service keeps running.
+in any browser. To sign in to Outlook, run `busy-peasy login outlook`.
+[The Outlook guide](outlook-login.md) shows its steps. You need no agent or server desktop for this.
+Approving a new reader still uses the paired browser on the server. You can close it after setup. The service keeps running.
 If you also installed Busy Peasy for yourself, write `/usr/bin/busy-peasy` for this one.
 
 **Before deployment** check the host, separate Linux logins and Google client. Local tests use fake
@@ -196,7 +201,8 @@ On an upgrade, check the installed version with `dpkg-query -W busy-peasy-server
 Run `sudo /opt/busy-peasy/login.mjs status` to check sync. If you have a paired browser, reload the
 dashboard and check its version. Test a read if you have an approved reader.
 Include Node security updates in releases.
-Only roll back to a signed version known to support the current database. Removal stops and disables the service
+Only roll back to a signed version known to support the current database. Version 0.5.22 and older do not start with
+an Outlook account in it. Remove the Outlook accounts on the private page first. Removal stops and disables the service
 and leaves credentials and state in place. Never restore an older approval list over current revocations.
 
 ## First setup only
@@ -235,8 +241,8 @@ sudo systemctl enable --now busy-peasy.service
 systemctl is-active busy-peasy.service busy-peasy.socket
 ```
 
-If startup failed, stop here. Otherwise add a calendar with `busy-peasy login name@gmail.com`.
-[The guide](google-login.md) explains each step.
+If startup failed, stop here. Otherwise add a calendar with `busy-peasy login name@gmail.com` or
+`busy-peasy login outlook`. The guides for [Google](google-login.md) and [Outlook](outlook-login.md) explain each step.
 For a server with no readers, that completes setup.
 Only if you want a reader, use `sudo usermod -aG busy-peasy-agents approved-linux-login` and start
 a fresh login session. Each new client still needs separate approval.
@@ -370,7 +376,7 @@ limits of three waiting and twenty total. Writes are forbidden. This service can
 - HTTP returns `result`. When `warnings` appears beside it, MCP also returns both fields, even with no events.
   Never confirm free time with a warning. Check for no accounts, missing calendars, dates outside coverage,
   first sync, sign-in needed, a failed or pending sync and data over an hour old. After restart or reconnect
-  wait for a new successful sync. Google normally covers 60 past and 365 future days from the last full sync.
+  wait for a new successful sync. An account normally covers 60 past and 365 future days from the last full sync.
 - A program uses the [program contract](../resources/app-api.md) over the same socket. After an
   install for yourself, it uses the token from the file and does not register. In an install for the whole server, read
   the registration token from the runtime file, verify `POST /api/v1/hello` as documented and register under `/api/v1/register`.
@@ -393,13 +399,17 @@ In a `Renewal` line, `invalid_grant` means that Google ended the sign-in. Google
 removed the app's access, nobody used the sign-in for six months, or the account has more than 100 sign-ins of this app.
 See [Google's list](https://developers.google.com/identity/protocols/oauth2#expiration).
 
+For Outlook the package installs the permission file `/etc/apparmor.d/busy-peasy-browser`. Only with it Ubuntu lets the
+browser lock each web page in, so that a page cannot reach other files (its sandbox). An install for yourself cannot add
+this file, so there the browser runs without its sandbox.
+
 Check account health on the private page. After a crash systemd restarts the
 service. For exit 78 fix configuration, permissions or state first. Check OS crash reporting separately.
 
 On Linux amd64 with Node 24, pnpm and dpkg, run `pnpm build:server`, `pnpm test:server` and
-`pnpm package:server`. The test uses disposable data and a fake Google provider. Only the release runner
-installs the package for its smoke test. The Linux publish job needs the protected `linux-release`
-environment with `LINUX_SIGNING_KEY` (Ed25519 PEM). Distribute the public key separately. Windows releases
+`pnpm package:server`. The test uses disposable data, a fake Google and a fake Microsoft. It downloads the real
+browser. Only the release runner installs the package for its smoke test. The Linux publish job needs
+the protected `linux-release` environment with `LINUX_SIGNING_KEY` (Ed25519 PEM). Distribute the public key separately. Windows releases
 can publish even if the Linux checks fail. The Linux job attaches its files to the hidden draft before
 the [local Windows publisher](../README.md#release) makes it public. To check both builds
 without publishing, run the Release workflow manually with **Publish** off.

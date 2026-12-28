@@ -1,6 +1,7 @@
 import { app, net, protocol, session, shell, type Session } from 'electron'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { OUTLOOK_HOSTS } from './providers/outlook/hosts'
 
 export const APP_SCHEME = 'app'
 export const APP_ORIGIN = 'app://busy-peasy'
@@ -25,19 +26,6 @@ const DEV_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline
   "connect-src 'self'",
   "connect-src 'self' ws://localhost:*"
 )
-
-// Exact hosts the Outlook window may show in its main frame. Subresources and iframes are not checked.
-const OUTLOOK_HOSTS = new Set([
-  'login.microsoftonline.com',
-  'login.microsoft.com',
-  'login.live.com',
-  'outlook.cloud.microsoft',
-  'outlook.office.com',
-  'outlook.office365.com',
-  'autologon.microsoftazuread-sso.com',
-  'device.login.microsoftonline.com',
-  'mysignins.microsoft.com'
-])
 
 export function registerAppScheme(): void {
   protocol.registerSchemesAsPrivileged([
