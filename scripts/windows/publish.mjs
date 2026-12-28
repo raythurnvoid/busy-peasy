@@ -167,7 +167,8 @@ export function checkDraft(draft, version, sha, hashes, signedLinux = false) {
   const linux = `busy-peasy-server_${version}_amd64.deb`
   const files = draft.assets.map((asset) => asset.name)
   const expected = Object.keys(hashes)
-  if (signedLinux) expected.push(linux, linux + '.sha256', linux + '.sig')
+  const script = 'busy-peasy-install.sh'
+  if (signedLinux) expected.push(linux, linux + '.sha256', linux + '.sig', script, script + '.sig')
   assert.deepEqual(files.sort(), expected.sort())
   const actual = Object.fromEntries(draft.assets.map(({ name, digest }) => [name, digest]))
   if (signedLinux)

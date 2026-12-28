@@ -7,6 +7,12 @@ export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('hex')
 }
 
+// An install in the home folder of one user, without administrator rights. It has no private page and no approvals:
+// only this user can open its socket, and this user owns the database and the key anyway.
+export const own = process.env.BUSY_PEASY_OWN === '1'
+// The short name can be missing in the shell of an agent, or start the shared install of the server.
+export const command = own ? '~/.local/bin/busy-peasy' : 'busy-peasy'
+
 export function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
@@ -27,7 +33,7 @@ const texts: Record<string, string | undefined> = {
   sync_failed: 'The account is saved, but the first sync failed. The server tries again every two minutes.',
   sync_pending: 'The account is saved. The first sync is still running.',
   // busy-peasy login EMAIL
-  invalid_email: 'This is not an email address. Use: busy-peasy login name@gmail.com',
+  invalid_email: `This is not an email address. Use: ${command} login name@gmail.com`,
   google_not_configured: 'This server has no Google client for this command.',
   callback_unavailable: 'The server could not start the sign-in. Try again.',
   empty_address: 'Nothing was pasted. Copy the address of the last page and try again.',

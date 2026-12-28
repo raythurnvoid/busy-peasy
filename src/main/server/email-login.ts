@@ -5,9 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { getAccount, listAccounts } from '../db/accounts'
 import { cause, log } from '../log'
 import { BrowserLogin } from './browser-login'
+import { removeAccount } from './dashboard'
 import type { Config, Google } from './google'
 import type { SignIns } from './sign-in'
-import { explain, Failure, type Store } from './store'
+import { command, explain, Failure, own, requireValid, type Store } from './store'
 
 // The address of the last page. A chat can add quotes, spaces and line breaks to it.
 function paste(login: BrowserLogin, text: string): Promise<void> {
@@ -22,7 +23,7 @@ function paste(login: BrowserLogin, text: string): Promise<void> {
 // Serves `busy-peasy login EMAIL [ADDRESS]`. Without an address it makes a new link. The sign-in stays
 // open here for ten minutes, so a second command can finish it. Replies are JSON lines. The last one has the exit code.
 export async function emailLogin(
-  request: { email: string; address?: string; terminal: boolean },
+  request: { email: string; address?: string; terminal: boolean; disconnect?: true },
   input: Interface,
   socket: Socket,
   signs: SignIns,
@@ -35,7 +36,7 @@ export async function emailLogin(
   }
   const email = request.email.toLowerCase()
   const fail = (text: string, again = false): void =>
-    say(text + (again ? '\nNew link: busy-peasy login ' + email : '') + '\n', { code: 1 })
+    say(text + (again ? `\nNew link: ${command} login ${email}` : '') + '\n', { code: 1 })
 
   async function report(login: BrowserLogin): Promise<void> {
     if (!login.savedId)
@@ -66,6 +67,14 @@ export async function emailLogin(
     if (!/^[^\s@:/?%=]+@[^\s@:/?%=&'"]+\.[^\s@:/?%=&'"]+$/.test(email))
       throw new Failure(400, 'invalid_email')
     if (!config.clientId) throw new Failure(409, 'google_not_configured')
+    const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
+    if (request.disconnect) {
+      // The shared install does this on its private page.
+      requireValid(own)
+      if (!accountId) return fail(email + ' is not connected.')
+      removeAccount(store, google, signs, accountId, 'with busy-peasy disconnect')
+      return say(`Disconnected ${email}. Its calendars and sign-in are deleted here.\n`, { code: 0 })
+    }
     const last = signs.emails.get(email)
     if (request.address !== undefined) {
       if (!last) {
@@ -88,7 +97,6 @@ export async function emailLogin(
       return await report(last)
     }
     last?.end('cancelled', 'replaced', undefined, 'replaced by a newer login')
-    const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
     const login = new BrowserLogin(
       { via: 'local', accountId },
       '',
@@ -117,9 +125,7 @@ export async function emailLogin(
     if (!request.terminal)
       return say(
         text +
-          '. Then run this within ten minutes:\nbusy-peasy login ' +
-          email +
-          " '<address>'\n" +
+          `. Then run this within ten minutes:\n${command} login ${email} '<address>'\n` +
           'Keep the address private. Use - in place of the address to read it from standard input.\n',
         { code: 0 }
       )

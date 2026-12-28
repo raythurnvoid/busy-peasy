@@ -1131,7 +1131,8 @@ async function emailLogins() {
   env.PATH = path('bin') + ':' + process.env.PATH
   await fails(
     [one, 'http://x'],
-    'sudo: a password is required\nThis needs administrator rights, and sudo wants a password. Ask the user to run this command in their own terminal on this server:\nbusy-peasy login one@example.com\n',
+    'sudo: a password is required\nThis needs administrator rights, and sudo wants a password. Ask the user to run this command in their own terminal on this server:\nbusy-peasy login one@example.com\n' +
+      'Without administrator rights you can install Busy Peasy only for yourself: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#install-for-yourself\n',
     'sudo without a password'
   )
   assert.equal(

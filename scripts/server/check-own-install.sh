@@ -1,0 +1,189 @@
+#!/bin/bash
+# Installs Busy Peasy for one Linux user without administrator rights and reads a calendar of a fake Google.
+# Only for a fresh GitHub-hosted Ubuntu VM, after check-install.sh. Never run on an installed server.
+set -euo pipefail
+test "$GITHUB_ACTIONS" = true
+test "$RUNNER_ENVIRONMENT" = github-hosted
+trap 'echo "FAILED at line $LINENO"' ERR
+new=$(echo dist/busy-peasy-server_*_amd64.deb)
+version=$(dpkg-deb -f "$new" Version)
+
+# Two releases, signed with a key of this test. Only the key and the address in the scripts change.
+web=$(mktemp -d)
+chmod 755 "$web"
+openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/own.key"
+key=$(openssl pkey -in "$RUNNER_TEMP/own.key" -pubout | sed -n 2p)
+release() {
+  mkdir "$web/v$1"
+  cp "$2" "$web/v$1/"
+  (
+    cd "$web/v$1"
+    file=$(echo ./*.deb)
+    file=${file#./}
+    sha256sum "$file" >"$file.sha256"
+    openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/own.key" -in "$file.sha256" -out "$file.sig"
+  )
+  sed -e "s|^url=.*|url=file://$web/v\$version|" -e "s|^MCow.*|$key|" "$3" >"$web/install-$1.sh"
+  test "$(diff "$3" "$web/install-$1.sh" | grep -c '^>')" = 2
+}
+release 0.0.0 "$RUNNER_TEMP/busy-peasy-server_0.0.0_amd64.deb" "$RUNNER_TEMP/busy-peasy-install.sh"
+release "$version" "$new" dist/busy-peasy-install.sh
+cp scripts/server/fake-google.mjs "$web/"
+chmod -R a+rX "$web"
+
+# Each call is a new login session of that user.
+as() {
+  sudo systemd-run --quiet --wait --pipe --collect -p PAMName=login -p User="$1" -- bash -lc "$2"
+}
+own() { as bp-own "$1"; }
+refused() {
+  local text=$1
+  shift
+  if "$@" >"$RUNNER_TEMP/refused" 2>&1; then return 1; fi
+  grep -qF "$text" "$RUNNER_TEMP/refused" || { cat "$RUNNER_TEMP/refused"; return 1; }
+}
+pid() { pgrep -u "$1" -f 'busy-peasy/program/server.mjs' || true; }
+installed='~/.local/bin/busy-peasy'
+data='~/.local/share/busy-peasy'
+
+sudo useradd -m -s /bin/bash bp-own
+sudo useradd -m -s /bin/bash bp-other
+# Only the folder of the install may protect the files, not the home folder.
+sudo chmod 755 /home/bp-own
+own 'id; ! sudo -n -l; mkdir -p ~/.local/share'
+own "umask 077; mkdir -p $data/data $data/key ~/.config/systemd/user/busy-peasy.service.d
+echo '{}' >$data/data/fake
+printf mock-client-secret >$data/key/google-client-secret
+cat >~/.config/systemd/user/busy-peasy.service.d/test.conf <<'UNIT'
+[Service]
+UnsetEnvironment=
+Environment=GOOGLE_CLIENT_ID=test.apps.googleusercontent.com
+ExecStart=
+ExecStart=%h/.local/share/busy-peasy/program/bin/node --import $web/fake-google.mjs %h/.local/share/busy-peasy/program/server.mjs
+UNIT"
+
+refused 'without sudo' sudo sh "$web/install-$version.sh"
+own "sh $web/install-0.0.0.sh" | tee "$RUNNER_TEMP/out"
+grep -qx 'Busy Peasy 0.0.0 is installed for bp-own. It runs now and after you log out.' "$RUNNER_TEMP/out"
+test "$(loginctl show-user bp-own -p Linger --value)" = yes
+
+# The address of the last page, as Google would send it.
+address() {
+  node -e '
+    const args = new URL(process.argv[1]).searchParams
+    const get = (name) => args.get(name)
+    const code = JSON.stringify({ sub: "one", email: get("login_hint"), redirect: get("redirect_uri"),
+      nonce: get("nonce"), challenge: get("code_challenge"), scopes: get("scope") })
+    console.log(get("redirect_uri") + "?" + new URLSearchParams({ state: get("state"), code }))' "$1"
+}
+login() {
+  own "$installed login one@example.com </dev/null" >"$RUNNER_TEMP/out"
+  grep -qF "$installed login one@example.com '<address>'" "$RUNNER_TEMP/out"
+  address "$(grep '^https://accounts\.google\.com/' "$RUNNER_TEMP/out")"
+}
+range="{\"start\":\"$(date -u +%F)T00:00Z\",\"end\":\"$(date -u -d tomorrow +%F)T00:00Z\"}"
+reads() {
+  own "$installed listEvents '$range'" | jq -e 'type == "array" and any(.[]; .title == "marker-meeting")' >/dev/null
+}
+own "$installed login one@example.com -" <<<"$(login)" | grep -qx 'Connected one@example.com. Calendar synced.'
+reads
+echo 'PASS install without sudo, login with an email, read at once without an approval'
+
+# The end of the input ends the calls that still run.
+(cat; sleep 2) <<'MCP' | own "$installed mcp" >"$RUNNER_TEMP/out"
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Test"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"listAccounts"}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"startSignIn","arguments":{"provider":"google"}}}
+MCP
+answer() { jq -e "select(.id == $1) | .result | $2" "$RUNNER_TEMP/out" >/dev/null; }
+answer 1 '.instructions | contains("~/.local/bin/busy-peasy login") and contains("Nothing here needs admin rights")'
+answer 2 '[.tools[].name] | contains(["listEvents"]) and (contains(["startSignIn"]) | not)'
+answer 3 '.content[0].text | contains("one@example.com")'
+answer 4 '.isError and (.content[0].text | contains("busy-peasy login"))'
+# The shell of an agent can have nothing but HOME.
+sudo -u bp-own env -i HOME=/home/bp-own /home/bp-own/.local/bin/busy-peasy listAccounts | grep -q one@example.com
+# No port is open. The private page is only in the shared install.
+if sudo ss -Hltnp | grep "pid=$(pid bp-own),"; then exit 1; fi
+echo 'PASS MCP, an empty shell and no open port'
+
+for path in data data/calendar.db key key/data-key program; do
+  sudo test -e "/home/bp-own/.local/share/busy-peasy/$path"
+  if as bp-other "ls /home/bp-own/.local/share/busy-peasy/$path"; then exit 1; fi
+done
+run=/run/user/$(id -u bp-own)/busy-peasy
+sudo test -S "$run/agent.sock"
+if as bp-other "cat $run/agent-api.json"; then exit 1; fi
+for socket in agent login; do
+  if as bp-other "curl -sS --unix-socket $run/$socket.sock http://localhost/v1/help"; then exit 1; fi
+done
+sudo find /home/bp-own/.local/share/busy-peasy "$run" -maxdepth 2 \( -name '*.db*' -o -name data-key -o -type d \) \
+  ! -path '*/program*' -printf '%m %P\n' | sort | tee "$RUNNER_TEMP/out"
+if grep -vE '^(600|700) ' "$RUNNER_TEMP/out"; then exit 1; fi
+echo 'PASS a second user cannot read the files, the key or the sockets'
+
+old=$(pid bp-own)
+sleep 12
+test "$(pid bp-own)" = "$old"
+sudo systemctl restart "user@$(id -u bp-own).service"
+sleep 3
+test "$(pid bp-own)" != "$old"
+reads
+echo 'PASS runs after logout and starts with the system'
+
+# A changed package and a second install at the same time change nothing.
+cp -r "$web/v$version" "$web/good"
+echo >>"$web/v$version/$(basename "$new")"
+refused 'The signature of the package is wrong' own "sh $web/install-$version.sh"
+rm -r "$web/v$version"
+mv "$web/good" "$web/v$version"
+refused 'Another install' own "flock $data/install.lock sh $web/install-$version.sh"
+test "$(own "cat $data/program/version")" = 0.0.0
+test "$(own "ls -d $data/program.* | wc -l")" = 1
+# An update ends an open login. The command says so and nothing is half saved.
+last=$(login)
+own "sh $web/install-$version.sh"
+refused 'No sign-in is open' own "$installed login one@example.com '$last'"
+test "$(own "cat $data/program/version")" = "$version"
+test "$(own "ls -d $data/program.* | wc -l")" = 1
+reads
+refused 'It is newer than 0.0.0. Nothing changed.' own "sh $web/install-0.0.0.sh"
+echo 'PASS update, wrong signature, two installs, older version'
+
+own "$installed uninstall" | tee "$RUNNER_TEMP/out"
+grep -qF /home/bp-own/.local/share/busy-peasy "$RUNNER_TEMP/out"
+test -z "$(pid bp-own)"
+own "test ! -e $installed && test ! -e $data/program && test ! -e ~/.config/systemd/user/busy-peasy.service"
+own "test -s $data/data/calendar.db && test -s $data/key/data-key"
+own "sh $web/install-$version.sh"
+reads
+own "$installed disconnect ONE@example.com" | grep -q '^Disconnected one@example.com'
+own "$installed listAccounts" | jq -e '.result == [] and .warnings[0].code == "no-accounts"' >/dev/null
+refused 'one@example.com is not connected' own "$installed disconnect one@example.com"
+echo 'PASS uninstall keeps the data, install uses it again, disconnect'
+
+# A server that forbids services after logout.
+echo 'polkit.addRule(function (action) {
+  if (action.id == "org.freedesktop.login1.set-self-linger") return polkit.Result.NO
+})' | sudo tee /etc/polkit-1/rules.d/00-bp-test.rules >/dev/null
+sudo systemctl restart polkit
+refused 'sudo loginctl enable-linger bp-other' as bp-other "sh $web/install-$version.sh"
+as bp-other 'test ! -e ~/.local/share/busy-peasy'
+sudo rm /etc/polkit-1/rules.d/00-bp-test.rules
+sudo loginctl enable-linger bp-other
+as bp-other "sh $web/install-$version.sh"
+as bp-other "$installed listAccounts" | grep -q no-accounts
+test -n "$(pid bp-own)"
+echo 'PASS a server without linger names the next step, and two users have their own install'
+
+# The shared install next to it. A user without its rights gets the way to an own install.
+sudo dpkg -i "$new"
+sudo install -d -m 750 /run/busy-peasy
+sudo touch /run/busy-peasy/login.sock
+hint=docs/linux-server.md#install-for-yourself
+refused "$hint" own '/usr/bin/busy-peasy login one@example.com </dev/null'
+refused "$hint" own '/usr/bin/busy-peasy listAccounts'
+own "$installed listAccounts" | grep -q no-accounts
+sudo rm -r /run/busy-peasy
+sudo dpkg -r busy-peasy-server
+echo 'PASS shared install next to an own install'

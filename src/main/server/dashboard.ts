@@ -11,6 +11,20 @@ export function forbidden(): never {
   throw new Failure(403, 'forbidden')
 }
 
+export function removeAccount(
+  store: Store,
+  google: Google,
+  signs: SignIns,
+  id: number,
+  how: string
+): void {
+  const email = getAccount(store.db, id)?.email
+  store.remove(id)
+  log(`Account #${id} ${email}: removed ${how}`)
+  google.invalidate(id, 'removed')
+  signs.removed(id)
+}
+
 export class Dashboard {
   private pairFile: string
   private pairing?: {
@@ -110,12 +124,7 @@ export class Dashboard {
       )
         throw new Failure(409, 'calendar_changed')
     } else if (path === '/accounts/remove') {
-      const account = id(body.id)
-      const email = getAccount(this.store.db, account)?.email
-      this.store.remove(account)
-      log(`Account #${account} ${email}: removed on the private page`)
-      this.google.invalidate(account, 'removed')
-      this.signs.removed(account)
+      removeAccount(this.store, this.google, this.signs, id(body.id), 'on the private page')
     } else {
       let line = ''
       this.store.change((next) => {

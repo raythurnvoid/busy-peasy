@@ -17,7 +17,7 @@ import { getSettings } from '../db/settings'
 import { cause, log } from '../log'
 import type { Google } from './google'
 import { id, type Body, type SignIns } from './sign-in'
-import { Failure, hash, randomToken, requireValid, type Client, type Store } from './store'
+import { command, Failure, hash, own, randomToken, requireValid, type Client, type Store } from './store'
 
 const time = { type: ['string', 'number'], about: 'Epoch ms or ISO time. Include the UTC offset.' }
 const eventId = { type: 'integer', about: 'Event ID.' }
@@ -60,6 +60,9 @@ const methods = {
   }),
   cancelSignIn: method('Cancel your waiting request or an unfinished remote login.', { requestId })
 }
+// They need the private page or SSH as an administrator.
+const pageOnly = ['startSignIn', 'addAccount', 'getSignIn', 'cancelSignIn']
+const offered = Object.entries(methods).filter(([name]) => !own || !pageOnly.includes(name))
 const writes = ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'setCalendarVisible']
 const desktop = [
   'getState',
@@ -167,6 +170,8 @@ export function agentApi(
     const token = req.headers.authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
     if (!token) throw new Failure(401, 'unauthorized')
     const check = (): Client => {
+      if (own && token === registration)
+        return { id: 'own', name: 'this user', program, digest: '', level: 'read' }
       const client = store.policy.clients.find((c) => c.digest === hash(token!))
       if (!client) throw new Failure(401, 'unauthorized')
       if (program !== client.program) throw new Failure(403, 'forbidden')
@@ -184,11 +189,11 @@ export function agentApi(
       if (client.level !== (program ? 'calendar' : 'read')) throw new Failure(403, 'denied')
       return client
     }
-    const client = token === registration ? null : check()
+    const client = token === registration && !own ? null : check()
     if (!program && name === 'help' && req.method === 'GET')
       return {
         result: {
-          methods,
+          methods: Object.fromEntries(offered),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           about:
             'Read only. Warnings mean the cached schedule may be incomplete. Never confirm free time with a warning.'
@@ -202,6 +207,8 @@ export function agentApi(
     if (!post || (program && name !== 'listEvents') || writes.includes(name) || name === 'register')
       throw new Failure(403, 'forbidden')
     if (desktop.includes(name)) throw new Failure(400, 'no_window', 'This service has no window.')
+    if (own && pageOnly.includes(name))
+      throw new Failure(400, 'use_login', `Run this on the server: ${command} login name@gmail.com`)
     if (name === 'findFreeSlots' || name === 'getFreeBusy')
       throw new Failure(409, 'availability_unknown')
     let result: unknown

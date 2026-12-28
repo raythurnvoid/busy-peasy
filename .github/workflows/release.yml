@@ -107,10 +107,14 @@ jobs:
       - run: pnpm package:server
       - name: Install, check access, restart and upgrade on a disposable runner
         run: bash scripts/server/check-install.sh
+      - name: Install for one user without administrator rights
+        run: bash scripts/server/check-own-install.sh
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: dist/busy-peasy-server_*_amd64.deb
+          path: |
+            dist/busy-peasy-server_*_amd64.deb
+            dist/busy-peasy-install.sh
           if-no-files-found: error
 
   publish-linux:
@@ -124,7 +128,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: linux
-      - name: Sign and attach the server package
+      - name: Sign and attach the server package and the install script
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -135,6 +139,9 @@ jobs:
           file=$(echo busy-peasy-server_*_amd64.deb)
           version=$(dpkg-deb -f "$file" Version)
           sha256sum "$file" > "$file.sha256"
+          script=busy-peasy-install.sh
+          grep -qx "version=$version" "$script"
           printf '%s\n' "$SIGNING_KEY" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$file.sha256" -out "$file.sig"
+          printf '%s\n' "$SIGNING_KEY" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$script" -out "$script.sig"
           unset SIGNING_KEY
-          gh release upload "v$version" "$file" "$file.sha256" "$file.sig"
+          gh release upload "v$version" "$file" "$file.sha256" "$file.sig" "$script" "$script.sig"

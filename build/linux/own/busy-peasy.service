@@ -1,0 +1,23 @@
+[Unit]
+Description=Busy Peasy Google calendars of this user
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Environment=BUSY_PEASY_OWN=1
+Environment=STATE_DIRECTORY=%h/.local/share/busy-peasy/data
+Environment=CREDENTIALS_DIRECTORY=%h/.local/share/busy-peasy/key
+UnsetEnvironment=GOOGLE_CLIENT_ID NODE_OPTIONS
+RuntimeDirectory=busy-peasy
+RuntimeDirectoryMode=0700
+ExecStart=%h/.local/share/busy-peasy/program/bin/node %h/.local/share/busy-peasy/program/server.mjs
+UMask=0077
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+TimeoutStopSec=30
+LimitCORE=0
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

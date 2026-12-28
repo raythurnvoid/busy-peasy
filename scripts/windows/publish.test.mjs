@@ -147,7 +147,8 @@ test('requires a complete Linux upload after success and keeps its digests until
     assets: []
   }
   const deb = 'busy-peasy-server_1.2.3_amd64.deb'
-  const assets = [deb, deb + '.sig', deb + '.sha256'].map((name) => ({
+  const script = 'busy-peasy-install.sh'
+  const assets = [deb, deb + '.sig', deb + '.sha256', script, script + '.sig'].map((name) => ({
     name,
     digest: 'sha256:' + 'b'.repeat(64)
   }))

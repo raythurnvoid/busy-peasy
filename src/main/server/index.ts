@@ -21,7 +21,7 @@ import { Dashboard, forbidden } from './dashboard'
 import { Google } from './google'
 import { Links, type LoginSettings } from './links'
 import { SignIns, type Body } from './sign-in'
-import { Failure, randomToken, Store } from './store'
+import { Failure, own, randomToken, Store } from './store'
 import { terminal } from './terminal'
 
 declare const SERVER_VERSION: string
@@ -134,8 +134,9 @@ async function start(): Promise<void> {
   if (process.platform !== 'linux' || !process.getuid!()) throw new Error()
   process.umask(0o077)
   const state = directory('STATE_DIRECTORY', 0o700)
-  const runtime = directory('RUNTIME_DIRECTORY', 0o750)
-  new Intl.DateTimeFormat('en', { timeZone: setting('TZ') })
+  const runtime = directory('RUNTIME_DIRECTORY', own ? 0o700 : 0o750)
+  // Without TZ an own install uses the time zone of the system.
+  if (!own || process.env.TZ) new Intl.DateTimeFormat('en', { timeZone: setting('TZ') })
   const credentials = setting('CREDENTIALS_DIRECTORY')
   const login: LoginSettings | undefined = existsSync(join(credentials, 'login'))
     ? JSON.parse(credential('login').toString())
@@ -175,7 +176,7 @@ async function start(): Promise<void> {
     ])
   )
   // systemd owns the protected loopback port even while the service restarts.
-  const page = await serve(null, 0, async (req) => {
+  const page = own ? undefined : await serve(null, 0, async (req) => {
     if (
       req.socket.remoteAddress !== '127.0.0.1' ||
       Object.keys(req.headers).some((h) => h.startsWith('x-forwarded-') || h === 'forwarded') ||
@@ -189,9 +190,12 @@ async function start(): Promise<void> {
     }
     return dashboard.handle(path, req.method!, one(req, 'x-busy-peasy-dashboard'), await body(req))
   })
-  const address = page.address()
-  if (!address || typeof address === 'string' || address.address !== '127.0.0.1') throw new Error()
-  config.origin = 'http://127.0.0.1:' + address.port
+  if (page) {
+    const address = page.address()
+    if (!address || typeof address === 'string' || address.address !== '127.0.0.1')
+      throw new Error()
+    config.origin = 'http://127.0.0.1:' + address.port
+  }
   const api = agentApi(store, google, signs, token, config.origin)
   const agent = await serve(join(runtime, 'agent.sock'), 0o660, async (req) => {
     if (one(req, 'origin') !== undefined) forbidden()

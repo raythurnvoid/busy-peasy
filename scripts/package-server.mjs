@@ -58,6 +58,13 @@ try {
   )
   const root = 'opt/busy-peasy/'
   put(root + 'login.mjs', readFileSync(join(assets, 'login.mjs'), 'utf8').replaceAll('\r\n', '\n'), 0o755)
+  // The install for one user, without administrator rights, takes its program from this package.
+  const own = (name) => readFileSync(join(assets, 'own', name), 'utf8').replaceAll('\r\n', '\n')
+  const install = own('install.sh').replace('@VERSION@', version)
+  put(root + 'own/busy-peasy', own('busy-peasy'), 0o755)
+  put(root + 'own/busy-peasy.service', own('busy-peasy.service'))
+  put(root + 'own/install.sh', install)
+  writeFileSync(join(output, 'busy-peasy-install.sh'), install)
   put(root + 'native.conf', readFileSync(join(assets, 'native.conf')))
   put(root + 'private.conf', readFileSync(join(assets, 'private.conf')))
   for (const file of [
