@@ -185,14 +185,14 @@ describe('syncGoogleAccount', () => {
   })
 })
 
-// Three calendars, read in this order: me, holidays, team. The holidays fail.
+// Three calendars, read in the order of their IDs: holidays, job, me. The holidays fail. Job has no labels to read.
 describe('syncGoogleAccount with a calendar that fails', () => {
-  const TEAM = 'calendars/team/events'
+  const JOB = 'calendars/job/events'
   const list = {
     items: [
       ...calendarList.items,
       { id: 'holidays', summary: 'Holidays' },
-      { id: 'team', summary: 'Team' }
+      { id: 'job', summary: 'Job' }
     ]
   }
   const error = (status: number, reason: string): Response =>
@@ -215,7 +215,7 @@ describe('syncGoogleAccount with a calendar that fails', () => {
     const lines = watchLog()
     failWith(fail)
     await expect(syncGoogleAccount(deps(), account)).rejects.toThrow(message)
-    expect(titles()).toContain(TEAM)
+    expect(titles()).toContain(JOB)
     expect(lines()).toEqual([`Calendar #2: not read: ${message}. The other calendars go on`])
   })
 
@@ -227,7 +227,7 @@ describe('syncGoogleAccount with a calendar that fails', () => {
     const lines = watchLog()
     failWith(fail)
     await expect(syncGoogleAccount(deps(), account)).rejects.toThrow(message)
-    expect(calls).not.toContain(TEAM)
+    expect(calls).not.toContain(JOB)
     expect(lines()).toEqual([`Calendar #2: not read: ${message}. The sync of its account stops here`])
   })
 
@@ -238,17 +238,19 @@ describe('syncGoogleAccount with a calendar that fails', () => {
       return error(404, 'notFound')
     })
     await expect(syncGoogleAccount({ ...deps(), signal: stop.signal }, account)).rejects.toThrow()
-    expect(calls).not.toContain(TEAM)
+    expect(calls).not.toContain(JOB)
   })
 
   it('ends at once when the sign-in cannot be renewed', async () => {
     failWith(() => error(404, 'notFound'))
+    let renewals = 0
     const getAccessToken = async (): Promise<string> => {
-      if (calls.includes('calendars/holidays/events')) throw new Error('needs-sign-in')
-      return 'token'
+      if (!calls.includes('calendars/holidays/events')) return 'token'
+      renewals++
+      throw new Error('needs-sign-in')
     }
     await expect(syncGoogleAccount({ ...deps(), getAccessToken }, account)).rejects.toThrow('needs-sign-in')
-    expect(calls).not.toContain(TEAM)
+    expect(renewals).toBe(1)
   })
 })
 
