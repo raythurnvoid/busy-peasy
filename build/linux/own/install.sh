@@ -130,8 +130,11 @@ KEY
       'Use a Linux user with a home folder that allows programs.'
 
   mkdir -p "$base/data" "$base/key" "$HOME/.local/bin" "$(dirname "$unit")"
+  # Some servers give new files their own access rules (a default ACL). They win over umask.
+  chmod 700 "$base/data" "$base/key"
   if [ ! -s "$base/key/data-key" ]; then
     head -c 32 /dev/urandom >"$base/key/new"
+    chmod 600 "$base/key/new"
     mv "$base/key/new" "$base/key/data-key"
   fi
   ln -s "$(basename "$new")" "$new/link"

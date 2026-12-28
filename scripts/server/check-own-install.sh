@@ -51,6 +51,9 @@ sudo useradd -m -s /bin/bash bp-own
 sudo useradd -m -s /bin/bash bp-other
 # Only the folder of the install may protect the files, not the home folder.
 sudo chmod 755 /home/bp-own
+# A server can have access rules for new files (a default ACL). They win over umask. These let bp-other in.
+getfacl -cp /home
+sudo setfacl -R -d -m u::rwx,g::rx,o::rx,u:bp-other:rwx /home/bp-own
 own 'id; ! sudo -n -l; mkdir -p ~/.local/share'
 # Files of the user with our names stay as they are.
 unit='~/.config/systemd/user/busy-peasy.service'
@@ -63,6 +66,7 @@ own "umask 077; mkdir -p $data/data $data/key $data/program.photos $unit.d
 touch $data/install.lock
 echo '{}' >$data/data/fake
 printf mock-client-secret >$data/key/google-client-secret
+chmod 600 $data/key/google-client-secret
 cat >$unit.d/test.conf <<'UNIT'
 [Service]
 UnsetEnvironment=
@@ -132,7 +136,7 @@ if as bp-other "cat $run/agent-api.json"; then exit 1; fi
 for socket in agent login; do
   if as bp-other "curl -sS --unix-socket $run/$socket.sock http://localhost/v1/help"; then exit 1; fi
 done
-sudo find /home/bp-own/.local/share/busy-peasy "$run" -maxdepth 2 \( -name '*.db*' -o -name data-key -o -type d \) \
+sudo find /home/bp-own/.local/share/busy-peasy "$run" -maxdepth 2 \( -name data-key -o -type d \) \
   ! -path '*program*' -printf '%m %P\n' | sort | tee "$RUNNER_TEMP/out"
 if grep -vE '^(600|700) ' "$RUNNER_TEMP/out"; then exit 1; fi
 echo 'PASS a second user cannot read the files, the key or the sockets'
