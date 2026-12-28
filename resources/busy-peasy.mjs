@@ -412,7 +412,7 @@ function notRunning() {
   if (own)
     return new Error(
       'Busy Peasy is not running. Start it: XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart busy-peasy\n' +
-        'If it stops again, see the reason: journalctl --user -u busy-peasy -n 20'
+        'If that fails, run the install command again. If it stops again, see the reason: journalctl --user -u busy-peasy -n 20'
     )
   if (server && isRefused())
     return new Error('This Linux user may not read the shared calendars of this server. Ask its administrator.\n' + ownHint)
@@ -557,7 +557,7 @@ async function withSudo(email, address, terminal) {
   } catch (cause) {
     throw new Error('This needs administrator rights. Run it as root.\n' + ownHint, { cause })
   }
-  if (/is not allowed to|not in the sudoers|incorrect password/m.test(stderr)) console.error(ownHint)
+  if (/is not allowed to|not in the sudoers|incorrect password|afraid I can't do that|incorrect authentication/.test(stderr)) console.error(ownHint)
   else if (/^sudo: a (password|terminal) is|authentication is required/m.test(stderr))
     console.error(
       'This needs administrator rights, and sudo wants a password. Ask the user to run this command in their own terminal on this server:\n' +
@@ -583,7 +583,8 @@ async function emailLogin(email, address, disconnect) {
     throw new Error(
       'Busy Peasy is not running on this server.\n' +
         'New install? Finish setup first: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#first-setup-only\n' +
-        'Already set up? Run: sudo systemctl start busy-peasy',
+        'Already set up? Run: sudo systemctl start busy-peasy\n' +
+        ownHint,
       { cause: e }
     )
   }
@@ -704,7 +705,8 @@ async function cli() {
   const [command, json] = process.argv.slice(2).filter((a) => a !== '--dev' && !a.startsWith('--agent='))
   if (command === 'mcp') return mcp()
   if (command === 'login') return login()
-  if (own && command === 'disconnect') {
+  if (server && command === 'disconnect') {
+    if (!own) throw new Error('An administrator removes an account on the private page of this server.')
     if (!json?.includes('@')) throw new Error(`Use: ${program} disconnect name@gmail.com`)
     return emailLogin(json, undefined, true)
   }
@@ -719,7 +721,7 @@ async function cli() {
           '  Use busy-peasy login name@gmail.com - to read the address from standard input.\n' +
           (own
             ? 'busy-peasy disconnect name@gmail.com  Remove a Google account and its calendars from this computer.\n' +
-              'busy-peasy uninstall  Remove Busy Peasy. The calendars and sign-ins stay until you delete them.\n'
+              'busy-peasy uninstall  Remove Busy Peasy. The calendars and logins stay until you delete them.\n'
             : '  Login needs admin rights. Reading calendars needs a separate approval.\n') +
           '  Guide: ' +
           guide +

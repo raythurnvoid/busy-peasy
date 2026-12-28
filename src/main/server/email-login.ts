@@ -73,7 +73,7 @@ export async function emailLogin(
       requireValid(own)
       if (!accountId) return fail(email + ' is not connected.')
       removeAccount(store, google, signs, accountId, 'with busy-peasy disconnect')
-      return say(`Disconnected ${email}. Its calendars and sign-in are deleted here.\n`, { code: 0 })
+      return say(`Disconnected ${email}. Its calendars and login are deleted here.\n`, { code: 0 })
     }
     const last = signs.emails.get(email)
     if (request.address !== undefined) {

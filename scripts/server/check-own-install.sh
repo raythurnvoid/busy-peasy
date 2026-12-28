@@ -136,6 +136,9 @@ echo 'PASS runs after logout and starts with the system'
 cp -r "$web/v$version" "$web/good"
 echo >>"$web/v$version/$(basename "$new")"
 refused 'The signature of the package is wrong' own "sh $web/install-$version.sh"
+# The checksum fits the changed package again. Only the signature does not.
+(cd "$web/v$version" && sha256sum "$(basename "$new")" >"$(basename "$new").sha256")
+refused 'The signature of the package is wrong' own "sh $web/install-$version.sh"
 rm -r "$web/v$version"
 mv "$web/good" "$web/v$version"
 refused 'Another install' own "flock $data/install.lock sh $web/install-$version.sh"

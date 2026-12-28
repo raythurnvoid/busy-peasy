@@ -8,6 +8,8 @@ umask 077
 version=@VERSION@
 url="https://github.com/raythurnvoid/busy-peasy/releases/download/v$version"
 guide=https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md
+# systemd takes the home folder from the user, not from HOME.
+HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
 base="$HOME/.local/share/busy-peasy"
 command="$HOME/.local/bin/busy-peasy"
 unit="$HOME/.config/systemd/user/busy-peasy.service"
@@ -56,6 +58,8 @@ check_tools() {
   for tool in openssl dpkg-deb flock; do
     command -v "$tool" >/dev/null || stop "The program $tool is missing. Ask an administrator to install it."
   done
+  openssl version | grep -q '^OpenSSL [3-9]' ||
+    stop "Busy Peasy needs OpenSSL 3. This server has $(openssl version)." 'Ask an administrator to update it.'
 }
 
 lock() {
@@ -71,8 +75,8 @@ install_program() {
   mkdir -p "$base"
   chmod 700 "$base"
   # Two machines with the same home would open the same database.
-  case $(stat -f -c %T "$base") in
-    nfs* | cifs | smb* | afs | ceph)
+  case $(df --output=fstype "$base" | tail -n 1) in
+    nfs* | cifs | smb* | afs | ceph | lustre | gpfs | fuse.sshfs | fuse.glusterfs | fuse.ceph*)
       stop "The home folder of $name is on a network disk. Busy Peasy needs a local disk for its database." \
         'Use a Linux user with a home folder on this server.'
       ;;
@@ -84,7 +88,7 @@ install_program() {
       stop "Busy Peasy $current is installed. It is newer than $version. Nothing changed."
   fi
   if [ -e "$base/data/calendar.db" ] && [ ! -s "$base/key/data-key" ]; then
-    stop "The key $base/key/data-key is missing. Without it the saved sign-ins cannot be read. Nothing changed." \
+    stop "The key $base/key/data-key is missing. Without it the saved logins cannot be read. Nothing changed." \
       "Put the key back, or start again without the old data: rm -r $base"
   fi
 
@@ -161,7 +165,7 @@ uninstall() {
   fi
   [ "$(readlink "$command")" != "$base/program/own/busy-peasy" ] || rm "$command"
   rm -rf "$base"/program "$base"/program.*
-  echo "Busy Peasy is removed for $name. The calendars, the sign-ins and their key are still in $base"
+  echo "Busy Peasy is removed for $name. The calendars, the logins and their key are still in $base"
   echo 'The install command uses them again.'
   echo "To delete them too: rm -r $base"
   echo "Services of $name can still run after logout. To turn that off: loginctl disable-linger"

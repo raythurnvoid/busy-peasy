@@ -1151,7 +1151,8 @@ async function emailLogins() {
     [one],
     'Busy Peasy is not running on this server.\n' +
       'New install? Finish setup first: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#first-setup-only\n' +
-      'Already set up? Run: sudo systemctl start busy-peasy\n',
+      'Already set up? Run: sudo systemctl start busy-peasy\n' +
+      'Without administrator rights you can install Busy Peasy only for yourself: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#install-for-yourself\n',
     'setup on a new server'
   )
   env.STATE_DIRECTORY = saved
