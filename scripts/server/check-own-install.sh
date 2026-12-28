@@ -89,8 +89,9 @@ own "$installed login one@example.com -" <<<"$(login)" | grep -qx 'Connected one
 reads
 echo 'PASS install without sudo, login with an email, read at once without an approval'
 
-# The end of the input ends the calls that still run.
-(cat; sleep 2) <<'MCP' | own "$installed mcp" >"$RUNNER_TEMP/out"
+# The end of the input ends the calls that still run, so wait for the four answers.
+: >"$RUNNER_TEMP/out"
+(cat; for i in {1..100}; do test "$(wc -l <"$RUNNER_TEMP/out")" -lt 4 || break; sleep .2; done) <<'MCP' | own "$installed mcp" >"$RUNNER_TEMP/out"
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Test"}}}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"listAccounts"}}
@@ -126,7 +127,7 @@ old=$(pid bp-own)
 sleep 12
 test "$(pid bp-own)" = "$old"
 sudo systemctl restart "user@$(id -u bp-own).service"
-sleep 3
+for i in {1..100}; do if sudo test -f "$run/agent-api.json"; then break; fi; sleep .2; done
 test "$(pid bp-own)" != "$old"
 reads
 echo 'PASS runs after logout and starts with the system'
