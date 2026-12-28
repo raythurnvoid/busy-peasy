@@ -164,7 +164,7 @@ export function checkDraft(draft, version, sha, hashes, signedLinux = false) {
   assert.equal(draft.isPrerelease, false)
   assert.equal(draft.tagName, 'v' + version)
   assert.equal(draft.targetCommitish, sha)
-  const linux = `busy-peasy-server_${version}_amd64.deb`
+  const linux = `busy-peasy-${version}-linux-x64.tar.gz`
   const files = draft.assets.map((asset) => asset.name)
   const expected = Object.keys(hashes)
   const script = 'busy-peasy-install.sh'

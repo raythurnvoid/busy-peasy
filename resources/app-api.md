@@ -1,10 +1,12 @@
 # Busy Peasy App API
 
-Linux server users should first read the [socket and approval instructions](../docs/linux-server.md).
-Use the program routes over the private socket with a program token. Treat `result.incomplete: true`
-as an incomplete calendar. The desktop file paths and prompts below apply to Windows.
-If a Linux user [installed Busy Peasy for themselves](../docs/linux-server.md#install-for-yourself), there is no question
-and no registration. Skip step 3 and use the `token` from the file in step 4. Read the file again before each call.
+On a Linux server the routes, tokens and answers are the same. The file is
+`/run/user/<user ID>/busy-peasy/agent-api.json`. It has no `url`: send the requests to the Unix socket `agent.sock` in the
+same folder, with `Host: localhost`. The user answers with `~/.local/bin/busy-peasy allow` in a terminal, not in a window.
+So show the `error` text of `waiting` and `denied`. It has the command. A limit there: 3 apps and agents can wait, and 20 can
+be saved. Treat `result.incomplete: true` as an incomplete calendar.
+[The Linux guide](../docs/linux-server.md#read-it-from-a-script) has an example with curl.
+The file paths and prompts below apply to Windows.
 
 For apps and scripts that read the calendar. AI agents use the MCP server or the CLI (`busy-peasy.mjs`) instead. The App
 API needs Busy Peasy 0.5.0 or newer.

@@ -19,7 +19,6 @@ import { log } from '../log'
 import type { OutlookToken } from '../providers/outlook/client'
 import { OUTLOOK_HOSTS } from '../providers/outlook/hosts'
 import { parseOutlookToken } from '../providers/outlook/token'
-import { own } from './store'
 
 // Outlook needs a real browser. This is Google's Chrome without a window, made for servers.
 const VERSION = '159.0.8154.112'
@@ -184,7 +183,7 @@ export async function openBrowser(options: {
       '--no-first-run',
       '--lang=en-US',
       // Ubuntu gives a browser its sandbox only with a permission that an administrator installs.
-      ...(own ? ['--no-sandbox'] : []),
+      '--no-sandbox',
       'about:blank'
     ],
     {
@@ -267,7 +266,7 @@ export async function openBrowser(options: {
       const to = URL.parse(params.request.url)
       if (frameId !== mainFrame || (to?.protocol === 'https:' && OUTLOOK_HOSTS.has(to.hostname)))
         return quietly('Fetch.continueRequest', { requestId }, sessionId)
-      log('Browser: a link to another website was not opened')
+      log('Browser: a link to another website was not opened: ' + (to?.hostname || 'no address'))
       // This reason keeps the page that was open. Others show an error page.
       quietly('Fetch.failRequest', { requestId, errorReason: 'Aborted' }, sessionId)
     } else if (method === 'Page.frameNavigated' && !params.frame.parentId) {

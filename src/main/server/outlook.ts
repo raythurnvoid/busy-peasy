@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Account } from '../../shared/api'
-import { log, type SyncCount } from '../log'
+import { cause, log, type SyncCount } from '../log'
 import type { GoogleDeps } from '../providers/google/client'
 import { OutlookAuthError, type OutlookToken } from '../providers/outlook/client'
 import { syncOutlookAccount } from '../providers/outlook/sync'
@@ -50,6 +50,9 @@ async function renew(
     store.keep(id, 'outlook', email, await browser.cookies())
     log(`Renewal ${email}: ok, ${tokenLasts(token)}`)
     return outlookAccess(token)
+  } catch (error) {
+    log(`Renewal ${email}: failed: ${cause(error)}, at ${browser.host() || 'an empty page'}`)
+    throw error
   } finally {
     await browser.close()
   }

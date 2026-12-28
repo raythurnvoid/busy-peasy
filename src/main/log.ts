@@ -41,7 +41,7 @@ const isPlain = (text: string): boolean =>
   text
     .split(/[ .,:()]+/)
     .every((word) =>
-      /^(?:sign-in|data-key|google-client-secret|[a-z_'’]{0,40}|\d{1,3})$/i.test(word)
+      /^(?:sign-in|data-key|[a-z_'’]{0,40}|\d{1,3})$/i.test(word)
     )
 
 // The kind of error and the first place in our code.

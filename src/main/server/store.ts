@@ -9,11 +9,10 @@ export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('hex')
 }
 
-// An install in the home folder of one user, without administrator rights. It has no private page and no approvals:
-// only this user can open its socket, and this user owns the database and the key anyway.
-export const own = process.env.BUSY_PEASY_OWN === '1'
-// The short name can be missing in the shell of an agent, or start the shared install of the server.
-export const command = own ? '~/.local/bin/busy-peasy' : 'busy-peasy'
+// The short name can be missing in the shell of an agent.
+export const command = '~/.local/bin/busy-peasy'
+export const loginCommand = (provider: Provider, email: string): string =>
+  `${command} login ${provider === 'outlook' ? 'outlook ' : ''}${email}`.trimEnd()
 
 export function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
@@ -24,19 +23,16 @@ const unclear = 'Google did not finish the sign-in. Nothing changed. Start again
 // What a person reads next to the code of a failed sign-in.
 const texts: Record<string, string | undefined> = {
   already_connected:
-    'This Google account is already saved. Nothing changed. To sign in to it again, use reconnect with its number.',
+    'This Google account is already saved. Nothing changed. To sign in to it again, start with its account ID.',
   consent_failed: 'Access was not allowed at Google. Nothing changed. Start again.',
   wrong_permissions:
     'Not every calendar box was ticked at Google. Nothing changed. Start again and tick them all.',
   wrong_account:
     'This is not the Google account you want to reconnect. Nothing changed. Start again and choose that account.',
   account_not_found: 'No saved Google account has this number.',
-  sign_in_busy: 'Another sign-in is still open. Finish it, or stop it and wait 15 seconds.',
-  sync_failed: 'The account is saved, but the first sync failed. The server tries again every two minutes.',
-  sync_pending: 'The account is saved. The first sync is still running.',
+  storage_error: 'Busy Peasy could not save this. Is the disk full? Nothing changed.',
   // busy-peasy login EMAIL
   invalid_email: `This is not an email address. Use: ${command} login name@gmail.com`,
-  google_not_configured: 'This server has no Google client for this command.',
   callback_unavailable: 'The server could not start the sign-in. Try again.',
   browser_unavailable:
     'The browser for the sign-in did not start on this server. The log of Busy Peasy has the reason.',
@@ -92,24 +88,18 @@ export interface Client {
   level: 'pending' | 'off' | 'read' | 'calendar'
 }
 
-export interface Device {
-  id: string
-  digest: string
-  expiresAt: number
-}
+// For the log.
+export const label = ({ program, name, id }: Client): string =>
+  `${program ? 'App' : 'Agent'} ${name} (${id})`
 
 interface Policy {
-  desktopClient?: string
-  access: 'read' | 'off'
   clients: Client[]
-  devices: Device[]
 }
 
 export interface Grant {
   sub: string
   email: string
   refresh: string
-  webClient?: string
 }
 
 export class Store {
@@ -118,31 +108,21 @@ export class Store {
     readonly db: Db,
     private key: Buffer,
     private clientId: string,
-    initialize: boolean,
-    explicitClient: boolean
+    initialize: boolean
   ) {
     if (key.length !== 32) throw new Error('Invalid data key')
     db.exec('PRAGMA synchronous = FULL; PRAGMA secure_delete = ON')
     if (initialize) {
       db.exec(
-        'CREATE TABLE server (id INTEGER PRIMARY KEY, policy BLOB NOT NULL, last_id INTEGER NOT NULL, hosted INTEGER NOT NULL)'
+        'CREATE TABLE server (id INTEGER PRIMARY KEY, policy BLOB NOT NULL, last_id INTEGER NOT NULL)'
       )
-      db.prepare('INSERT INTO server VALUES (1, ?, 0, ?)').run(
-        this.seal('policy', { access: 'read', clients: [], devices: [] }), clientId ? 0 : 1
-      )
+      db.prepare('INSERT INTO server VALUES (1, ?, 0)').run(this.seal('policy', { clients: [] }))
     }
-    // Older databases bind every record to the original Desktop client. Fresh private
-    // installs keep their original binding even if Desktop support is enabled later.
-    const row = db.prepare('SELECT * FROM server WHERE id=1').get()
-    if (row?.hosted) this.clientId = ''
+    // Older versions kept more here. It is ignored.
+    const row = db.prepare('SELECT policy FROM server WHERE id=1').get()
     this.policy = this.open('policy', row!.policy as Uint8Array)
-    // Only explicit Desktop credentials can enroll a hosted-only database.
-    if (row?.hosted && clientId && !this.policy.desktopClient && !explicitClient)
-      throw new Error('Desktop credentials required')
-    if (this.policy.desktopClient && this.policy.desktopClient !== clientId) throw new Error('Wrong Desktop client')
     for (const account of listAccounts(db)) this.secret(account.id, account.provider)
-    // Drop inaccessible events immediately. Remember the gap until Google returns the calendar
-    // or the user confirms it is gone. A later loss must get a new confirmation ID.
+    // Drop inaccessible events immediately. Remember the gap until the calendar is back or its account is removed.
     db.exec(`
       -- SQLite can reuse the largest ID after a deletion. An old agent link must stay invalid.
       CREATE TABLE IF NOT EXISTS event_sequence (id INTEGER PRIMARY KEY, last_id INTEGER NOT NULL);
@@ -186,21 +166,9 @@ export class Store {
         END;
     `)
     this.change((policy) => {
-      // Drop the retired 0.5.19 sign-in setting when rewriting the policy.
-      if ('owner' in policy) delete policy.owner
-      if (row?.hosted && clientId) policy.desktopClient = clientId
+      // As on Windows, an agent that waits at a restart asks again.
       policy.clients = policy.clients.filter((c) => c.level !== 'pending')
-      policy.devices = policy.devices.filter((d) => d.expiresAt > Date.now())
     })
-  }
-
-  // Windows holds this sealed grant. Only the server can renew it with the Web client.
-  windowsGrant(keyHash: string, grant: Grant, open: boolean): Grant {
-    const type = JSON.stringify(['windows', keyHash, grant.webClient, grant.sub, grant.email])
-    const refresh = open
-      ? this.open<string>(type, Buffer.from(grant.refresh, 'base64url'))
-      : this.seal(type, grant.refresh).toString('base64url')
-    return { ...grant, refresh }
   }
 
   private seal(type: string, value: unknown): Buffer {
@@ -237,8 +205,7 @@ export class Store {
         throw new Error('No settings row')
       this.policy = next
     } catch (error) {
-      this.policy.access = 'off'
-      log('Access for all agents and apps: off, the settings could not be saved: ' + cause(error))
+      log('The list of agents could not be saved: ' + cause(error))
       throw new Failure(503, 'storage_error')
     }
   }
@@ -269,8 +236,13 @@ export class Store {
     } else {
       for (const account of listAccounts(this.db)) {
         if (account.provider !== 'google') continue
+        // Google can change the address of an account.
         if (account.email === grant.email || this.grant(account.id).sub === grant.sub)
-          throw new Failure(409, 'already_connected')
+          throw new Failure(
+            409,
+            'already_connected',
+            `This Google account is already saved as ${account.email}. Nothing changed. To save it with the new address, first run: ${command} disconnect ${account.email}`
+          )
       }
     }
   }
@@ -324,9 +296,9 @@ export class Store {
     deleteAccount(this.db, id)
   }
 
-  missing(): { id: number; accountId: number; name: string }[] {
-    return this.db
-      .prepare('SELECT id, account_id AS accountId, name FROM missing_calendars')
-      .all() as { id: number; accountId: number; name: string }[]
+  // Accounts that lost a calendar.
+  missing(): number[] {
+    const rows = this.db.prepare('SELECT DISTINCT account_id FROM missing_calendars').all()
+    return rows.map((row) => Number(row.account_id))
   }
 }

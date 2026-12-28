@@ -8,10 +8,7 @@ const clientId = process.env.MAIN_VITE_GOOGLE_CLIENT_ID || ''
 const clientSecret = process.env.MAIN_VITE_GOOGLE_CLIENT_SECRET || ''
 if (process.env.REQUIRE_DESKTOP_CLIENT && (!clientId || !clientSecret))
   throw new Error('Missing Google Desktop client build inputs')
-const version =
-  process.argv[3] === '--upgrade-fixture'
-    ? '0.0.0'
-    : JSON.parse(readFileSync('package.json', 'utf8')).version
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 await build({
   configFile: false,
   envDir: false,
@@ -30,7 +27,6 @@ await build({
     rolldownOptions: { output: { entryFileNames: 'server.mjs' } }
   }
 })
-for (const name of ['dashboard', 'busy-peasy.mjs'])
-  cpSync('resources/' + name, join(outDir, name), { recursive: true })
+cpSync('resources/busy-peasy.mjs', join(outDir, 'busy-peasy.mjs'))
 writeFileSync(join(outDir, 'version'), version + '\n')
 cpSync('node_modules/jose/LICENSE.md', join(outDir, 'jose-LICENSE.md'))

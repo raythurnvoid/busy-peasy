@@ -43,8 +43,9 @@ const API_FILE = 'agent-api.json'
 const AGENTS_FILE = 'agents.bin'
 const LOG_FILE = 'agent-log.jsonl'
 const MAX_BODY = 1_000_000
-const MAX_AGENTS = 20
-const MAX_PENDING = 3
+// Also the limits of the Linux server (server/api.ts).
+export const MAX_AGENTS = 20
+export const MAX_PENDING = 3
 const ACCESS_ORDER: AgentAccess[] = ['off', 'read', 'full']
 // Methods that send input to the page or change what it shows. No agent may use them while the prompt is open: the
 // prompt is in the page.
@@ -61,7 +62,20 @@ const TOO_OLD =
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 // Names are the same in any case: "claude code" is "Claude Code".
-const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+// Another agent has the same name, apart from " (2)": the question warns.
+export const isTwin = (name: string, others: { name: string }[]): boolean =>
+  others.some((a) => sameName(baseName(a.name), baseName(name)))
+
+// A second agent with the same name gets " (2)". Also for "Claude Code (2)" sent on purpose.
+export function freeName(name: string, agents: { name: string }[]): string {
+  if (!isTwin(name, agents)) return name
+  const base = baseName(name)
+  let k = 2
+  while (agents.some((a) => sameName(a.name, `${base} (${k})`))) k++
+  return `${base} (${k})`
+}
 
 // Letters with their accents, digits, space and . _ ( ) + -. Characters that show nothing go, anything else becomes a
 // space: no quotes, no control characters. '' if nothing is left.
@@ -373,7 +387,7 @@ function methods(o: AgentOptions): Record<string, Method> {
     startSignIn: {
       about: 'Starts one Google sign-in and returns its link. Local also opens the browser on this PC. The user picks the account. Poll getSignIn.',
       params: {
-        via: { type: 'string', about: 'local, private (Tailscale), public or ssh.' },
+        via: { type: 'string', about: 'local or ssh.' },
         provider: { type: 'string', about: 'google for Add.', optional: true },
         accountId: { ...id('Google account to reconnect.'), optional: true }
       },
@@ -651,10 +665,6 @@ export function startAgent(o: AgentOptions): {
       ? 'off'
       : ACCESS_ORDER[Math.min(ACCESS_ORDER.indexOf(access), ACCESS_ORDER.indexOf(agent.level))]
 
-  // Another agent has the same name, apart from " (2)": the prompt warns.
-  const isTwin = (name: string, except?: SavedAgent): boolean =>
-    agents.some((a) => a !== except && sameName(baseName(a.name), baseName(name)))
-
   // The list in memory has changed already, and that protects at once; the file follows. A prompt still open for this
   // agent closes.
   const changed = (id: string): void => {
@@ -692,7 +702,7 @@ export function startAgent(o: AgentOptions): {
     const signal = asking.abort.signal
     void o
       .ask({
-        name: agent.name, twin: isTwin(agent.name, agent), trayAccess: access,
+        name: agent.name, twin: isTwin(agent.name, agents.filter((a) => a !== agent)), trayAccess: access,
         ...(next.level === 'read' && { upgrade: true }),
         ...(agent.program && { program: true })
       }, signal)
@@ -757,14 +767,7 @@ export function startAgent(o: AgentOptions): {
       refused('too many are connected')
       return send(response, 429, { error: `Busy Peasy has ${MAX_AGENTS} agents and apps. The user must remove one first, in the tray menu: Agents and apps.` })
     }
-    // A second agent with the same name gets " (2)", and the prompt warns. Also for "Claude Code (2)" sent on purpose.
-    const twin = isTwin(name)
-    if (twin) {
-      const base = baseName(name)
-      let k = 2
-      while (agents.some((a) => sameName(a.name, `${base} (${k})`))) k++
-      name = `${base} (${k})`
-    }
+    name = freeName(name, agents)
     // Always a new token: register never gives out an existing agent's token.
     const agentToken = randomBytes(32).toString('hex')
     const agent: SavedAgent = {

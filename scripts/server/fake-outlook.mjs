@@ -148,7 +148,7 @@ export async function fakeOutlook(settings) {
   )
   rmSync(folder, { recursive: true })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
-  // check-own-install.sh looks for open ports of the service, and this one is not its own.
+  // check-install.sh looks for open ports of the service, and this one is not its own.
   writeFileSync(join(process.env.STATE_DIRECTORY, 'fake-port'), `${server.address().port}`)
   const { spawn } = childProcess
   childProcess.spawn = (file, args, options) =>

@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Prepare a draft and attach the signed Linux package
+        description: Prepare a draft and attach the signed Linux files
         type: boolean
         default: true
 
@@ -105,15 +105,18 @@ jobs:
           MAIN_VITE_GOOGLE_CLIENT_ID: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_ID }}
           MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_SECRET }}
       - run: pnpm package:server
-      - name: Install, check access, restart and upgrade on a disposable runner
+      - name: Test the packaged program
+        run: |
+          mkdir "$RUNNER_TEMP/program"
+          tar -xzf dist/busy-peasy-*-linux-x64.tar.gz -C "$RUNNER_TEMP/program"
+          pnpm test:server "$RUNNER_TEMP/program"
+      - name: Install, update and uninstall on a disposable runner
         run: bash scripts/server/check-install.sh
-      - name: Install for one user without administrator rights
-        run: bash scripts/server/check-own-install.sh
       - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
-            dist/busy-peasy-server_*_amd64.deb
+            dist/busy-peasy-*-linux-x64.tar.gz
             dist/busy-peasy-install.sh
           if-no-files-found: error
 
@@ -128,7 +131,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: linux
-      - name: Sign and attach the server package and the install script
+      - name: Sign and attach the program and the install script
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -136,8 +139,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SIGNING_KEY"
-          file=$(echo busy-peasy-server_*_amd64.deb)
-          version=$(dpkg-deb -f "$file" Version)
+          file=$(echo busy-peasy-*-linux-x64.tar.gz)
+          version=$(tar -xzOf "$file" version)
           sha256sum "$file" > "$file.sha256"
           script=busy-peasy-install.sh
           grep -qx "version=$version" "$script"

@@ -8,25 +8,25 @@ description: Read and change the user's calendars (Google and Microsoft 365, all
 # Busy Peasy: the user's calendar
 
 If MCP reports a read-only Linux server, use its listed tools for calendar reads. It has no window or event edits.
-Check listEvents for the exact range. With any warning, tell the user why free time is unknown.
+Check listEvents for the exact range. With any warning, tell the user why free time is unknown. If a warning has the
+field `tell`, show that text to the user at once.
+The user allows you once: the first answer has the command `~/.local/bin/busy-peasy allow`. Show it to the user, then
+stop. Never run it yourself. Ask the user to tell you when it is done, then call again.
 To add a Google account there or sign in again:
 
-1. Only when the user asks, run `busy-peasy login name@gmail.com` without a terminal on that server.
-   This prints the link and ends. If the command is `~/.local/bin/busy-peasy`, use that path in each step. The user
-   installed it without admin rights, and nothing needs an approval. Otherwise login needs admin rights, and reading
-   calendars needs separate approval.
+1. Only when the user asks, run `~/.local/bin/busy-peasy login name@gmail.com` without a terminal on that server.
+   This prints the link and ends.
 2. Give the user the link. They log in with any browser. The last page does not load. That is normal.
 3. Request the last address privately. It starts with `http://127.0.0.1`. Use a private input when available.
    Never repeat the address. It contains a one-use code.
-4. Within ten minutes run `busy-peasy login name@gmail.com '<address>'`. Prefer
-   `busy-peasy login name@gmail.com -` with the address on standard input to keep it out of command logs.
+4. Within ten minutes run `~/.local/bin/busy-peasy login name@gmail.com '<address>'`. Prefer
+   `~/.local/bin/busy-peasy login name@gmail.com -` with the address on standard input to keep it out of command logs.
 5. `Connected` means saved. Only `Calendar synced` confirms the first sync. Report any delay or error.
 
-For an Outlook (Microsoft 365) account there, only when the user asks, run `busy-peasy login outlook`. To sign in again,
-add the address of the account. Keep the command running and give the user the link it prints at once. They open it, sign
-in at Microsoft there within ten minutes, and the command ends. There is no address to bring back.
+For an Outlook (Microsoft 365) account there, only when the user asks, run `~/.local/bin/busy-peasy login outlook`. To sign
+in again, add the address of the account. It prints a link and ends. Give the user the link. They open it and sign in at
+Microsoft there within ten minutes. There is no address to bring back. Then check `~/.local/bin/busy-peasy status`.
 
-If sudo needs a password, tell the user to run the login command in a private terminal on the server.
 Never ask for passwords or tokens.
 The rest of this guide applies to Windows.
 

@@ -6,5 +6,4 @@ out
 *.log*
 .env
 .env.*
-.dev.vars*
 .wrangler/

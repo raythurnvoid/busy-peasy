@@ -2,9 +2,8 @@
 
 An Electron application with Svelte and TypeScript
 
-To read Google and Outlook calendars on a Linux server, see [Run without a desktop](docs/linux-server.md). You can
-install it for yourself without administrator rights. Or an administrator installs it for the whole server, with a private dashboard for
-sign-in and client approval. Both support local MCP and HTTP.
+To read Google and Outlook calendars on a Linux server, see [the Linux guide](docs/linux-server.md). You install it for
+yourself, without administrator rights, and allow each agent once in a terminal. It supports local MCP and HTTP.
 To add a Google calendar, run `busy-peasy login name@gmail.com` on the server and open the link it prints in any browser.
 [The guide](docs/google-login.md) shows each step. The server saves the account and renews access directly.
 To add an Outlook calendar, run `busy-peasy login outlook` there. [The Outlook guide](docs/outlook-login.md) shows each step.
@@ -55,9 +54,6 @@ $ pnpm build:win
 
 # For macOS
 $ pnpm build:mac
-
-# For Linux
-$ pnpm build:linux
 ```
 
 ### Agents and apps
@@ -195,15 +191,20 @@ Get-Content "$env:APPDATA\busy-peasy\busy-peasy.log" -Tail 100
 
 ### Release
 
+First look up the newest Stable version of Chrome in
+[Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/). If it is new, set `VERSION` and `SHA256` (of
+the file `chrome-headless-shell-linux64.zip`) in `src/main/server/browser.ts` and run `pnpm test:server` on Linux. The
+Outlook login on Linux uses this browser, and it gets security fixes only with a release of Busy Peasy.
+
 Bump `version` in `package.json` and push the reviewed change to main. Run the **Release** workflow on main.
 With **Publish** off it only checks and builds. With it on, CI creates a hidden draft. The Linux job still
-signs and attaches its package and the install script there. If it fails, the release has no Linux files, and the
-[install command for Linux](docs/linux-server.md#install-for-yourself) does not work until the next release that has
+signs and attaches the program and the install script there. If it fails, the release has no Linux files, and the
+[install command for Linux](docs/linux-server.md#install) does not work until the next release that has
 them. Wait for the run to finish. On the trusted Windows publisher, open
 PowerShell 7 in a clean checkout at the approved commit. Use a new output folder outside the repo. Run
 `node scripts/windows/publish.mjs <run-id> <full-commit-sha> <absolute-output-folder>` with GitHub CLI access.
 It checks the source, Windows build, archive and installer, signs the manifest, checks the uploaded files
-and publishes the draft. The three Linux files must stay unchanged. A Windows-only release requires a
+and publishes the draft. The five Linux files must stay unchanged. A Windows-only release requires a
 failed Linux job with no Linux files attached.
 
 If an upload stops, keep the draft hidden. Check the run, draft ID, tag, target commit and files with

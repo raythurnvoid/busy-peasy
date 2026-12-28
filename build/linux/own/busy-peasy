@@ -1,7 +1,0 @@
-#!/bin/sh
-# The command of an own install. ~/.local/bin/busy-peasy links to this file.
-dir=$(dirname "$(dirname "$(readlink -f "$0")")")
-if [ "${1-}" = uninstall ]; then exec sh "$dir/own/install.sh" uninstall; fi
-# Shells of agents often have no XDG_RUNTIME_DIR, and su can keep that of another user.
-export BUSY_PEASY_SERVER=1 BUSY_PEASY_OWN=1 BUSY_PEASY_RUNTIME="/run/user/$(id -u)/busy-peasy"
-exec "$dir/bin/node" "$dir/busy-peasy.mjs" "$@"

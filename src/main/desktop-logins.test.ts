@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deleteAccount, getAccount, listAccounts, upsertAccount } from './db/accounts'
 import { openDb } from './db/db'
 import { DesktopLogins } from './desktop-logins'
-import { addGoogle, withGoogle } from './google-session'
+import { addGoogle } from './google-session'
 import { agentName } from './log'
 import { watchLog } from './log-lines'
 import * as oauth from './providers/google/oauth'
@@ -14,23 +14,14 @@ import type { LoginState } from './server/browser-login'
 import { exchange } from './server/google'
 import { createSyncScheduler } from './sync/scheduler'
 
-const settings = vi.hoisted(() => {
+vi.hoisted(() => {
   vi.stubEnv('MAIN_VITE_GOOGLE_CLIENT_ID', 'fixture')
   vi.stubEnv('MAIN_VITE_GOOGLE_CLIENT_SECRET', 'fixture-secret')
-  return {
-    server: 'https://private.example.com',
-    public: 'https://public.example.com',
-    name: 'Laptop',
-    // Version 0.5.19 needed one of these two fields.
-    owner: 'retired',
-    ownerAccountId: 99,
-    key: 'a'.repeat(64)
-  }
 })
 vi.mock('node:fs', async (original) => ({
   ...(await original<typeof import('node:fs')>()),
   existsSync: vi.fn(() => true),
-  readFileSync: () => JSON.stringify(settings),
+  readFileSync: () => JSON.stringify({ name: 'Laptop' }),
   writeFileSync: vi.fn()
 }))
 vi.mock('electron', () => ({
@@ -77,19 +68,19 @@ async function start(via: string, accountId?: number): Promise<LoginState> {
 const poll = ({ requestId }: LoginState): Promise<LoginState & { sync?: string }> =>
   login.call('getSignIn', 'A', { requestId }) as Promise<LoginState & { sync?: string }>
 
-async function finish(request: LoginState): Promise<Response> {
-  const link = request.link!
+function post({ link }: LoginState, body: object, origin = new URL(link!).origin): Promise<Response> {
+  const headers = { 'content-type': 'application/json', origin }
+  return fetch(link!, { method: 'POST', headers, body: JSON.stringify(body) })
+}
+// Clicks Sign in with Google. finish also brings Google's reply back.
+async function click(request: LoginState): Promise<() => Promise<Response>> {
   const tab = randomUUID()
-  const send = (reply?: string): Promise<Response> =>
-    fetch(link, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: new URL(link).origin },
-      body: JSON.stringify({ tab, reply })
-    })
+  const send = (reply?: string): Promise<Response> => post(request, { tab, reply })
   const google = new URL((await (await send()).json()).url).searchParams
   expect(google.get('scope'), 'the first Google page asks for the calendar').toContain('calendar.events')
-  return send('?code=fixture&state=' + google.get('state'))
+  return () => send('?code=fixture&state=' + google.get('state'))
 }
+const finish = async (request: LoginState): Promise<Response> => (await click(request))()
 
 afterEach(() => {
   login.cancel()
@@ -121,10 +112,6 @@ describe('Windows Google login', () => {
     expect(await poll(request), 'saved without a setup file').toMatchObject({ status: 'done', sync: 'ok' })
     expect(listAccounts(db)).toHaveLength(1)
     expect(writeFileSync, 'never write the settings file').not.toHaveBeenCalled()
-  })
-  it('refuses a remote route with no login.json', async () => {
-    vi.mocked(existsSync).mockReturnValueOnce(false)
-    await expect(start('private')).rejects.toThrow('login_not_configured')
   })
   it('does not copy a cancelled or replaced SSH request from a stale dialog', async () => {
     const params = { via: 'ssh', provider: 'google' }
@@ -182,6 +169,53 @@ describe('Windows Google login', () => {
       open,
       'Login ID: cancelled at browser sign-in: an account was removed, and no browser opened the link'
     ])
+  })
+  it('logs how far a login got that nobody finished', async () => {
+    const lines = watchLog()
+    const cancel = ({ requestId }: LoginState): Promise<object> =>
+      login.call('cancelSignIn', 'A', { requestId })
+    const forwarded = await start('ssh')
+    // As through an SSH command that forwards another port, the browser uses another address.
+    const other = forwarded.link!.replace('127.0.0.1', 'localhost')
+    expect((await fetch(other)).status).toBe(403)
+    await cancel(forwarded)
+    const opened = await start('local')
+    expect((await fetch(opened.link!)).status).toBe(200)
+    await cancel(opened)
+    const clicked = await start('local')
+    expect((await post(clicked, { tab: randomUUID() }, 'http://example.com')).status).toBe(400)
+    await click(clicked)
+    expect((await post(clicked, { tab: randomUUID() })).status, 'a second tab').toBe(400)
+    const back = await fetch(new URL('/callback?code=fixture', clicked.link!))
+    expect(await back.text()).toContain('Keep this tab open.')
+    await cancel(clicked)
+    const open = 'Login ID: link ready on port N, open until TIME'
+    const cancelled = 'Login ID: cancelled at browser sign-in: by its caller, and '
+    expect(lines()).toEqual([
+      'Login ID: started with agent  (A) over ssh, new account',
+      open,
+      `Login ID: a browser was refused, it did not use ${new URL(forwarded.link!).host}. The login stays open`,
+      cancelled + 'no browser opened the link through SSH',
+      'Login ID: started with agent  (A) over local, new account',
+      open,
+      'Login ID: the browser opened the link',
+      cancelled + 'nobody clicked Sign in with Google',
+      'Login ID: started with agent  (A) over local, new account',
+      open,
+      'Login ID: the browser went to Google',
+      'Login ID: another browser tab was refused. The login stays open',
+      'Login ID: the browser came back from Google',
+      cancelled + 'no reply from Google arrived'
+    ])
+  })
+  it('accepts a login without the box for calendar labels', async () => {
+    const { renew } = await vi.importActual<typeof import('./server/google')>('./server/google')
+    const scope = ['openid', 'email', ...oauth.GOOGLE_SCOPES].join(' ')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ access_token: 'access', expires_in: 3600, scope })
+    )
+    const client = { clientId: 'fixture', clientSecret: 'fixture-secret', windows: true }
+    expect((await renew(client, grant, AbortSignal.timeout(1000))).access.token).toBe('access')
   })
   it('logs why a login could not open', async () => {
     const lines = watchLog()
@@ -292,77 +326,5 @@ describe('Windows Google login', () => {
     const request = await start('local', accountId)
     expect((await finish(request)).status).toBe(409)
     expect(getAccount(db, accountId)!.secret).toEqual(new Uint8Array(old))
-  })
-  it.each([['private', 0], ['public', 0], ['public', 1]] as const)(
-    'collects a %s login only on the private channel with %i saved accounts, then renews',
-    async (via, existing) => {
-      if (existing) upsertAccount(db, 'google', 'other@example.com', Buffer.from('other'), Date.now())
-      const origin = via === 'private' ? settings.server : settings.public
-      const requestId = '1'.repeat(64)
-      const state = {
-        requestId,
-        via,
-        status: 'waiting',
-        expiresAt: Date.now() + 600000,
-        link: origin + '/signin/' + requestId
-      }
-      const result = {
-        grant: { ...grant, webClient: 'fixture-web' },
-        access: { token: 'first', until: 0 }
-      }
-      const broker = vi
-        .spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce(Response.json(state))
-        .mockRejectedValueOnce(new TypeError('connection reset'))
-        .mockResolvedValueOnce(Response.json({ ...state, status: 'open', link: undefined }))
-        .mockResolvedValueOnce(Response.json({ ...state, status: 'done', link: undefined, result }))
-        .mockResolvedValueOnce(Response.json({}))
-        .mockResolvedValueOnce(
-          Response.json({
-            ...result,
-            grant: { ...result.grant, refresh: 'changed' },
-            access: { token: 'renewed', until: 0 }
-          })
-        )
-      const request = await start(via)
-      expect(request.link).toBe(state.link)
-      expect((await poll(request)).link, 'poll returns the relay link').toBe(state.link)
-      expect(Object.keys(JSON.parse(String(broker.mock.calls[0][1]?.body))).sort(), 'start sends no retired field')
-        .toEqual(['callerId', 'name', 'provider', 'via'])
-      await vi.waitFor(async () => expect((await poll(request)).status).toBe('open'), { timeout: 4500 })
-      expect((await poll(request)).link, 'an open link is not offered again').toBeUndefined()
-      await vi.waitFor(async () => expect((await poll(request)).status).toBe('done'), {
-        timeout: 4500
-      })
-      const saved = await poll(request)
-      expect(saved.sync).toBe('ok')
-      expect(listAccounts(db), 'the relay Add is saved').toHaveLength(existing + 1)
-      expect(JSON.stringify(saved)).not.toContain('refresh')
-      const id = saved.accountId!
-      expect(await withGoogle(db, id, (deps) => deps.getAccessToken())).toBe('renewed')
-      expect(Buffer.from(getAccount(db, id)!.secret!).toString()).toContain('changed')
-      expect(broker.mock.calls.map(([url]) => url)).toEqual(
-        ['start', 'poll', 'poll', 'poll', 'ack', 'renew'].map(
-          (route) => settings.server + '/windows/' + route
-        )
-      )
-      for (const [, init] of broker.mock.calls) expect(init?.redirect).toBe('error')
-    },
-    10000
-  )
-  it('refuses a broker link to an unexpected site', async () => {
-    const requestId = '1'.repeat(64)
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        Response.json({
-          requestId,
-          via: 'private',
-          status: 'waiting',
-          expiresAt: Date.now() + 600000,
-          link: settings.public + '/signin/' + requestId
-        })
-      )
-      .mockResolvedValue(Response.json({}))
-    await expect(start('private')).rejects.toThrow('invalid_login')
   })
 })

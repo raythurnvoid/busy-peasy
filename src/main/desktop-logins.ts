@@ -1,22 +1,17 @@
-import { setTimeout as sleep } from 'node:timers/promises'
 import { clipboard, dialog, shell } from 'electron'
 import { getAccount } from './db/accounts'
 import type { Db } from './db/db'
-import { client, loginSettings, saveLogin, serverLogin, type LoginSettings } from './google-session'
+import { client, loginName, saveLogin } from './google-session'
 import { agentName, cause, firstSyncs } from './log'
-import { BrowserLogin, target, type LoginState as State, type Target } from './server/browser-login'
+import { BrowserLogin, target } from './server/browser-login'
 import type { Renewal } from './server/google'
-import { Failure, hash } from './server/store'
+import { Failure } from './server/store'
 import type { SyncScheduler } from './sync/scheduler'
 
 interface Job {
-  target: Target
-  settings: LoginSettings
+  name: string
   previous?: Uint8Array
-  local?: BrowserLogin
-  state?: State
-  relayId?: string
-  cancelled: boolean
+  login: BrowserLogin
   syncing?: boolean
 }
 
@@ -28,16 +23,17 @@ export class DesktopLogins {
   ) {}
 
   removed(id: number): void {
-    for (const job of this.jobs.values()) {
-      if (!job.target.accountId || job.target.accountId === id)
-        this.stop(job, 'an account was removed')
+    for (const { login } of this.jobs.values()) {
+      if (!login.target.accountId || login.target.accountId === id)
+        login.cancel('an account was removed')
     }
   }
 
+  // why: only for the log.
   cancel(caller?: string, why = 'the agent or its access changed'): void {
     for (const [id, job] of this.jobs) {
       if (caller && caller !== id) continue
-      this.stop(job, why)
+      job.login.cancel(why)
       this.jobs.delete(id)
     }
   }
@@ -45,50 +41,31 @@ export class DesktopLogins {
   // The tray offers the same link to the person at this PC.
   async showLink(caller: string): Promise<void> {
     const job = this.jobs.get(caller)
-    const state = job?.local?.view() ?? job?.state
+    const state = job?.login.view()
     const link = state?.link
-    if (!job || !state || !link || state.status !== 'waiting' || Date.now() >= state.expiresAt) {
+    if (!job || !link || Date.now() >= state.expiresAt) {
       await dialog.showMessageBox({ message: 'No Google sign-in is waiting. Check the original browser tab or start again.' })
       return
     }
     const local = state.via === 'local'
-    const destination = state.via === 'ssh' ? 'Forward only loopback port ' + new URL(link).port + ' over SSH.' : new URL(link).origin
     const { response } = await dialog.showMessageBox({
       title: 'Busy Peasy',
-      message: (state.accountId ? 'Reconnect Google account #' + state.accountId : 'Add Google Calendar') + ' on ' + job.settings.name,
+      message: (state.accountId ? 'Reconnect Google account #' + state.accountId : 'Add Google Calendar') + ' on ' + job.name,
       detail: 'Check request ' + state.requestId.slice(0, 12) + ' (' + state.via + ').\n' +
-        (local ? 'Continue in your browser on this PC.' : destination),
+        (local ? 'Continue in your browser on this PC.' : 'Forward only loopback port ' + new URL(link).port + ' over SSH.'),
       buttons: ['Cancel', local ? 'Open browser' : 'Copy link'],
       defaultId: 0,
       cancelId: 0
     })
-    if (response !== 1 || this.jobs.get(caller) !== job || job.cancelled ||
-        (job.local?.status ?? state.status) !== 'waiting' || Date.now() >= state.expiresAt) return
+    if (response !== 1 || job.login.status !== 'waiting' || Date.now() >= state.expiresAt) return
     if (local) await shell.openExternal(link)
     else clipboard.writeText(link)
   }
 
-  // why: only for the log.
-  private async stop(job: Job, why?: string): Promise<void> {
-    job.cancelled = true
-    if (job.local) job.local.end('cancelled', undefined, undefined, why)
-    else if (job.state && ['waiting', 'open'].includes(job.state.status)) {
-      job.state.status = 'cancelled'
-      job.state.link = undefined
-      await serverLogin(job.settings, 'cancel', { requestId: job.relayId }).catch(() => {})
-    }
-  }
-
   private async save(job: Job, result: Renewal, check: () => void): Promise<number> {
-    const id = await saveLogin(
-      this.db,
-      job.target.accountId,
-      job.previous,
-      result,
-      job.settings,
-      check
-    )
-    if (job.local) firstSyncs.set(id, job.local.logId)
+    const { login, previous } = job
+    const id = await saveLogin(this.db, login.target.accountId, previous, result, check)
+    firstSyncs.set(id, login.logId)
     job.syncing = true
     void this.scheduler.syncAccount(id).finally(() => {
       job.syncing = false
@@ -96,66 +73,16 @@ export class DesktopLogins {
     return id
   }
 
-  private async receive(job: Job, state: State): Promise<void> {
-    const check = (): void => {
-      if (job.cancelled || Date.now() >= state.expiresAt) throw new Failure(409, 'stale_request')
-    }
-    const requestId = job.relayId
-    try {
-      while (!job.cancelled) {
-        await sleep(1500)
-        check()
-        let reply: State & { result?: Renewal }
-        try {
-          reply = await serverLogin(job.settings, 'poll', { requestId })
-        } catch (e) {
-          if (
-            e instanceof TypeError ||
-            (e instanceof Error && e.name === 'TimeoutError') ||
-            (e instanceof Failure && e.status >= 500)
-          )
-            continue
-          throw e
-        }
-        check()
-        if (
-          reply.requestId !== requestId ||
-          reply.via !== job.target.via ||
-          reply.accountId !== job.target.accountId
-        )
-          throw new Failure(409, 'wrong_destination')
-        if (reply.status !== 'waiting') state.link = undefined
-        if (reply.status === 'waiting' || reply.status === 'open') {
-          state.status = reply.status
-          continue
-        }
-        if (reply.status === 'done') {
-          if (!reply.result?.grant.webClient) throw new Failure(409, 'delivery_expired')
-          state.accountId = await this.save(job, reply.result, check)
-          void serverLogin(job.settings, 'ack', { requestId }).catch(() => {})
-        }
-        state.status = reply.status
-        state.error = reply.error
-        return
-      }
-    } catch (e) {
-      if (job.cancelled) return
-      this.stop(job)
-      state.status = Date.now() >= state.expiresAt ? 'expired' : 'failed'
-      state.error = e instanceof Failure ? e.code : 'delivery_failed'
-    }
-  }
-
   async call(method: string, caller: string, body: Record<string, unknown>): Promise<object> {
     const old = this.jobs.get(caller)
-    const current = old?.local?.view() ?? old?.state
+    const current = old?.login.view()
     if (method !== 'startSignIn') {
       if (!old || !current || current.requestId !== body.requestId)
         throw new Error('request_not_found')
       if (method === 'cancelSignIn') {
-        if (!['waiting', 'open'].includes(current.status)) throw new Error('stale_request')
-        await this.stop(old, 'by its caller')
-        return old.local?.view() ?? current
+        if (!old.login.active) throw new Error('stale_request')
+        old.login.cancel('by its caller')
+        return old.login.view()
       }
       const account =
         current.status === 'done' && current.accountId
@@ -164,75 +91,32 @@ export class DesktopLogins {
       return { ...current, sync: old.syncing ? 'syncing' : account?.status }
     }
     const t = target(body)
-    if (old && (!current || ['open', 'waiting'].includes(current.status))) {
-      if (current && old.target.via === t.via && old.target.accountId === t.accountId) return current
+    if (old?.login.active) {
+      if (old.login.target.via === t.via && old.login.target.accountId === t.accountId) return current!
       throw new Error('sign_in_busy')
     }
-    const settings = loginSettings()
+    const name = loginName()
     const previous = t.accountId ? getAccount(this.db, t.accountId) : undefined
     if (t.accountId && (!previous || previous.provider !== 'google' || !previous.secret))
       throw new Error('account_not_found')
-    const job: Job = {
-      settings,
-      target: t,
-      previous: previous ? previous.secret! : undefined,
-      cancelled: false
-    }
+    if (!client.id || !client.secret) throw new Error('google_not_configured')
+    const login = new BrowserLogin(
+      t,
+      name,
+      { clientId: client.id, clientSecret: client.secret, windows: true },
+      (result, check) => this.save(job, result, check)
+    )
+    const job: Job = { name, previous: previous?.secret ?? undefined, login }
     this.jobs.set(caller, job)
+    login.started(`agent ${agentName.getStore() ?? ''} (${caller}) over ${t.via}`, previous?.email)
     try {
-      if (t.via === 'ssh' || t.via === 'local') {
-        if (!client.id || !client.secret) throw new Failure(409, 'google_not_configured')
-        job.local = new BrowserLogin(
-          t,
-          settings.name,
-          '',
-          { clientId: client.id, clientSecret: client.secret, windows: true },
-          () => !job.cancelled,
-          (result, check) => this.save(job, result, check)
-        )
-        job.local.started(
-          `agent ${agentName.getStore() ?? ''} (${caller}) over ${t.via}`,
-          previous?.email
-        )
-        await job.local.listen()
-        const state = job.local.view()
-        if (t.via === 'ssh') return state
-        await shell.openExternal(state.link!)
-        return { ...state, browserOpened: true }
-      }
-      const origin = t.via === 'private' ? settings.server : settings.public
-      if (!origin || new URL(origin).origin !== origin || !origin.startsWith('https://'))
-        throw new Failure(409, 'login_not_configured')
-      const reply = await serverLogin<State>(settings, 'start', {
-        ...body,
-        callerId: hash(caller),
-        name: settings.name
-      })
-      if (!/^[0-9a-f]{64}$/.test(reply.requestId)) throw new Failure(409, 'invalid_login')
-      job.relayId = reply.requestId
-      const state: State = {
-        requestId: hash(reply.requestId),
-        via: reply.via,
-        accountId: reply.accountId,
-        status: reply.status,
-        provider: 'google',
-        link: reply.link,
-        expiresAt: reply.expiresAt
-      }
-      job.state = state
-      if (
-        job.cancelled ||
-        !Number.isFinite(state.expiresAt) ||
-        state.via !== t.via ||
-        state.accountId !== t.accountId ||
-        state.status !== 'waiting' ||
-        state.link !== origin + '/signin/' + job.relayId
-      )
-        throw new Failure(409, 'invalid_login')
-      void this.receive(job, state)
-      return { ...state }
+      await login.listen()
+      const state = login.view()
+      if (t.via === 'ssh') return state
+      await shell.openExternal(state.link!)
+      return { ...state, browserOpened: true }
     } catch (e) {
-      this.stop(job, 'could not open it: ' + cause(e))
+      login.cancel('could not open it: ' + cause(e))
       if (this.jobs.get(caller) === job) this.jobs.delete(caller)
       throw new Error(e instanceof Failure ? e.code : 'login_unavailable', { cause: e })
     }

@@ -1,7 +1,7 @@
 #!/bin/sh
-# Installs or updates Busy Peasy for one Linux user, without administrator rights:
+# Installs or updates Busy Peasy for the Linux user who runs it, without administrator rights:
 #   curl -fsSL https://github.com/raythurnvoid/busy-peasy/releases/latest/download/busy-peasy-install.sh | sh
-# It takes the signed package of the same release and unpacks the program into the home folder.
+# It takes the signed file of the same release and unpacks the program into the home folder.
 # "uninstall" removes the program and keeps the data. Guide: docs/linux-server.md
 set -eu
 umask 077
@@ -30,8 +30,7 @@ get() {
 }
 
 check_system() {
-  [ "$uid" != 0 ] || stop 'Run this as your normal user, without sudo. It installs Busy Peasy only for that user.' \
-    "To install it for a whole server, see $guide"
+  [ "$uid" != 0 ] || stop 'Run this as your normal user, without sudo. It installs Busy Peasy only for that user.'
   [ "$(uname -sm)" = 'Linux x86_64' ] || stop "Busy Peasy needs Linux on x86_64. This is $(uname -sm)."
   [ -d /run/systemd/system ] ||
     stop 'This system does not run systemd. A container often has none. Busy Peasy needs it to keep running.' \
@@ -55,7 +54,7 @@ check_session() {
 }
 
 check_tools() {
-  for tool in openssl dpkg-deb flock; do
+  for tool in openssl tar gzip flock; do
     command -v "$tool" >/dev/null || stop "The program $tool is missing. Ask an administrator to install it."
   done
   openssl version | grep -q '^OpenSSL [3-9]' ||
@@ -75,11 +74,18 @@ our_unit() {
   grep -qs busy-peasy/program/server.mjs "$unit"
 }
 
+our_command() {
+  [ "$(readlink "$command")" = "$base/program/bin/busy-peasy" ] || old_command
+}
+
+# The place of the command up to 0.5.23. Those versions let every program read.
+old_command() {
+  [ "$(readlink "$command")" = "$base/program/own/busy-peasy" ]
+}
+
 install_program() {
   # Never change or delete files that this script did not make.
-  if [ -e "$command" ] || [ -L "$command" ]; then
-    [ "$(readlink "$command")" = "$base/program/own/busy-peasy" ] || not_ours "$command"
-  fi
+  if [ -e "$command" ] || [ -L "$command" ]; then our_command || not_ours "$command"; fi
   if [ -e "$unit" ] || [ -L "$unit" ]; then our_unit || not_ours "$unit"; fi
   if [ ! -e "$base/install.lock" ] && [ -n "$(ls -A "$base" 2>/dev/null)" ]; then not_ours "$base"; fi
   mkdir -p "$base"
@@ -94,7 +100,7 @@ install_program() {
   lock
   if [ -f "$base/program/version" ]; then
     current=$(cat "$base/program/version")
-    ! dpkg --compare-versions "$current" gt "$version" ||
+    [ "$(printf '%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$version" ] ||
       stop "Busy Peasy $current is installed. It is newer than $version. Nothing changed."
   fi
   if [ -e "$base/data/calendar.db" ] && [ ! -s "$base/key/data-key" ]; then
@@ -105,7 +111,7 @@ install_program() {
   new=$(mktemp -d "$base/busy-peasy-program.XXXXXX")
   trap 'rm -rf "$new"' EXIT
   trap 'exit 1' HUP INT TERM
-  file="busy-peasy-server_${version}_amd64.deb"
+  file="busy-peasy-$version-linux-x64.tar.gz"
   echo "Getting Busy Peasy $version."
   for part in "$file" "$file.sha256" "$file.sig"; do
     get "$url/$part" "$new/$part" || stop "The download failed: $url/$part" 'Nothing changed.'
@@ -119,12 +125,11 @@ KEY
     cd "$new"
     openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in "$file.sha256" -sigfile "$file.sig" >/dev/null &&
       sha256sum "$file" | cmp -s - "$file.sha256"
-  ) || stop 'The signature of the package is wrong. Nothing changed.'
+  ) || stop 'The signature of the download is wrong. Nothing changed.'
   # A full disk gives one line for each file. The first one is enough.
-  error=$(dpkg-deb -x "$new/$file" "$new/package" 2>&1) ||
-    stop 'The package could not be unpacked. Is the disk full? Nothing changed.' "$(printf '%s\n' "$error" | head -n 1)"
-  mv "$new/package/opt/busy-peasy"/* "$new"
-  rm -r "$new/package" "$new/$file" "$new/$file.sha256" "$new/$file.sig" "$new/release.pem"
+  error=$(tar -xzf "$new/$file" -C "$new" 2>&1) ||
+    stop 'The program could not be unpacked. Is the disk full? Nothing changed.' "$(printf '%s\n' "$error" | head -n 1)"
+  rm "$new/$file" "$new/$file.sha256" "$new/$file.sig" "$new/release.pem"
   "$new/bin/node" --version >/dev/null ||
     stop "The program cannot run from $base. The disk may forbid programs (noexec). Nothing changed." \
       'Use a Linux user with a home folder that allows programs.'
@@ -140,8 +145,10 @@ KEY
   ln -s "$(basename "$new")" "$new/link"
   mv -T "$new/link" "$base/program"
   trap - EXIT
-  ln -sfn "$base/program/own/busy-peasy" "$command"
-  cp "$new/own/busy-peasy.service" "$unit"
+  asks=
+  if old_command; then asks=yes; fi
+  ln -sfn "$base/program/bin/busy-peasy" "$command"
+  cp "$new/busy-peasy.service" "$unit"
   systemctl --user daemon-reload
   systemctl --user enable --quiet busy-peasy.service
   systemctl --user reset-failed busy-peasy.service 2>/dev/null || true
@@ -163,6 +170,11 @@ KEY
 show_next() {
   short=busy-peasy
   [ "$(command -v busy-peasy)" = "$command" ] || short="$command"
+  [ -z "$asks" ] ||
+    printf '%s\n' "New: each agent and script asks once before it can read. Answer with: $short allow" \
+      "How a script asks: $guide#read-it-from-a-script"
+  [ ! -e /opt/busy-peasy ] ||
+    echo "This server also has the old Busy Peasy for the whole server. It gets no updates. How to move: $guide#move-from-the-install-for-the-whole-server"
   echo "Connect a calendar: $short login name@gmail.com, or for Outlook: $short login outlook"
   [ "$short" = busy-peasy ] || echo 'The short name busy-peasy can work after your next login.'
 }
@@ -176,7 +188,7 @@ uninstall() {
     rm "$unit"
     systemctl --user daemon-reload
   fi
-  [ "$(readlink "$command")" != "$base/program/own/busy-peasy" ] || rm "$command"
+  if our_command; then rm "$command"; fi
   rm -f "$base/program"
   rm -rf "$base"/busy-peasy-program.* "$base/data/browser"
   echo "Busy Peasy is removed for $name. The calendars, the logins and their key are still in $base"

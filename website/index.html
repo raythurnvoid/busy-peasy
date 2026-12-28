@@ -696,7 +696,7 @@ footer p { margin: 0; }
   <section class="snap legal" id="privacy">
     <div class="legal-body">
       <h2 class="caps"><span>II</span>Privacy</h2>
-      <p>Busy Peasy saves calendars on the computer you connect. With a remote Google sign-in link over HTTPS, this site processes your Google identity and access tokens at sign-in and renewal. The site keeps no calendar events or saved tokens. Your computer stores encrypted access. Local and SSH sign-ins connect directly to Google.</p>
+      <p>Busy Peasy saves calendars on the computer you connect. This site gets no calendar events and no access to your accounts. Your computer stores encrypted access and connects directly to Google and Microsoft.</p>
     </div>
     <footer>
       <p>Video credit: <a href="https://commons.wikimedia.org/wiki/File:Sam_Altman_CropEdit_James_Tamim.jpg">Sam Altman photo</a> by TechCrunch (James Tamim), cropped and edited under <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>.</p>
@@ -709,15 +709,18 @@ footer p { margin: 0; }
 const REPO = "raythurnvoid/busy-peasy";
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
 
-// Which installer file belongs to which platform.
+// Which installer file belongs to which platform. Linux has a guide with the install command.
 const PLATFORMS = [
   { id: "windows", label: "Windows", match: /\.exe$/i },
   { id: "mac", label: "macOS", match: /\.dmg$/i },
-  { id: "linux", label: "Linux", match: /\.(AppImage|deb)$/i },
+  { id: "linux", label: "Linux server" },
 ];
 
 // Until the release is read, Windows links to the releases page.
-const urls = { windows: RELEASES_PAGE };
+const urls = {
+  windows: RELEASES_PAGE,
+  linux: `https://github.com/${REPO}/blob/main/docs/linux-server.md`,
+};
 
 const ua = navigator.userAgent.toLowerCase();
 const isPhone = /android|iphone|ipad/.test(ua);
@@ -803,7 +806,7 @@ fetch(`https://api.github.com/repos/${REPO}/releases/latest`)
   .then((response) => (response.ok ? response.json() : Promise.reject(response.status)))
   .then((release) => {
     for (const p of PLATFORMS) {
-      const asset = release.assets.find((a) => p.match.test(a.name));
+      const asset = release.assets.find((a) => p.match?.test(a.name));
       if (asset) urls[p.id] = asset.browser_download_url;
     }
     render();

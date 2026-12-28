@@ -380,7 +380,7 @@ async function start() {
   if (!tab) {
     const res = await post('/open', { secret })
     if (!res.ok) return stop(res.status === 409
-      ? 'This link is open in another tab. If that was not you, stop the command and start again.'
+      ? 'This link is open in another tab. If that was not you, start the command again. That closes the other tab.'
       : 'This link has ended or is not complete. Start the command again.')
     sessionStorage.tab = tab = (await res.json()).tab
   }

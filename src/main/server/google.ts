@@ -7,8 +7,7 @@ import { cause, firstSyncs, log, stillSignedOut, synced, syncName } from '../log
 import { GOOGLE_SCOPES, LABELS_SCOPE } from '../providers/google/oauth'
 import { syncGoogleAccount } from '../providers/google/sync'
 import { getGoogleSeries } from '../providers/google/write'
-import { command, Failure, randomToken, type Grant, type Store } from './store'
-import { renewHosted } from './hosted'
+import { Failure, loginCommand, randomToken, type Grant, type Store } from './store'
 import { syncOutlook, type OutlookAccess } from './outlook'
 
 const scopes = [
@@ -25,10 +24,6 @@ export interface OAuthClient {
   clientId: string
   clientSecret: string
   windows?: boolean
-}
-
-export interface Config extends OAuthClient {
-  origin: string
 }
 
 function permissions(config: OAuthClient): string[] {
@@ -182,7 +177,7 @@ export interface Renewal {
   access: { token: string; until: number }
 }
 
-export function needsSignIn(error: unknown): boolean {
+function needsSignIn(error: unknown): boolean {
   return (
     error instanceof GoogleAuthError ||
     (error instanceof Failure &&
@@ -195,7 +190,6 @@ export async function renew(
   grant: Grant,
   signal: AbortSignal
 ): Promise<Renewal> {
-  if (grant.webClient) return renewHosted(grant, !!config.windows, signal)
   const result = await tokens(
     config,
     { grant_type: 'refresh_token', refresh_token: grant.refresh },
@@ -236,7 +230,7 @@ export class Google {
   private signedOut = new Map<number, number>()
   constructor(
     private store: Store,
-    private config: Config
+    private config: OAuthClient
   ) {}
 
   invalidate(id: number, reason?: string): void {
@@ -343,9 +337,9 @@ export class Google {
           this.invalidate(id)
           log(`Account #${id} ${this.email(id)}: must sign in again: ${cause(error)}`)
           this.signedOut.set(id, Date.now())
-          const account = getAccount(this.store.db, id)
-          const how = account?.provider === 'outlook' ? `: ${command} login outlook ${account.email}` : '.'
-          setAccountStatus(this.store.db, id, 'needs-sign-in', 'Sign in again' + how)
+          const { provider, email } = getAccount(this.store.db, id)!
+          const how = 'Sign in again: ' + loginCommand(provider, email)
+          setAccountStatus(this.store.db, id, 'needs-sign-in', how)
           throw new Failure(409, 'needs-sign-in', undefined, { cause: error })
         }
         if (!session.access || session.access.until <= Date.now()) session.confirmed = false

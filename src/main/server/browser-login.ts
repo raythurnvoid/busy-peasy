@@ -1,15 +1,14 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { cause, emailMatch, log, loginId } from '../log'
 import { GoogleAuthError } from '../providers/google/client'
 import { begin, exchange, lifetime, renew, type OAuthClient, type Renewal } from './google'
 import { explain, Failure, randomToken, requireValid } from './store'
-import { exchangeHosted, prepare, site } from './hosted'
 
-export type Via = 'private' | 'public' | 'ssh' | 'local'
 export interface Target {
   accountId?: number
-  via: Via
+  via: 'ssh' | 'local'
 }
 export interface LoginState extends Target {
   requestId: string
@@ -23,7 +22,7 @@ export interface LoginState extends Target {
 
 export function target(body: Record<string, unknown>): Target {
   const { via, accountId, provider } = body
-  requireValid(via === 'private' || via === 'public' || via === 'ssh' || via === 'local')
+  requireValid(via === 'ssh' || via === 'local')
   requireValid(Object.keys(body).length === 2)
   if (accountId === undefined) requireValid(provider === 'google')
   else
@@ -31,13 +30,13 @@ export function target(body: Record<string, unknown>): Target {
   return { via, accountId }
 }
 
-export function header(req: IncomingMessage, name: string): string | undefined {
+function header(req: IncomingMessage, name: string): string | undefined {
   const values = req.headersDistinct[name]
   if (values && values.length !== 1) throw new Failure(403, 'forbidden')
   return values?.[0]
 }
 
-export async function json(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function json(req: IncomingMessage): Promise<Record<string, unknown>> {
   requireValid(req.method === 'POST' && header(req, 'content-type') === 'application/json')
   let text = ''
   req.setEncoding('utf8')
@@ -100,48 +99,12 @@ async function run() {
 run().catch(failed)
 `
 
-const hostedScript = `
-const site = '${site}'
-const button = document.querySelector('button')
-const message = document.querySelector('p')
-const fail = () => { message.textContent = 'Sign-in did not finish. Check Busy Peasy and start again.' }
-button.hidden = false
-button.onclick = () => {
-  button.disabled = true
-  const tab = crypto.randomUUID()
-  async function send(data) {
-    const res = await fetch(location.pathname, {
-      method:'POST', headers:{'content-type':'application/json'}, redirect:'error',
-      body:JSON.stringify({ ...data, tab })
-    })
-    if (!res.ok) throw Error()
-    return res.json()
-  }
-  const popup = window.open(site + '/google/connect')
-  if (!popup) {
-    button.disabled = false
-    message.textContent = 'Allow the Busy Peasy tab and try again.'
-    return
-  }
-  window.onmessage = event => {
-    if (event.origin !== site || event.source !== popup || event.data !== 'busy-peasy-ready') return
-    window.onmessage = null
-    const channel = new MessageChannel()
-    channel.port1.onmessage = ({ data }) => {
-      channel.port1.close()
-      send(data).then(() => { message.textContent = 'Google replied. Check the requesting device for save and sync status.' }).catch(fail)
-    }
-    send({}).then(body => popup.postMessage(body, site, [channel.port2])).catch(fail)
-  }
-}
-`
-
 function page(res: ServerResponse, title: string, message: string, code = script): void {
   const nonce = randomToken()
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-    'Cross-Origin-Opener-Policy': code === hostedScript ? 'same-origin-allow-popups' : 'same-origin'
+    'Cross-Origin-Opener-Policy': 'same-origin'
   })
   res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Busy Peasy · Google</title>
@@ -150,7 +113,7 @@ function page(res: ServerResponse, title: string, message: string, code = script
 <script nonce="${nonce}">${code}</script>`)
 }
 
-export function rejectLogin(res: ServerResponse, error: unknown): void {
+function rejectLogin(res: ServerResponse, error: unknown): void {
   const failure = error instanceof Failure ? error : new Failure(400, 'invalid_request')
   res
     .writeHead(failure.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -160,7 +123,8 @@ export function rejectLogin(res: ServerResponse, error: unknown): void {
 export class BrowserLogin {
   readonly finished = new AbortController()
   readonly requestId = randomToken()
-  readonly browserId: string
+  private browserId = randomToken()
+  private origin = ''
   readonly expiresAt = Date.now() + 10 * 60_000
   status: LoginState['status'] = 'waiting'
   error?: string
@@ -174,22 +138,16 @@ export class BrowserLogin {
   private email?: string
   private server?: Server
   // Without a tab the link goes straight to Google.
-  private attempt?: { oauth: ReturnType<typeof begin>; tab?: string; source?: string }
+  private attempt?: { oauth: ReturnType<typeof begin>; tab?: string }
   private isDirect = false
-  private hosted?: { request: ReturnType<typeof prepare>; tab: string; source: string }
   private timer = setTimeout(() => this.end('expired'), 10 * 60_000).unref()
 
   constructor(
     readonly target: Target,
-    readonly destination: string,
-    private origin: string,
+    private destination: string,
     private client: OAuthClient,
-    private allowed: () => boolean,
-    private save: (result: Renewal, check: () => void) => Promise<number | undefined>
-  ) {
-    // Older Windows relays expect the same ID. The desktop gives its clients another request ID.
-    this.browserId = client.windows && origin ? this.requestId : randomToken()
-  }
+    private save: (result: Renewal, check: () => void) => Promise<number>
+  ) {}
 
   note(text: string): void {
     log(`Login ${this.logId}: ${text}`)
@@ -208,7 +166,7 @@ export class BrowserLogin {
     return new Failure(status, code)
   }
 
-  async listen(forward?: { port: number; path: string }): Promise<void> {
+  async listen(): Promise<void> {
     const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, (req, res) => {
       res.setHeader('Connection', 'close')
       const { host } = new URL(this.origin)
@@ -218,18 +176,15 @@ export class BrowserLogin {
           this.note(`a browser was refused, it did not use ${host}. The login stays open`)
         return rejectLogin(res, new Failure(403, 'forbidden'))
       }
-      this.handle(req, res, '').catch((err) => rejectLogin(res, err))
+      this.handle(req, res).catch((err) => rejectLogin(res, err))
     })
     this.server = server
     server.setTimeout(20_000)
     try {
-      if (forward) server.listen(forward.path)
-      else server.listen(0, '127.0.0.1')
+      server.listen(0, '127.0.0.1')
       await once(server, 'listening')
       this.check()
-      const address = server.address()
-      const port = typeof address === 'string' ? forward?.port : address?.port
-      if (!port) throw new Error()
+      const { port } = server.address() as AddressInfo
       this.origin = 'http://127.0.0.1:' + port
       this.note(`link ready on port ${port}, open until ${new Date(this.expiresAt).toISOString()}`)
     } catch (error) {
@@ -294,7 +249,6 @@ export class BrowserLogin {
 
   check(): void {
     if (Date.now() >= this.expiresAt) this.end('expired')
-    if (!this.allowed()) this.cancel('the caller has no access any more')
     if (!this.active) throw new Failure(409, 'stale_request')
   }
 
@@ -328,7 +282,6 @@ export class BrowserLogin {
     this.error = error
     this.message = message
     this.attempt = undefined
-    this.hosted = undefined
     clearTimeout(this.timer)
     this.server?.close()
     if (status === 'expired' || status === 'cancelled') this.server?.closeAllConnections()
@@ -348,12 +301,12 @@ export class BrowserLogin {
     }
   }
 
-  async handle(req: IncomingMessage, res: ServerResponse, source: string): Promise<void> {
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     this.check()
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    if (this.server && req.method === 'GET' && req.url?.startsWith('/callback?')) {
+    if (req.method === 'GET' && req.url?.startsWith('/callback?')) {
       if (!this.isDirect) {
         this.note('the browser came back from Google')
         return page(res, 'Checking Google’s reply', 'Keep this tab open.')
@@ -371,53 +324,25 @@ export class BrowserLogin {
       const action = this.target.accountId
         ? 'Reconnect account ' + this.target.accountId
         : 'Add Google Calendar'
-      const access = this.client.windows
-        ? 'Read and edit events. Clients with Full access can change this calendar.'
-        : 'Read calendars and events. All approved readers on this server can see this calendar.'
       requireValid(/^[A-Za-z0-9 ._-]{1,48}$/.test(this.destination))
       if (!this.opened) this.note('the browser opened the link')
       this.opened = true
       return page(
         res,
         action + ' on ' + this.destination,
-        access + ' Choose the Google account for this calendar and tick every box Google shows. Only proceed if you requested this change.',
-        this.server ? script : hostedScript
+        'Read and edit events. Clients with Full access can change this calendar. ' +
+          'Choose the Google account for this calendar and tick every box Google shows. Only proceed if you requested this change.'
       )
     }
     requireValid(header(req, 'origin') === this.origin)
-    const { tab, reply, receipt, error } = await json(req)
+    const { tab, reply } = await json(req)
     this.check()
     requireValid(typeof tab === 'string' && /^[0-9a-f-]{36}$/.test(tab))
     res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
-    if (!this.server) {
-      requireValid(reply === undefined)
-      if (this.status === 'waiting') {
-        requireValid(receipt === undefined && error === undefined)
-        const request = prepare(this.origin, this.target.via, this.target.accountId, !!this.client.windows)
-        this.hosted = { request, tab, source }
-        this.status = 'open'
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(request.expected))
-        return
-      }
-      const a = this.hosted
-      requireValid(a && tab === a.tab && source === a.source && (typeof receipt === 'string' || typeof error === 'string'))
-      this.hosted = undefined
-      try {
-        if (error) throw new Failure(409, 'consent_failed')
-        const grant = await exchangeHosted(a.request, String(receipt))
-        this.check()
-        await this.complete(grant)
-      } catch (e) {
-        this.end('failed', e instanceof Failure ? e.code : 'verification_failed')
-        throw new Failure(409, 'sign_in_failed')
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
-      return
-    }
     if (reply === undefined) {
       this.sameTab(this.status === 'waiting')
       const oauth = begin(this.client, this.origin + '/callback')
-      this.attempt = { oauth, tab, source }
+      this.attempt = { oauth, tab }
       this.status = 'open'
       this.note('the browser went to Google')
       res
@@ -427,7 +352,7 @@ export class BrowserLogin {
     }
     const a = this.attempt
     this.sameTab(a && tab === a.tab)
-    requireValid(source === a.source && typeof reply === 'string')
+    requireValid(typeof reply === 'string')
     await this.reply(new URLSearchParams(reply))
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
   }
@@ -448,7 +373,7 @@ export class BrowserLogin {
     this.note('trial renewal ok, ' + lifetime(result.access))
     this.step = 'save'
     this.savedId = await this.save(result, () => this.check())
-    if (this.savedId) this.note(`saved account #${this.savedId} ${grant.email}`)
+    this.note(`saved account #${this.savedId} ${grant.email}`)
     this.end('done')
   }
 }

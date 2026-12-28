@@ -1,6 +1,0 @@
-abi <abi/4.0>,
-include <tunables/global>
-
-profile busy-peasy-browser /var/lib/busy-peasy/browser/*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
-  userns,
-}

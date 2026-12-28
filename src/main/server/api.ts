@@ -1,8 +1,9 @@
 import { createHmac } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
+import { hostname } from 'node:os'
 import type { Range } from '../../shared/api'
 import { allDayFireAt } from '../../shared/reminders'
-import { cleanName, withLocalTimes } from '../agent'
+import { cleanName, freeName, MAX_AGENTS, MAX_PENDING, withLocalTimes } from '../agent'
 import { getAccount, getCalendarAccount, listAccounts, listCalendars } from '../db/accounts'
 import {
   getEvent,
@@ -15,22 +16,28 @@ import {
   searchEvents
 } from '../db/events'
 import { getSettings } from '../db/settings'
-import { cause, log } from '../log'
+import { log } from '../log'
 import { outlookSeries } from '../providers/outlook/write'
 import type { Google } from './google'
-import { id, type Body, type SignIns } from './sign-in'
-import { command, Failure, hash, own, randomToken, requireValid, type Client, type Store } from './store'
+import { command, Failure, hash, label, loginCommand, randomToken, requireValid, type Client, type Store } from './store'
+
+export type Body = Record<string, unknown>
+
+const guide = 'https://github.com/raythurnvoid/busy-peasy/blob/main/docs/linux-server.md#read-it-from-a-script'
+// An app shows this text to the user. An agent must pass the command on.
+const waiting = ({ name, program }: Client): string =>
+  program
+    ? `Allow "${name}" first. Run this in a terminal on the server ${hostname()}: ${command} allow`
+    : `Busy Peasy is waiting for the user to allow "${name}".\n` +
+      `Show the user this command now, then stop. The user runs it in a terminal on the server ${hostname()}, not you:\n` +
+      `${command} allow\n` +
+      'Ask the user to tell you when it is done. Then call again.'
+const denied = (name: string): string =>
+  `The user did not allow "${name}". Respect that. The user can change it with: ${command} allow "${name}"`
 
 const time = { type: ['string', 'number'], about: 'Epoch ms or ISO time. Include the UTC offset.' }
 const eventId = { type: 'integer', about: 'Event ID.' }
 const accountId = { type: 'integer', about: 'Account ID.' }
-const requestId = { type: 'string', about: 'ID from startSignIn.' }
-const provider = { type: 'string', about: 'google' }
-const via = {
-  type: 'string',
-  optional: true,
-  about: 'Use ssh for a sign-in over SSH. Omit for the paired Linux page. Legacy private, public and local need extra settings.'
-}
 const method = (about: string, params = {}): object => ({ about, params, write: false })
 const methods = {
   listAccounts: method('Check account IDs, status and last successful sync.'),
@@ -49,23 +56,8 @@ const methods = {
   getSeries: method('Read the repeat rule.', { eventId }),
   listPeople: method('Find people in cached events.', { accountId }),
   getSettings: method('Read calendar settings.'),
-  syncNow: method('Request a sync. Check listAccounts for completion.'),
-  startSignIn: method(
-    'Another way to add Google (provider) or reconnect (accountId). Easier: run busy-peasy login name@gmail.com on this server. ' +
-      'Outlook has only the command busy-peasy login outlook. ' +
-      'With via ssh run login.mjs request over SSH from the laptop with the request ID. Poll getSignIn for the link. ' +
-      'Command: https://github.com/raythurnvoid/busy-peasy/blob/main/docs/google-login.md',
-    { provider: { ...provider, optional: true }, accountId: { ...accountId, optional: true }, via }
-  ),
-  addAccount: method('Add Google, the same as startSignIn.', { provider, via }),
-  getSignIn: method('Check every five seconds. Done means saved. Check sync separately.', {
-    requestId
-  }),
-  cancelSignIn: method('Cancel your waiting request or an unfinished remote login.', { requestId })
+  syncNow: method('Request a sync. Check listAccounts for completion.')
 }
-// They need the private page or SSH as an administrator.
-const pageOnly = ['startSignIn', 'addAccount', 'getSignIn', 'cancelSignIn']
-const offered = Object.entries(methods).filter(([name]) => !own || !pageOnly.includes(name))
 const writes = ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'setCalendarVisible']
 const desktop = [
   'getState',
@@ -82,6 +74,11 @@ const desktop = [
   'press',
   'listReminders'
 ]
+
+function id(value: unknown): number {
+  requireValid(typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+  return value
+}
 
 function rangeOf(body: Body, program: boolean): Range {
   const ms = (v: unknown): number => {
@@ -107,17 +104,22 @@ export function warnings(store: Store, google: Google, range?: Range, only?: num
   const calendars = listCalendars(store.db)
   const missing = store.missing()
   const result: object[] = []
-  for (const { id, status, lastSyncAt } of accounts) {
-    const warn = (code: string): void => {
-      result.push({ accountId: id, code, lastSyncAt })
+  for (const { id, provider, email, status, lastSyncAt } of accounts) {
+    const warn = (code: string, tell?: string): void => {
+      result.push({ accountId: id, code, lastSyncAt, tell })
     }
-    if (status === 'needs-sign-in') warn('needs-sign-in')
+    if (status === 'needs-sign-in')
+      warn(
+        'needs-sign-in',
+        `The login of ${email} has ended, so its events are old. Tell the user to run this on the server ${hostname()}: ` +
+          loginCommand(provider, email)
+      )
     else if (status === 'error') warn('sync-error')
     else if (lastSyncAt === null) warn('never-synced')
     else if (!google.current(id) || status === 'syncing') warn('sync-pending')
     else if (Date.now() - lastSyncAt > 3600_000 || lastSyncAt > Date.now()) warn('stale')
     const visible = calendars.filter((c) => c.accountId === id && c.visible)
-    if (missing.some((c) => c.accountId === id)) warn('calendar-unavailable')
+    if (missing.includes(id)) warn('calendar-unavailable')
     if (!visible.length) warn('no-visible-calendar')
     else if (
       visible.some(
@@ -132,32 +134,35 @@ export function warnings(store: Store, google: Google, range?: Range, only?: num
   return result
 }
 
-export function agentApi(
-  store: Store,
-  google: Google,
-  signs: SignIns,
-  registration: string,
-  origin: string
-) {
+export function agentApi(store: Store, google: Google, registration: string) {
   const db = store.db
   function register(body: Body, program: boolean): object {
-    const name = cleanName(body.name)
-    requireValid(name)
+    const wanted = cleanName(body.name)
+    requireValid(wanted)
+    const refuse = (why: string): never => {
+      log(`${program ? 'App' : 'Agent'} ${wanted}: refused, registration_limit`)
+      throw new Failure(429, 'registration_limit', why)
+    }
+    const { clients } = store.policy
+    if (clients.filter((c) => c.level === 'pending').length >= MAX_PENDING)
+      refuse(`Three agents are waiting already. Ask the user to run: ${command} allow`)
+    if (clients.length >= MAX_AGENTS)
+      refuse(
+        `Busy Peasy has ${MAX_AGENTS} agents. The user must remove one: ${command} status, then ${command} remove "<name>"`
+      )
     const token = randomToken()
-    const id = randomToken(6)
-    store.change(({ clients }) => {
-      if (
-        clients.length >= 20 ||
-        clients.filter((c) => c.level === 'pending').length >= 3 ||
-        (program && clients.some((c) => c.program && c.name.toLowerCase() === name.toLowerCase()))
-      ) {
-        log(`${program ? 'App' : 'Agent'} ${name}: refused, registration_limit`)
-        throw new Failure(429, 'registration_limit')
-      }
-      clients.push({ name, program, id, digest: hash(token), level: 'pending' })
+    const client: Client = {
+      id: randomToken(6),
+      name: freeName(wanted, clients),
+      program,
+      digest: hash(token),
+      level: 'pending'
+    }
+    store.change((policy) => {
+      policy.clients.push(client)
     })
-    log(`${program ? 'App' : 'Agent'} ${name} (${id}): asked for access`)
-    return { result: { token, name, id } }
+    log(label(client) + ': asked for access')
+    return { result: { token, name: client.name } }
   }
 
   return async (req: IncomingMessage, body: Body): Promise<object> => {
@@ -172,63 +177,50 @@ export function agentApi(
     }
     const token = req.headers.authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
     if (!token) throw new Failure(401, 'unauthorized')
-    const check = (): Client => {
-      if (own && token === registration)
-        return { id: 'own', name: 'this user', program, digest: '', level: 'read' }
-      const client = store.policy.clients.find((c) => c.digest === hash(token!))
-      if (!client) throw new Failure(401, 'unauthorized')
-      if (program !== client.program) throw new Failure(403, 'forbidden')
-      if (store.policy.access !== 'read') throw new Failure(403, 'denied')
-      if (client.level === 'pending')
+    if (token === registration && name === 'register' && post) return register(body, program)
+    const check = (): void => {
+      // Up to 0.5.23 this token was enough to read.
+      if (token === registration)
         throw new Failure(
           403,
-          'waiting',
-          'Request ' +
-            client.id +
-            '. Verify the private .id file and use the dashboard bookmark for ' +
-            origin +
-            '/.'
+          'not_registered',
+          `This client is older than Busy Peasy. Restart the agent, then try again. A script must register first: ${guide}`
         )
-      if (client.level !== (program ? 'calendar' : 'read')) throw new Failure(403, 'denied')
-      return client
+      const client = store.policy.clients.find((c) => c.digest === hash(token))
+      if (!client) throw new Failure(401, 'unauthorized')
+      if (program !== client.program) throw new Failure(403, 'forbidden')
+      if (client.level === 'pending') throw new Failure(403, 'waiting', waiting(client))
+      if (client.level === 'off') throw new Failure(403, 'denied', denied(client.name))
     }
-    const client = token === registration && !own ? null : check()
-    if (!program && name === 'help' && req.method === 'GET')
+    // An agent lists its tools before the user has allowed it.
+    if (!program && name === 'help' && req.method === 'GET') {
+      if (token !== registration && !store.policy.clients.some((c) => c.digest === hash(token)))
+        throw new Failure(401, 'unauthorized')
       return {
         result: {
-          methods: Object.fromEntries(offered),
+          methods,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           about:
             'Read only. Warnings mean the cached schedule may be incomplete. Never confirm free time with a warning.'
         }
       }
-    if (!client) {
-      if (post && name === 'register' && store.policy.access === 'read')
-        return register(body, program)
-      throw new Failure(403, 'forbidden')
     }
+    check()
     if (!post || (program && name !== 'listEvents') || writes.includes(name) || name === 'register')
       throw new Failure(403, 'forbidden')
     if (desktop.includes(name)) throw new Failure(400, 'no_window', 'This service has no window.')
-    if (own && pageOnly.includes(name))
-      throw new Failure(400, 'use_login', `Run this on the server: ${command} login name@gmail.com, or for Outlook: ${command} login outlook`)
+    if (name === 'startSignIn' || name === 'addAccount')
+      throw new Failure(
+        400,
+        'use_login',
+        `Run this on the server: ${command} login name@gmail.com, or for Outlook: ${command} login outlook`
+      )
     if (name === 'findFreeSlots' || name === 'getFreeBusy')
       throw new Failure(409, 'availability_unknown')
     let result: unknown
     let range: Range | undefined
     let only: number | undefined
     switch (name) {
-      case 'startSignIn':
-      case 'addAccount':
-        return {
-          result: await signs.agent(client.id, name, body).catch((error) => {
-            log(`Login refused for agent ${client.name} (${client.id}): ${cause(error)}`)
-            throw error
-          })
-        }
-      case 'getSignIn':
-      case 'cancelSignIn':
-        return { result: await signs.agent(client.id, name, body) }
       case 'listAccounts':
         result = listAccounts(db)
         break

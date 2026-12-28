@@ -7,16 +7,9 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fakeOutlook, outlookApi } from './fake-outlook.mjs'
 
-export const product = 'https://busy-peasy.bonobo-senate.com'
-export const bindings = {
-  GOOGLE_WEB_ID: 'mock-web',
-  GOOGLE_WEB_SECRET: 'mock-web-secret',
-  GRANT_KEY: Buffer.alloc(32, 7).toString('base64url')
-}
-
 let keys
 const dir = process.env.STATE_DIRECTORY
-const settings = () => dir ? JSON.parse(readFileSync(join(dir, 'fake'), 'utf8')) : {}
+const settings = () => JSON.parse(readFileSync(join(dir, 'fake'), 'utf8'))
 const now = Date.now
 Date.now = () => now() + (settings().offset || 0)
 const timeout = AbortSignal.timeout.bind(AbortSignal)
@@ -34,16 +27,16 @@ const scope =
 const reply = (data, status = 200) => Response.json(data, { status })
 const log = (label) => appendFileSync(join(dir, 'actions'), label + '\n')
 // The test checks that none of these values is in the service log.
-const secret = (value) => dir && appendFileSync(join(dir, 'secrets'), value + '\n')
-function grant(code, verifier) {
-  const { nonce, challenge, sub, email, bad, client, scopes } = JSON.parse(code)
+const secret = (value) => appendFileSync(join(dir, 'secrets'), value + '\n')
+function grant(code, verifier, client) {
+  const { nonce, challenge, sub, email, bad, scopes } = JSON.parse(code)
   secret(code)
   secret(verifier)
   if (createHash('sha256').update(verifier).digest('base64url') !== challenge) return reply({}, 400)
   const time = Math.floor(Date.now() / 1000)
   const payload = {
     iss: 'https://accounts.google.com',
-    aud: client ?? process.env.GOOGLE_CLIENT_ID,
+    aud: client,
     sub,
     email,
     nonce,
@@ -69,17 +62,11 @@ function signed(payload) {
   return data + '.' + signature
 }
 
-if (dir) await fakeOutlook(settings)
+await fakeOutlook(settings)
 const originalFetch = globalThis.fetch
 globalThis.fetch = async (input, init) => {
   const url = new URL(input)
   const mode = settings()
-  if (url.origin === product) {
-    if (mode.siteDown) return reply({}, 503)
-    const { default: site } = await import('../website/google.mjs')
-    return site.fetch(new Request(url, init), bindings)
-  }
-  if (!dir && url.hostname === '127.0.0.1') return originalFetch(input, init)
   // Nothing listens there, so this is the error of a real broken connection.
   if (mode.networkDown) return originalFetch('http://127.0.0.1:65535')
   // The real browser, for the Outlook login.
@@ -91,14 +78,8 @@ globalThis.fetch = async (input, init) => {
     })
   if (url.href === 'https://oauth2.googleapis.com/token') {
     const params = init.body
-    const web = params.get('client_id') === 'mock-web'
-    // The Worker's compatibility date rejects 'error'. Never follow token redirects.
-    if (web && init.redirect !== 'manual') throw new TypeError('Expected manual Web token redirects')
-    if (
-      params.get('client_secret') !== (web ? 'mock-web-secret' : 'mock-client-secret') ||
-      (!web && params.get('client_id') !== (process.env.GOOGLE_CLIENT_ID ?? 'mock-native.apps.googleusercontent.com'))
-    )
-      return reply({}, 400)
+    const client = params.get('client_id')
+    secret(params.get('client_secret'))
     if (params.has('code')) {
       let code
       try {
@@ -112,11 +93,9 @@ globalThis.fetch = async (input, init) => {
         // A second command must start in this time, also on a slow test machine.
         await sleep(1500)
       }
-      return grant(params.get('code'), params.get('code_verifier'))
+      return grant(params.get('code'), params.get('code_verifier'), client)
     }
     const refresh = params.get('refresh_token')
-    if (refresh.endsWith('-web') && !web) return reply({}, 400)
-    if (web) log('web-renewal')
     if (mode.delayRefresh) {
       log('delayed-renewal')
       await sleep(350)
@@ -130,7 +109,7 @@ globalThis.fetch = async (input, init) => {
       id_token: mode.wrongRefresh
         ? signed({
             iss: 'https://accounts.google.com',
-            aud: process.env.GOOGLE_CLIENT_ID,
+            aud: client,
             sub: 'changed',
             email: sub + '@example.com',
             email_verified: true,
@@ -141,9 +120,9 @@ globalThis.fetch = async (input, init) => {
       access_token: 'marker-access-' + sub,
       refresh_token: 'marker-rotated-' + sub,
       expires_in: 3600,
-      scope:
-        mode.refreshScope ??
-        (mode.widerGrant ? scope + ' https://www.googleapis.com/auth/calendar.events' : scope)
+      scope: mode.widerGrant
+        ? scope + ' https://www.googleapis.com/auth/calendar.events'
+        : scope
     })
   }
   if (

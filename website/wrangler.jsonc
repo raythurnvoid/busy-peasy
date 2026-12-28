@@ -1,8 +1,9 @@
-// Static preview only. Use scripts/website/wrangler.jsonc for all product deployments.
+// The download site. Static files only. Deploy: pnpm dlx wrangler deploy --config website/wrangler.jsonc
 {
-  "name": "busy-peasy-static-preview",
+  "name": "busy-peasy-website",
+  "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "preview_urls": false,
-  "compatibility_date": "2026-10-01",
-  "assets": { "directory": "." }
+  "assets": { "directory": "." },
+  "routes": [{ "pattern": "busy-peasy.bonobo-senate.com", "custom_domain": true }]
 }

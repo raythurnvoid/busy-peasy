@@ -2,14 +2,44 @@ import { once } from 'node:events'
 import type { Socket } from 'node:net'
 import type { Interface } from 'node:readline/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { findAccount, getAccount, listAccounts } from '../db/accounts'
+import { findAccount, getAccount } from '../db/accounts'
 import { cause, log } from '../log'
 import { BrowserLogin } from './browser-login'
-import { removeAccount } from './dashboard'
-import type { Config, Google } from './google'
+import type { Google, OAuthClient } from './google'
 import { OutlookLogin } from './outlook-login'
-import type { SignIns } from './sign-in'
-import { command, explain, Failure, own, requireValid, type Store } from './store'
+import { explain, Failure, loginCommand, type Store } from './store'
+import type { Request, Say } from './terminal'
+
+// The sign-ins that are open or ended a short time ago.
+export class Logins {
+  // The last one of `busy-peasy login outlook`.
+  outlook?: OutlookLogin
+  // The last one of `busy-peasy login` for each email.
+  readonly emails = new Map<string, BrowserLogin>()
+
+  // The service stops. Its open logins end with it.
+  stop(): void {
+    const why = 'the service stopped'
+    this.outlook?.end('cancelled', undefined, undefined, why)
+    for (const login of this.emails.values()) login.cancel(why)
+  }
+
+  // Keep the result briefly so a second command can explain a used or expired link.
+  sweep(): void {
+    const old = Date.now() - 10 * 60_000
+    if (this.outlook && !this.outlook.active && this.outlook.expiresAt <= old)
+      this.outlook = undefined
+    for (const [email, login] of this.emails) if (login.expiresAt <= old) this.emails.delete(email)
+  }
+
+  removed(id: number): void {
+    for (const [email, login] of this.emails) {
+      if (login.target.accountId !== id && login.savedId !== id) continue
+      login.cancel('an account was removed')
+      this.emails.delete(email)
+    }
+  }
+}
 
 // The address of the last page. A chat can add quotes, spaces and line breaks to it.
 function paste(login: BrowserLogin, text: string): Promise<void> {
@@ -22,22 +52,21 @@ function paste(login: BrowserLogin, text: string): Promise<void> {
 }
 
 // Serves `busy-peasy login EMAIL [ADDRESS]`. Without an address it makes a new link. The sign-in stays
-// open here for ten minutes, so a second command can finish it. Replies are JSON lines. The last one has the exit code.
-// `busy-peasy login outlook [EMAIL]` has no second command. It runs until the user has signed in.
+// open here for ten minutes, so a second command can finish it.
+// `busy-peasy login outlook [EMAIL]` has no second command. In a terminal it runs until the user has signed in.
+// `busy-peasy disconnect [outlook] EMAIL` removes an account.
 export async function emailLogin(
-  request: { email?: string; address?: string; terminal: boolean; disconnect?: true; outlook?: true },
+  request: Request,
   input: Interface,
   socket: Socket,
-  signs: SignIns,
-  config: Config,
+  say: Say,
+  logins: Logins,
+  client: OAuthClient,
   store: Store,
   google: Google
 ): Promise<void> {
-  const say = (text: string, more: { ask?: true; code?: number } = {}): void => {
-    if (!socket.destroyed) socket.write(JSON.stringify({ text, ...more }) + '\n')
-  }
   let email = request.email?.toLowerCase() ?? ''
-  const again = `${command} login ${request.outlook ? 'outlook ' : ''}${email}`.trimEnd()
+  const again = loginCommand(request.outlook ? 'outlook' : 'google', email)
   const fail = (text: string, retry = false): void =>
     say(text + (retry ? '\nNew link: ' + again : '') + '\n', { code: 1 })
 
@@ -72,30 +101,40 @@ export async function emailLogin(
     // The log shows the email. An address of the last page pasted without a space must not pass.
     if (!(request.outlook && !email) && !/^[^\s@:/?%=]+@[^\s@:/?%=&'"]+\.[^\s@:/?%=&'"]+$/.test(email))
       throw new Failure(400, 'invalid_email')
+    if (request.command === 'disconnect') {
+      const provider =
+        !request.outlook && findAccount(store.db, 'google', email) ? 'google' : 'outlook'
+      const id = findAccount(store.db, provider, email)?.id
+      if (!id) return fail(email + ' is not connected.')
+      store.remove(id)
+      log(`Account #${id} ${email}: removed with busy-peasy disconnect`)
+      google.invalidate(id, 'removed')
+      logins.removed(id)
+      const where = provider === 'outlook' ? 'Outlook' : 'Google'
+      return say(
+        `Disconnected ${email} (${where}). Its calendars and login are deleted here.\n`,
+        { code: 0 }
+      )
+    }
     if (request.outlook) {
       const login = new OutlookLogin(email || undefined, store, google)
-      signs.outlook?.end('cancelled', 'replaced', undefined, 'replaced by a newer login')
-      const { closed } = signs.outlook ?? {}
-      signs.outlook = login
-      socket.once('close', () => login.end('cancelled', undefined, undefined, 'the command stopped'))
+      logins.outlook?.end('cancelled', 'replaced', undefined, 'replaced by a newer login')
+      const { closed } = logins.outlook ?? {}
+      logins.outlook = login
+      if (request.terminal)
+        socket.once('close', () => login.end('cancelled', undefined, undefined, 'the command stopped'))
       // There is one page, so the older one must be closed.
       await closed
-      say(await login.start(say))
+      const text = await login.start(say, request.terminal)
+      // The user often sees what an agent's command prints only after it has ended.
+      if (!request.terminal) return say(text, { code: 0 })
+      say(text)
       if (login.active) await once(login.finished.signal, 'abort')
       email = login.email ?? email
       return await report(login)
     }
-    if (request.disconnect) {
-      const accountId = listAccounts(store.db).find((a) => a.email === email)?.id
-      // The shared install does this on its private page.
-      requireValid(own)
-      if (!accountId) return fail(email + ' is not connected.')
-      removeAccount(store, google, signs, accountId, 'with busy-peasy disconnect')
-      return say(`Disconnected ${email}. Its calendars and login are deleted here.\n`, { code: 0 })
-    }
-    if (!config.clientId) throw new Failure(409, 'google_not_configured')
     const accountId = findAccount(store.db, 'google', email)?.id
-    const last = signs.emails.get(email)
+    const last = logins.emails.get(email)
     if (request.address !== undefined) {
       if (!last) {
         log('Login for ' + email + ': address refused, no login is open')
@@ -120,9 +159,7 @@ export async function emailLogin(
     const login = new BrowserLogin(
       { via: 'local', accountId },
       '',
-      '',
-      config,
-      () => true,
+      client,
       async ({ grant, access }) => {
         if (grant.email !== email)
           throw new Failure(
@@ -136,7 +173,7 @@ export async function emailLogin(
       }
     )
     login.started('busy-peasy login', email)
-    signs.emails.set(email, login)
+    logins.emails.set(email, login)
     const link = await login.direct(email)
     const text =
       'Open this link in any browser:\n' +
@@ -145,7 +182,7 @@ export async function emailLogin(
     if (!request.terminal)
       return say(
         text +
-          `. Then run this within ten minutes:\n${command} login ${email} '<address>'\n` +
+          `. Then run this within ten minutes:\n${again} '<address>'\n` +
           'Keep the address private. Use - in place of the address to read it from standard input.\n',
         { code: 0 }
       )
@@ -162,13 +199,8 @@ export async function emailLogin(
     await report(login)
   } catch (error) {
     // The other failures have a line with the ID of their login.
-    if (
-      !(error instanceof Failure) ||
-      ['invalid_email', 'google_not_configured'].includes(error.code)
-    )
-      log(
-        `Login refused${(error as Failure).code === 'invalid_email' ? '' : ' for ' + email}: ${cause(error)}`
-      )
+    if (!(error instanceof Failure)) log(`Login refused for ${email}: ${cause(error)}`)
+    else if (error.code === 'invalid_email') log('Login refused: ' + cause(error))
     fail(error instanceof Failure ? error.message : explain('verification_failed')!)
   }
 }
