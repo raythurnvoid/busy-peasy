@@ -345,6 +345,7 @@ export async function call(method, params, signal) {
 
 // If the app is not running, starts the installed app in the tray once and waits for it.
 async function callOnce(method, params, askForAccess, signal) {
+  await ownReady()
   const file = readApiFile()
   try {
     if (!file) throw new Error('No agent-api.json')
@@ -406,6 +407,11 @@ function startApp() {
       (error, stdout) => resolve((!error && Number(stdout.trim())) || null)
     )
   )
+}
+
+// systemctl returns a moment before the service can answer. Without a wait the advice below would repeat.
+async function ownReady() {
+  for (let i = 0; own && i < 20 && !existsSync(apiFile); i++) await sleep(100)
 }
 
 function notRunning() {
@@ -574,6 +580,7 @@ async function emailLogin(email, address, disconnect) {
     if (process.stdin.isTTY) throw new Error('Send the last address on standard input.')
     address = await readText(process.stdin)
   }
+  await ownReady()
   const socket = createConnection(join(runtime, 'login.sock'))
   try {
     await once(socket, 'connect')
@@ -713,16 +720,18 @@ async function cli() {
   if (!command || command === 'help' || command === '--help') {
     if (server)
       console.log(
-        'busy-peasy login name@gmail.com  Add a Google account or sign in again.\n' +
+        `${program} login name@gmail.com  Add a Google account or sign in again.\n` +
           '  It prints a Google link. Open it in any browser and log in. The last page will not load. That is normal.\n' +
           '  Copy the address of that page and paste it into the command.\n' +
-          "  An agent runs a second command to finish: busy-peasy login name@gmail.com '<address>'\n" +
+          `  An agent runs a second command to finish: ${program} login name@gmail.com '<address>'\n` +
           '  Share the address only with the trusted agent you asked. Use private input if available.\n' +
-          '  Use busy-peasy login name@gmail.com - to read the address from standard input.\n' +
+          `  Use ${program} login name@gmail.com - to read the address from standard input.\n` +
           (own
-            ? 'busy-peasy disconnect name@gmail.com  Remove a Google account and its calendars from this computer.\n' +
-              'busy-peasy uninstall  Remove Busy Peasy. The calendars and logins stay until you delete them.\n'
+            ? `${program} disconnect name@gmail.com  Remove a Google account and its calendars from this computer.\n` +
+              `${program} uninstall  Remove Busy Peasy. The calendars and logins stay until you delete them.\n`
             : '  Login needs admin rights. Reading calendars needs a separate approval.\n') +
+          `${program} listEvents '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}'  Read the events of a day.\n` +
+          '  The names in brackets below are the fields of the JSON text.\n' +
           '  Guide: ' +
           guide +
           '\n'
@@ -750,7 +759,17 @@ async function cli() {
     }
     return
   }
-  const result = await call(command, json ? JSON.parse(json) : {})
+  let params = {}
+  try {
+    if (json) params = JSON.parse(json)
+  } catch {
+    throw new Error(`The text after ${command} is not JSON. "help" shows the commands and an example.`)
+  }
+  const result = await call(command, params).catch((e) => {
+    if (own && ['unknown_method', 'invalid_request', 'Invalid method'].includes(e.message))
+      e.message += `. See ${program} help`
+    throw e
+  })
   // A screenshot goes to a file: its path is the output.
   if (command === 'screenshot') {
     const path = join(tmpdir(), `busy-peasy-${Date.now()}.jpg`)

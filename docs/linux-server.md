@@ -35,6 +35,7 @@ Connected name@gmail.com. Calendar synced.
 $ ~/.local/bin/busy-peasy listEvents '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}'
 ```
 
+In the answer, `startLocal` and `endLocal` are the times in the time zone of the server.
 [The login guide](google-login.md) shows each step of the login. Busy Peasy runs after you log out and after a
 restart of the server. After your next login to the server, the short name `busy-peasy` works too on most systems.
 If the server also has the install for the whole server, the command of that one is `/usr/bin/busy-peasy`.
@@ -88,6 +89,7 @@ the answers. If an answer has `warnings`, do not tell anyone that a time is free
 | Log in to an account again | `~/.local/bin/busy-peasy login name@gmail.com` |
 | Disconnect an account and delete its calendars here | `~/.local/bin/busy-peasy disconnect name@gmail.com` |
 | Remove Busy Peasy | `~/.local/bin/busy-peasy uninstall` |
+| Remove it from your agent too | `claude mcp remove --scope user busy-peasy` or `codex mcp remove busy-peasy` |
 | See what happened, with the reason of each failure | `journalctl --user -u busy-peasy --since today` |
 
 After `disconnect`, Google still lists Busy Peasy as an app with access to the account. You can remove it on
