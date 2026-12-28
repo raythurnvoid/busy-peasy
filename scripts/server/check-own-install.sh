@@ -154,9 +154,15 @@ echo 'PASS a second user cannot read the files, the key or the sockets'
 old=$(pid bp-own)
 sleep 12
 test "$(pid bp-own)" = "$old"
+# As a reboot does: the session of the user ends, its folder in /run goes away, then the system starts the session.
+# Old sockets in that folder would block the new session here: GitHub's VM gives each user the XDG_RUNTIME_DIR of runner.
+grep ^XDG_ /etc/environment || true
 session=user@$(id -u bp-own).service
 systemctl is-active "$session"
-sudo systemctl restart --no-block "$session"
+sudo systemctl stop "$session" "user-runtime-dir@$(id -u bp-own).service"
+sudo test ! -e "$run"
+test -z "$(pid bp-own)"
+sudo systemctl start --no-block "$session"
 for i in {1..150}; do
   now=$(pid bp-own)
   if test -n "$now" && test "$now" != "$old" && sudo test -f "$run/agent-api.json"; then break; fi
