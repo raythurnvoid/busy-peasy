@@ -14,9 +14,7 @@ export class OutlookLogin {
   error?: string
   message?: string
   savedId?: number
-  firstSync?: AbortSignal
   // The account that signed in.
-  email?: string
   closed: Promise<unknown> = Promise.resolve()
   // When the link stops working. After the end: when it ended.
   expiresAt = Date.now() + 10 * 60_000
@@ -130,7 +128,6 @@ export class OutlookLogin {
   }
 
   private async save(token: OutlookToken): Promise<void> {
-    this.email = token.upn
     this.note(
       `Microsoft account ${token.upn}${emailMatch(token.upn, this.wanted)}, ${tokenLasts(token)}`
     )
@@ -144,7 +141,7 @@ export class OutlookLogin {
     if (!this.active) return
     this.savedId = this.store.saveOutlook(token.upn, cookies)
     this.note(`saved account #${this.savedId} ${token.upn}`)
-    this.firstSync = this.google.connect(this.savedId, outlookAccess(token), this.logId)
+    this.google.connect(this.savedId, outlookAccess(token), this.logId)
     this.end('done', undefined, 'You are signed in. The server reads the calendar now.')
   }
 

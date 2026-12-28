@@ -95,13 +95,13 @@ address() {
   node -e '
     const args = new URL(process.argv[1]).searchParams
     const get = (name) => args.get(name)
-    const code = JSON.stringify({ sub: "one", email: get("login_hint"), redirect: get("redirect_uri"),
+    const code = JSON.stringify({ sub: "one", email: "one@example.com", redirect: get("redirect_uri"),
       nonce: get("nonce"), challenge: get("code_challenge"), scopes: get("scope") })
     console.log(get("redirect_uri") + "?" + new URLSearchParams({ state: get("state"), code }))' "$1"
 }
 login() {
-  own "$installed login one@example.com </dev/null" >"$RUNNER_TEMP/out"
-  grep -qF "$installed login one@example.com '<address>'" "$RUNNER_TEMP/out"
+  own "$installed login google </dev/null" >"$RUNNER_TEMP/out"
+  grep -qF "$installed login google '<address>'" "$RUNNER_TEMP/out"
   address "$(grep '^https://accounts\.google\.com/' "$RUNNER_TEMP/out")"
 }
 range="{\"start\":\"$(date -u +%F)T00:00Z\",\"end\":\"$(date -u -d tomorrow +%F)T00:00Z\"}"
@@ -118,11 +118,11 @@ reads() {
   done
   return 1
 }
-own "$installed login one@example.com -" <<<"$(login)" | grep -qx 'Connected one@example.com. Calendar synced.'
+own "$installed login google -" <<<"$(login)" | grep -qxF 'Connected one@example.com. Your calendar is syncing in the background.'
 refused 'waiting for the user to allow "Busy Peasy CLI"' own "$installed listEvents '$range'"
 allow 'Busy Peasy CLI'
 reads
-echo 'PASS install without sudo, login with an email, read after the user allowed it in a terminal'
+echo 'PASS install without sudo, login google, read after the user allowed it in a terminal'
 
 own "$installed login outlook </dev/null" >"$RUNNER_TEMP/outlook"
 node scripts/server/outlook-user.mjs "$(grep '^http://.*#' "$RUNNER_TEMP/outlook")" two@example.com
@@ -152,7 +152,7 @@ own "$installed help" | grep -F "$installed listEvents '{" >/dev/null
 refused 'not JSON. "help" shows' own "$installed logn one@example.com"
 # An agent that restarts the service reads at once.
 own "systemctl --user restart busy-peasy && $installed listAccounts" | grep one@example.com >/dev/null
-refused 'No sign-in is open' own "systemctl --user restart busy-peasy && $installed login one@example.com 'http://127.0.0.1:1/callback?state=1&code=1'"
+refused 'No sign-in is open' own "systemctl --user restart busy-peasy && $installed login google one@example.com 'http://127.0.0.1:1/callback?state=1&code=1'"
 # The shell of an agent can have nothing but HOME.
 sudo -u bp-own env -i HOME=/home/bp-own /home/bp-own/.local/bin/busy-peasy listAccounts | grep -q one@example.com
 # No port is open.
@@ -219,7 +219,7 @@ own "sh $web/install-$version.sh" | tee "$RUNNER_TEMP/out"
 grep -qF 'New: each agent and script asks once before it can read.' "$RUNNER_TEMP/out"
 grep -qF 'This server also has the old Busy Peasy for the whole server.' "$RUNNER_TEMP/out"
 sudo rmdir /opt/busy-peasy
-refused 'No sign-in is open' own "$installed login one@example.com '$last'"
+refused 'No sign-in is open' own "$installed login google '$last'"
 test "$(own "cat $data/program/version")" = "$version"
 test "$(own "ls -d $data/busy-peasy-program.* | wc -l")" = 1
 reads

@@ -30,14 +30,15 @@ const unknown = (name: string): string =>
 function question({ name, program }: Client, clients: Client[]): string {
   const others = clients.filter((c) => c.name !== name)
   return (
-    `"${name}" asks to read your calendars.\n` +
+    `"${name}" asks for access to your calendars.\n` +
     (program
       ? 'It would get only titles, times and the names of guests. It cannot change anything.\n'
-      : 'It could read all events of all accounts in Busy Peasy on this server. It cannot change them.\n') +
+      : 'Full access lets it read and change events in all accounts, send invites and answer them.\n') +
     `Allow it only if you just started this ${program ? 'app' : 'agent'}.\n` +
     (isTwin(name, others)
       ? `You already have an agent named "${baseName(name)}". If you did not start a second one, choose Cancel.\n`
       : '') +
+    (program ? '' : '  f = Allow full access\n') +
     '  a = Allow read only\n  c = Cancel\n'
   )
 }
@@ -61,27 +62,25 @@ async function allow(
       { code: 1 }
     )
   for (const client of chosen) {
-    if (client.level === 'read' || client.level === 'calendar') {
+    if (client.level === 'calendar') {
       say(`"${client.name}" can read your calendars already.\n`)
       continue
     }
     let key = ''
-    while (key !== 'a' && key !== 'c') {
+    while (key !== 'a' && key !== 'c' && (client.program || key !== 'f')) {
       say(question(client, clients), { ask: true })
       key = (await answer()).trim().toLowerCase()
     }
-    const allowed = client.program ? 'calendar' : 'read'
+    const level = key === 'c' ? 'off' : client.program ? 'calendar' : key === 'f' ? 'full' : 'read'
     store.change((policy) => {
       const saved = policy.clients.find((c) => c.id === client.id)
-      if (saved) saved.level = key === 'a' ? allowed : 'off'
+      if (saved) saved.level = level
     })
-    log(
-      label(client) +
-        (key === 'c' ? ': denied' : ': allowed, ' + (client.program ? 'summaries' : 'read only'))
-    )
+    const access = level === 'calendar' ? 'summaries' : level === 'full' ? 'full access' : 'read only'
+    log(label(client) + (level === 'off' ? ': denied' : ': allowed, ' + access))
     say(
-      key === 'a'
-        ? `"${client.name}" can read your calendars now.\n`
+      level !== 'off'
+        ? `"${client.name}" can read${level === 'full' ? ' and change' : ''} your calendars now.\n`
         : `"${client.name}" cannot read your calendars. Changed your mind? Run: ${command} allow "${client.name}"\n`
     )
   }
@@ -112,22 +111,26 @@ const time = (ms: number): string =>
 function accountState({ provider, email, status, lastSyncAt }: Account): string {
   if (status === 'needs-sign-in') return 'THE LOGIN HAS ENDED. Run: ' + loginCommand(provider, email)
   const last = lastSyncAt ? 'synced ' + time(lastSyncAt) : 'not synced yet'
-  if (status === 'error') return `the last sync failed, it tries again every two minutes. Before that: ${last}`
+  if (status === 'syncing') return lastSyncAt ? 'syncing now, last ' + last : 'syncing now'
+  if (status === 'error') return `the last sync failed, it will retry automatically. Before that: ${last}`
   return last
 }
 
 function clientState({ name, level }: Client): string {
+  if (level === 'full') return 'can read and change events'
   if (level === 'pending') return `waiting for you. Run: ${command} allow`
   if (level === 'off') return `cannot read. To allow it, run: ${command} allow "${name}"`
   return level === 'read' ? 'can read' : 'can read titles, times and the names of guests'
 }
 
 function status(store: Store, { outlook }: Logins, version: string): string {
-  const accounts = listAccounts(store.db).map(
-    (a) => `${a.email} (${a.provider === 'outlook' ? 'Outlook' : 'Google'}): ${accountState(a)}`
-  )
+  const accounts = listAccounts(store.db).map((a) => {
+    const readOnly = a.provider === 'google' && a.status !== 'needs-sign-in' && !store.grant(a.id).editable
+    const edit = readOnly ? `. Read only. To change events, run: ${loginCommand('google', a.email)}` : ''
+    return `${a.email} (${a.provider === 'outlook' ? 'Outlook' : 'Google'}): ${accountState(a)}${edit}`
+  })
   if (!accounts.length)
-    accounts.push(`None yet. Add one: ${command} login name@gmail.com, or for Outlook: ${command} login outlook`)
+    accounts.push(`None yet. Add one: ${command} login google, or for Outlook: ${command} login outlook`)
   if (outlook?.active) accounts.push(`Outlook sign-in: open until ${time(outlook.expiresAt)}`)
   else if (outlook && !outlook.savedId)
     accounts.push('Outlook sign-in: ' + (outlook.message ?? explain(outlook.error ?? outlook.status)))

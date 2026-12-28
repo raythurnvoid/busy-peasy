@@ -12,7 +12,7 @@ export function randomToken(bytes = 32): string {
 // The short name can be missing in the shell of an agent.
 export const command = '~/.local/bin/busy-peasy'
 export const loginCommand = (provider: Provider, email: string): string =>
-  `${command} login ${provider === 'outlook' ? 'outlook ' : ''}${email}`.trimEnd()
+  `${command} login ${provider} ${email}`.trimEnd()
 
 export function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
@@ -31,8 +31,7 @@ const texts: Record<string, string | undefined> = {
     'This is not the Google account you want to reconnect. Nothing changed. Start again and choose that account.',
   account_not_found: 'No saved Google account has this number.',
   storage_error: 'Busy Peasy could not save this. Is the disk full? Nothing changed.',
-  // busy-peasy login EMAIL
-  invalid_email: `This is not an email address. Use: ${command} login name@gmail.com`,
+  invalid_email: `This is not an email address. Use: ${command} login google`,
   callback_unavailable: 'The server could not start the sign-in. Try again.',
   browser_unavailable:
     'The browser for the sign-in did not start on this server. The log of Busy Peasy has the reason.',
@@ -85,7 +84,7 @@ export interface Client {
   name: string
   program: boolean
   digest: string
-  level: 'pending' | 'off' | 'read' | 'calendar'
+  level: 'pending' | 'off' | 'read' | 'full' | 'calendar'
 }
 
 // For the log.
@@ -100,6 +99,7 @@ export interface Grant {
   sub: string
   email: string
   refresh: string
+  editable?: true
 }
 
 export class Store {
@@ -132,6 +132,14 @@ export class Store {
           UPDATE event_sequence SET last_id=max(last_id+1, new.id) WHERE id=1;
           UPDATE events SET id=(SELECT last_id FROM event_sequence WHERE id=1)
             WHERE id=new.id AND new.id < (SELECT last_id FROM event_sequence WHERE id=1);
+        END;
+      CREATE TABLE IF NOT EXISTS calendar_sequence (id INTEGER PRIMARY KEY, last_id INTEGER NOT NULL);
+      INSERT OR IGNORE INTO calendar_sequence SELECT 1, coalesce(max(id), 0) FROM calendars;
+      CREATE TRIGGER IF NOT EXISTS assign_calendar_id AFTER INSERT ON calendars
+        BEGIN
+          UPDATE calendar_sequence SET last_id=max(last_id+1, new.id) WHERE id=1;
+          UPDATE calendars SET id=(SELECT last_id FROM calendar_sequence WHERE id=1)
+            WHERE id=new.id AND new.id < (SELECT last_id FROM calendar_sequence WHERE id=1);
         END;
       CREATE TABLE IF NOT EXISTS missing_calendars (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

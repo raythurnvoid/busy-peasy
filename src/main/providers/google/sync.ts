@@ -10,7 +10,7 @@ import { popups, toRecord, type GoogleEvent } from './map'
 export interface GoogleSyncDeps extends GoogleDeps {
   db: Db
   now(): number
-  readOnly?: boolean
+  server?: 'read' | 'full'
   signal?: AbortSignal
 }
 
@@ -60,16 +60,16 @@ export async function syncGoogleAccount(
   let pageToken: string | undefined
   do {
     const query = new URLSearchParams({ maxResults: '250', ...(pageToken && { pageToken }) })
-    if (deps.readOnly) query.set('showHidden', 'true')
+    if (deps.server) query.set('showHidden', 'true')
     const page = await googleRequest<ListPage<GoogleCalendar>>(deps, `${GOOGLE_BASE}users/me/calendarList?${query}`)
-    if (deps.readOnly) checkPage(page, seen)
+    if (deps.server) checkPage(page, seen)
     calendars.push(...(page.items ?? []))
     pageToken = page.nextPageToken
   } while (pageToken)
 
   const live = calendars.filter((c) => !c.deleted)
   deps.signal?.throwIfAborted()
-  if (deps.readOnly && (!live.some((c) => c.primary) || live.some((c) => !c.id)))
+  if (deps.server && (!live.some((c) => c.primary) || live.some((c) => !c.id)))
     throw new Error('Incomplete calendar list')
   syncCalendarList(
     deps.db,
@@ -78,7 +78,7 @@ export async function syncGoogleAccount(
       remoteId: c.id,
       name: c.summaryOverride ?? c.summary ?? c.id,
       color: c.backgroundColor ?? '#039BE5',
-      canEdit: !deps.readOnly && (c.accessRole === 'owner' || c.accessRole === 'writer'),
+      canEdit: deps.server !== 'read' && (c.accessRole === 'owner' || c.accessRole === 'writer'),
       isPrimary: c.primary === true,
       defaultReminders: popups(c.defaultReminders),
       conference: c.conferenceProperties?.allowedConferenceSolutionTypes?.includes('hangoutsMeet') ? 'meet' : null,
@@ -155,7 +155,7 @@ async function runSync(
   const generation = full ? calendar.generation + 1 : calendar.generation
   // A sync token cannot be combined with timeMin/timeMax, so incremental results can fall outside the window.
   // Google uses the calendar zone for date-only events. The server displays them in its own zone.
-  const margin = deps.readOnly ? 2 * ALL_DAY_SLACK : 0
+  const margin = deps.server ? 2 * ALL_DAY_SLACK : 0
   const base: Record<string, string> = full
     ? {
         timeMin: new Date(windowStart - margin).toISOString(),
@@ -173,13 +173,13 @@ async function runSync(
       deps,
       `${GOOGLE_BASE}calendars/${encodeURIComponent(calendar.remoteId)}/events?${query}`
     )
-    if (deps.readOnly) checkPage(page, seen)
+    if (deps.server) checkPage(page, seen)
     for (const event of page.items ?? []) {
       // Cancelled entries only promise an id. Deleting a series id also deletes its instances.
       const record = event.status === 'cancelled' ? null : toRecord(event)
-      if (deps.readOnly && (!event.id || (record && !(record.end >= record.start))))
+      if (deps.server && (!event.id || (record && !(record.end >= record.start))))
         throw new Error('Invalid event')
-      const slack = deps.readOnly && record?.allDay ? ALL_DAY_SLACK : 0
+      const slack = deps.server && record?.allDay ? ALL_DAY_SLACK : 0
       latest.set(
         event.id,
         record && record.end > windowStart - slack && record.start < windowEnd + slack

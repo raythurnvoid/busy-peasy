@@ -7,21 +7,25 @@ description: Read and change the user's calendars (Google and Microsoft 365, all
 
 # Busy Peasy: the user's calendar
 
-If MCP reports a read-only Linux server, use its listed tools for calendar reads. It has no window or event edits.
+Before you create, change or delete an event that has guests, say what you will do. Guests get emails (`notify`).
+
+On a Linux server use the listed calendar tools. There is no window. Changes need full access for your agent.
+If the user allowed only reads, report a blocked edit. Never change your own access or use another agent's name.
 Check listEvents for the exact range. With any warning, tell the user why free time is unknown. If a warning has the
 field `tell`, show that text to the user at once.
 The user allows you once: the first answer has the command `~/.local/bin/busy-peasy allow`. Show it to the user, then
 stop. Never run it yourself. Ask the user to tell you when it is done, then call again.
 To add a Google account there or sign in again:
 
-1. Only when the user asks, run `~/.local/bin/busy-peasy login name@gmail.com` without a terminal on that server.
+1. Only when the user asks, run `~/.local/bin/busy-peasy login google` without a terminal on that server.
    This prints the link and ends.
 2. Give the user the link. They log in with any browser. The last page does not load. That is normal.
 3. Request the last address privately. It starts with `http://127.0.0.1`. Use a private input when available.
    Never repeat the address. It contains a one-use code.
-4. Within ten minutes run `~/.local/bin/busy-peasy login name@gmail.com '<address>'`. Prefer
-   `~/.local/bin/busy-peasy login name@gmail.com -` with the address on standard input to keep it out of command logs.
-5. `Connected` means saved. Only `Calendar synced` confirms the first sync. Report any delay or error.
+4. Within ten minutes run `~/.local/bin/busy-peasy login google '<address>'`. Prefer
+   `~/.local/bin/busy-peasy login google -` with the address on standard input to keep it out of command logs.
+   To reconnect a specific account, put its email after `google` in both commands.
+5. `Connected` means saved. Check `~/.local/bin/busy-peasy status` for background sync. Report any delay or error.
 
 For an Outlook (Microsoft 365) account there, only when the user asks, run `~/.local/bin/busy-peasy login outlook`. To sign
 in again, add the address of the account. It prints a link and ends. Give the user the link. They open it and sign in at
@@ -42,7 +46,6 @@ gives agents a local API. Every calendar action goes through it.
 - Only the user signs in. Use `addAccount` for the normal window. With Full access, `startSignIn` with
   `via: "local"` returns the Google link and opens it in the browser here. The user picks the account.
   Poll `getSignIn`. Never ask for passwords, codes or tokens.
-- Before you create, change or delete an event that has guests, say what you will do. Guests get emails (`notify`).
 - Show times to the user in their time zone. `listEvents` gives `startLocal` and `endLocal`.
 - If the user asks you to write an app or a script that reads the calendar, do not use this CLI in it. Use the App API:
   `app-api.md`, in the folder of the CLI file below.
@@ -89,10 +92,10 @@ If the app is closed, the first call starts it in the tray.
 ## Errors
 
 - **"The user turned off"**: the user said no. Respect it. Do not register under another name.
-- The first call shows a prompt in Busy Peasy. Let the pending call wait for the user's answer.
+- On Windows the first call shows a prompt in Busy Peasy. Let the pending call wait for the user's answer.
 - **"not running, or its agent access is off"**: check that Busy Peasy is running. If the user turned agent access off,
   respect that choice.
-- When you try to edit with Read only access, Busy Peasy asks for Full access in its window. If the user keeps Read
+- On Windows, when you try to edit with Read only access, Busy Peasy asks for Full access in its window. If the user keeps Read
   only or has limited all agents to Read only, report that the edit was blocked.
 - **409, asking**: a prompt is open for another agent. Window commands wait until the user answers it; reads still
   work.

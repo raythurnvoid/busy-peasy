@@ -53,7 +53,7 @@ const control = (options = {}) => write('d/fake', JSON.stringify(options))
 let service
 let output = ''
 let registration
-let mcp
+const clients = []
 const key = randomBytes(32)
 const markers = [
   'marker-',
@@ -249,13 +249,14 @@ async function reader() {
   await talk({ command: 'allow' }, 'a')
   return token
 }
-async function newLink(email) {
-  const { code, text } = await command('login', email)
+async function newLink(...email) {
+  const { code, text } = await command('login', 'google', ...email)
   assert.equal(code, 0, text)
   return text.split('\n')[1]
 }
-function connectMcp() {
-  mcp = spawn(runtime, [join(source, 'busy-peasy.mjs'), 'mcp'], { env })
+function connectMcp(clientInfo = { name: 'Test' }, clientEnv = env) {
+  const mcp = spawn(runtime, [join(source, 'busy-peasy.mjs'), 'mcp'], { env: clientEnv })
+  clients.push(mcp)
   const open = new Map()
   createInterface({ input: mcp.stdout }).on('line', (line) => {
     const { id, result } = JSON.parse(line)
@@ -268,7 +269,7 @@ function connectMcp() {
   return async (name, args = {}, error = false) => {
     const method = name === 'tools/list' || name === 'initialize' ? name : 'tools/call'
     const params =
-      method === 'tools/call' ? { name, arguments: args } : { clientInfo: { name: 'Test' } }
+      method === 'tools/call' ? { name, arguments: args } : { clientInfo }
     const id = ++last
     const answer = new Promise((resolve) => open.set(id, resolve))
     mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
@@ -310,7 +311,81 @@ function lastPage(link, sub, more) {
   )
 }
 
-// busy-peasy login EMAIL
+const savedLogin = (email) => ({ code: 0, text: `Connected ${email}. Your calendar is syncing in the background.\n` })
+
+async function beforeSync(t, provider) {
+  const code = await Promise.race([t.ended, sleep(3000, 'still waiting')])
+  assert.equal(code, 0, provider + ' exits before the first sync is released')
+  assert.ok(t.text.endsWith(savedLogin(one).text))
+  assert.ok((await command('status')).text.includes(one + ' (' + provider + '): syncing now'))
+}
+
+async function googleChooser() {
+  const saved = env.STATE_DIRECTORY
+  mkdirSync(path('choose'))
+  env.STATE_DIRECTORY = path('choose')
+  const google = (options = {}) => write('choose/fake', JSON.stringify(options))
+  write('choose/actions', '')
+  google({ holdSync: true })
+  await boot()
+  const token = await reader()
+  const accounts = async () => (await call(token, 'listAccounts')).result
+  const t = typed('login', 'google')
+  await t.asks(1)
+  const link = t.text.match(/https:\S+/)[0]
+  const args = new URL(link).searchParams
+  assert.equal(args.get('prompt'), 'select_account consent')
+  assert.equal(args.has('login_hint'), false)
+  t.types(lastPage(link, 'one') + '\r')
+  await waitFor(() => read('choose/actions').includes('sync-blocked'), 'Google sync blocked')
+  await beforeSync(t, 'Google')
+  google()
+  await waitFor(async () => (await accounts())[0]?.status === 'ok', 'Google sync after CLI exit')
+
+  const work = 'user@company.example'
+  const select = async (sub, more) =>
+    run(['login', 'google', '-'], lastPage(await newLink(), sub, more)).ended
+  assert.deepEqual(await select('work', { email: work }), savedLogin(work))
+  const previous = secret(2)
+  assert.deepEqual(await select('work', { email: work }), savedLogin(work))
+  assert.notEqual(secret(2), previous, 'reconnected the selected Workspace account')
+  const keep = [secret(1), secret(2)]
+  for (const [sub, more, why] of [
+    ['new', { bad: { email_verified: false } }, 'unverified email'],
+    ['other', { email: work }, 'different Google subject'],
+    ['work', { email: two }, 'same Google subject with another email']
+  ]) assert.equal((await select(sub, more)).code, 1, why)
+  const hint = await newLink(one)
+  assert.equal(new URL(hint).searchParams.get('login_hint'), one)
+  assert.equal(new URL(hint).searchParams.get('prompt'), 'consent')
+  assert.equal((await command('login', 'google', one, lastPage(hint, 'two'))).code, 1, 'targeted mismatch')
+  assert.ok(secret(1) === keep[0] && secret(2) === keep[1], 'both logins unchanged')
+  assert.deepEqual(await command('login', 'google', one, lastPage(await newLink(one), 'one')), savedLogin(one))
+  assert.deepEqual((await accounts()).map((a) => [a.id, a.email]), [[1, one], [2, work]])
+  google({ holdRefresh: true })
+  const pending = select('one')
+  await waitFor(() => read('choose/actions').includes('renewal-blocked'), 'chooser renewing before save')
+  assert.equal((await command('disconnect', one)).code, 0)
+  google()
+  const late = await pending
+  assert.equal(late.code, 1, 'disconnect wins over a pending chooser')
+  assert.match(late.text, /disconnected during sign-in/)
+  assert.deepEqual((await accounts()).map((a) => a.email), [work])
+  const next = lastPage(await newLink(), 'one')
+  assert.equal((await command('disconnect', work)).code, 0)
+  const empty = await command('login', 'google', '')
+  assert.equal(empty.code, 1, 'an empty callback leaves the chooser open')
+  assert.match(empty.text, /^Nothing was pasted\./)
+  assert.deepEqual(await command('login', 'google', ' "' + next.slice(7) + '" '), savedLogin(one),
+    'a wrapped callback for another account still works')
+  assert.deepEqual((await accounts()).map((a) => a.email), [one], 'a new chooser can reconnect after disconnect')
+  console.log('PASS disconnect during trial renewal, no late save, unrelated removal, empty and wrapped callbacks, fresh login')
+  await stop()
+  env.STATE_DIRECTORY = saved
+  console.log('PASS Google chooser, Workspace, reconnect, verified identity, targeted mismatch, CLI exits before sync')
+}
+
+// busy-peasy login google EMAIL
 async function emailLogins() {
   const saved = env.STATE_DIRECTORY
   mkdirSync(path('mail'))
@@ -325,16 +400,12 @@ async function emailLogins() {
     return rows.map((a) => '#' + a.id + ' ' + a.email + ' ' + a.status).join('\n')
   }
   const login = (email, address, input) =>
-    run(['login', email, address].filter((arg) => arg !== undefined), input).ended
+    run(['login', 'google', email, address].filter((arg) => arg !== undefined), input).ended
   const fails = async (args, text, label) =>
     assert.deepEqual(await login(...args), { code: 1, text }, label)
   const connected = async (email, address, label) =>
-    assert.deepEqual(
-      await login(email, address),
-      { code: 0, text: 'Connected ' + email + '. Calendar synced.\n' },
-      label
-    )
-  const again = (email) => '\nNew link: ' + program + ' login ' + email + '\n'
+    assert.deepEqual(await login(email, address), savedLogin(email), label)
+  const again = (email) => '\nNew link: ' + program + ' login google ' + email + '\n'
 
   const begun = (email, account = 'new account') => [
     'started with busy-peasy login, ' + account + ' ' + email,
@@ -354,7 +425,7 @@ async function emailLogins() {
         link +
         '\nLog in. The last page will not load. That is normal.\nCopy the address of that page. Then run this within ten minutes:\n' +
         program +
-        " login one@example.com '<address>'\n" +
+        " login google one@example.com '<address>'\n" +
         'Keep the address private. Use - in place of the address to read it from standard input.\n'
     },
     'the first command ends and shows the next one'
@@ -455,7 +526,7 @@ async function emailLogins() {
   )
   await saveNothing(
     two,
-    lastPage(await newLink(two), 'two', { scopes: args.get('scope').replace(/ \S+$/, '') }),
+    lastPage(await newLink(two), 'two', { scopes: args.get('scope').replace(/ \S+calendarlist.readonly/, '') }),
     'Not every calendar box was ticked at Google. Nothing changed. Start again and tick them all.',
     'one box not ticked'
   )
@@ -497,23 +568,21 @@ async function emailLogins() {
   )
   await fails(
     ['name@example'],
-    'This is not an email address. Use: ' + program + ' login name@gmail.com\n'
+    'This is not an email address. Use: ' + program + ' login google\n'
   )
-  await fails(
-    [],
-    'Use: ' + program + ' login name@gmail.com, or for Outlook: ' + program + ' login outlook\n'
-  )
-  for (const args of [[one + "'" + late], [one + late, late], [late + one]])
+  for (const args of [[one + "'" + late], [one + late, late]])
     await fails(
       args,
-      'This is not an email address. Use: ' + program + ' login name@gmail.com\n',
+      'This is not an email address. Use: ' + program + ' login google\n',
       'no space'
     )
+  await fails([late + one], 'No sign-in is open for Google.\nNew link: ' + program + ' login google\n')
   await logged(
     ['Login'],
     [
       'Login for new@example.com: address refused, no login is open',
-      ...Array(4).fill('Login refused: invalid_email')
+      ...Array(3).fill('Login refused: invalid_email'),
+      'Login for Google: address refused, no login is open'
     ],
     'refused before a login starts'
   )
@@ -522,16 +591,9 @@ async function emailLogins() {
   google({ stall: 'one' })
   const slow = login(one, lastPage(await newLink(one), 'one'))
   await waitFor(() => read('mail/actions').includes('stall'), 'first login is syncing')
+  assert.deepEqual(await slow, savedLogin(one), 'the first command only confirms the save')
   google()
-  await connected(one, lastPage(await newLink(one), 'one'), 'the later login synced')
-  assert.deepEqual(
-    await slow,
-    {
-      code: 1,
-      text: 'Connected one@example.com. A newer sign-in replaced this one during sync. Check the newer result.\n'
-    },
-    'the first command cannot claim the second sync'
-  )
+  await connected(one, lastPage(await newLink(one), 'one'), 'the later login saved')
   await logged(
     ['Login'],
     [
@@ -579,7 +641,7 @@ async function emailLogins() {
   google()
   assert.deepEqual(
     await login(one, '-', lastPage(await newLink(one), 'one') + '\n'),
-    { code: 0, text: 'Connected one@example.com. Calendar synced.\n' },
+    savedLogin(one),
     'private input finishes the login'
   )
   await logged(
@@ -669,7 +731,7 @@ async function emailLogins() {
       'an incomplete local reply keeps the login open'
     )
   const reply = await fetch(lastPage(local, 'two'))
-  assert.match(await reply.text(), /<h1>Calendar saved<\/h1>/, 'the callback finishes the sign-in')
+  assert.match(await reply.text(), /Your calendar is syncing in the background/, 'the callback finishes the sign-in')
   await fails(
     [two, lastPage(local, 'two')],
     'This address was already used, and the account is saved. An address works only once.\n',
@@ -706,11 +768,9 @@ async function emailLogins() {
   )
 
   google({ failEvents: true })
-  await fails(
-    [two, lastPage(await newLink(two), 'two')],
-    'Connected two@example.com. The first sync failed. The account is saved, and the server tries again every two minutes.\n',
-    'no false sync'
-  )
+  await connected(two, lastPage(await newLink(two), 'two'), 'no false sync')
+  await waitFor(() => accounts().includes(two + ' error'), 'first sync failed')
+  assert.match((await command('status')).text, /two@example\.com \(Google\): the last sync failed/)
   await logged(
     ['Login', 'Calendar'],
     [
@@ -721,13 +781,9 @@ async function emailLogins() {
     'the reason of a failed first sync'
   )
   google({ unauthorized: true })
-  await fails(
-    [two, lastPage(await newLink(two), 'two')],
-    'Connected two@example.com. The account is saved. Google refused calendar access. Sign in again.' +
-      again(two),
-    'a rejected sync needs another login'
-  )
-  assert.match(accounts(), /two@example\.com needs-sign-in/)
+  await connected(two, lastPage(await newLink(two), 'two'), 'saved before Google refused sync')
+  await waitFor(() => accounts().includes(two + ' needs-sign-in'), 'Google refused sync')
+  assert.ok((await command('status')).text.includes('THE LOGIN HAS ENDED. Run: ' + program + ' login google ' + two))
   google()
   await logged(
     ['Login', 'Renewal', 'Account'],
@@ -742,7 +798,7 @@ async function emailLogins() {
   )
 
   // In a terminal the prompt waits for the paste.
-  let t = typed('login', 'three@example.com')
+  let t = typed('login', 'google', 'three@example.com')
   await t.asks(1)
   const asked = t.text.match(/https:\S+/)[0]
   assert.ok(t.text.includes('Copy the address of that page and paste it here:\n'))
@@ -768,20 +824,20 @@ async function emailLogins() {
   )
   assert.equal(await t.ended, 0, t.text.slice(-300))
   assert.ok(
-    t.text.endsWith('\nConnected three@example.com. Calendar synced.\n'),
+    t.text.endsWith('\n' + savedLogin('three@example.com').text),
     'a long address in a real terminal'
   )
 
-  t = typed('login', 'three@example.com')
+  t = typed('login', 'google', 'three@example.com')
   await t.asks(1)
   await fetch(lastPage(t.text.match(/https:\S+/)[0], 'three'))
   assert.equal(await t.ended, 0)
   assert.ok(
-    t.text.endsWith('> \nConnected three@example.com. Calendar synced.\n'),
+    t.text.endsWith('> \n' + savedLogin('three@example.com').text),
     'a local browser ends the prompt'
   )
 
-  t = typed('login', 'three@example.com')
+  t = typed('login', 'google', 'three@example.com')
   await t.asks(1)
   const open = lastPage(t.text.match(/https:\S+/)[0], 'three')
   t.types('\x03')
@@ -790,7 +846,7 @@ async function emailLogins() {
     t.text.endsWith(
       'If the link is unused, finish within ten minutes of starting:\n' +
         program +
-        " login three@example.com '<address>'\n"
+        " login google three@example.com '<address>'\n"
     )
   )
   await connected('three@example.com', open, 'a second command finishes a stopped one')
@@ -819,11 +875,8 @@ async function emailLogins() {
   const stalls = actions('stall')
   const syncing = login(one, lastPage(await newLink(one), 'one'))
   await waitFor(() => actions('stall') > stalls, 'first sync started')
+  assert.deepEqual(await syncing, savedLogin(one))
   await command('disconnect', one)
-  assert.deepEqual(await syncing, {
-    code: 1,
-    text: 'Connected one@example.com. The account was removed during sync.\n'
-  })
   await waitFor(
     () => /Login \w+: first sync stopped: account_changed: removed\n/.test(output),
     'the removal in the log'
@@ -901,7 +954,10 @@ async function outlookLogins() {
   microsoft()
   write('outlook/actions', '')
   write('outlook/secrets', 'marker-outlook\n')
+  writeFileSync(path('outlook/tailscale'), '#!/bin/sh\ncat "$STATE_DIRECTORY/dns"\n', { mode: 0o700 })
+  env.PATH = path('outlook') + ':/usr/bin:/bin'
   await boot()
+  delete env.PATH
   const token = await reader()
   await skipLog()
   const reads = () => read('outlook/actions').split('\n').filter(Boolean)
@@ -932,7 +988,6 @@ async function outlookLogins() {
   ]
   const began = (email) => 'started with busy-peasy login outlook' + (email ? ', account ' + email : '')
   const done = 'You are signed in. The server reads the calendar now. You can close this tab.'
-  const synced = (email) => ({ code: 0, text: 'Connected ' + email + '. Calendar synced.\n' })
   const last = async (t) => ({ code: await t.ended, text: t.text.split('stops the sign-in.\n')[1] })
   const state = async () => (await command('status')).text
 
@@ -1019,9 +1074,13 @@ async function outlookLogins() {
   )
   assert.equal(secret(1), before.secret, 'nothing was saved')
   assert.equal((await accounts()).length, 1)
+  microsoft({ holdSync: true })
   running = await login(one)
   await signIn(running.link, one)
-  assert.deepEqual(await last(running), synced(one))
+  await waitFor(() => reads().includes('sync-blocked'), 'Outlook sync blocked')
+  await beforeSync(running, 'Outlook')
+  microsoft()
+  await waitFor(async () => (await accounts())[0].status === 'ok', 'Outlook sync after CLI exit')
   assert.notEqual(secret(1), before.secret)
   assert.deepEqual(await calendars(), before.calendars, 'a known account keeps its calendars')
   await logged(
@@ -1055,28 +1114,37 @@ async function outlookLogins() {
   )
 
   // Ctrl+C, then a login that a newer one replaces, then the page in Tailscale.
+  microsoft({ tailscale: '127.0.0.2' })
   running = await login()
+  assert.match(running.link, /^http:\/\/127\.0\.0\.2:47180\/#/)
   running.types('\x03')
   assert.equal(await running.ended, 130)
+  microsoft()
   running = await login()
-  microsoft({ tailscale: '127.0.0.2' })
+  write('outlook/dns', '{"CurrentTailnet":{"MagicDNSEnabled":true},"Self":{"DNSName":"localhost."}}')
+  microsoft({ tailscale: '127.0.0.1' })
   const newer = await login()
   assert.equal(await running.ended, 1, 'a newer login replaces this one')
-  assert.match(newer.link, /^http:\/\/127\.0\.0\.2:47180\/#/)
+  assert.equal(new URL(newer.link).origin, 'http://localhost:47180', 'MagicDNS hostname')
   assert.match(newer.text, /^Open this link in the browser on one of your devices in Tailscale:\n/)
-  assert.equal((await send('http://127.0.0.2:47180', '/open', { secret: hash.slice(1) })).status, 403)
+  const named = new URL(newer.link).origin
+  assert.equal((await fetch(origin)).status, 403, 'wrong host')
+  assert.equal((await fetch(named, { method: 'POST', headers: { origin } })).status, 403, 'wrong origin')
+  assert.equal((await send(named, '/open', { secret: hash.slice(1) })).status, 403)
   await signIn(newer.link, two)
-  assert.deepEqual(await last(newer), synced(two))
+  assert.deepEqual(await last(newer), savedLogin(two))
   await logged(
     ['Login'],
     [
-      ...loginLines('A', began(), link, 'cancelled: the command stopped'),
+      ...loginLines('A', began(), link.replace('on 127.0.0.1', 'in Tailscale'), 'cancelled: the command stopped'),
       ...loginLines('B', began(), link),
       ...loginLines('C', began()),
       ...loginLines('B', 'cancelled: replaced by a newer login'),
       ...loginLines(
         'C',
         link.replace('on 127.0.0.1', 'in Tailscale'),
+        'the page refused another host name',
+        'the page refused another website',
         'the page refused a wrong link',
         ...signedIn(two),
         'saved account #2 ' + two,
@@ -1120,13 +1188,75 @@ async function outlookLogins() {
 
   // The same address at Google is another account.
   microsoft()
-  const connected = await command('login', one, lastPage(await newLink(one), 'one'))
-  assert.deepEqual(connected, synced(one), 'the same address at Google')
+  const connected = await command('login', 'google', lastPage(await newLink(), 'one'))
+  assert.deepEqual(connected, savedLogin(one), 'the same address at Google')
+  await waitFor(async () => (await accounts())[1]?.status === 'ok', 'Google sync beside Outlook')
   assert.deepEqual(
     (await accounts()).map((a) => [a.id, a.provider, a.email, a.status]),
     [[1, 'outlook', one, 'ok'], [3, 'google', one, 'ok']],
     'two accounts with one address'
   )
+
+  microsoft({ writes: true })
+  const claude = connectMcp({ name: 'claude-code', title: 'Claude Code' })
+  const codex = connectMcp({ name: 'codex-mcp-client', title: 'Codex' })
+  await claude('initialize')
+  await codex('initialize')
+  assert.equal(await claude('listAccounts', {}, true), told('Claude Code'))
+  assert.equal(await codex('listAccounts', {}, true), told('Codex'))
+  await talk({ command: 'allow' }, 'f', 'c')
+  assert.match(await codex('listAccounts', {}, true), /did not allow "Codex"/)
+  await talk({ command: 'allow', name: 'Codex' }, 'a')
+  await stop()
+  await boot()
+  await waitFor(async () => !(await call(token, 'listAccounts')).warnings, 'both accounts synced')
+  assert.match(await state(), /Claude Code: can read and change events\n {2}Codex: can read\n/)
+  const list = await codex('listCalendars')
+  const outlook = list.find((c) => c.accountId === 1).id
+  const google = list.find((c) => c.accountId === 3).id
+  const active = async () => waitFor(async () => !(await call(token, 'listAccounts')).warnings, 'write sync')
+  const schedule = { accountId: 1, emails: one, ...range(8, 16) }
+  assert.equal((await codex('getFreeBusy', schedule))[0].email, one)
+  assert.ok(Array.isArray((await claude('findFreeSlots', schedule)).slots))
+  const invite = events.find((e) => e.title === 'marker-outlook ' + one)
+  await claude('respondEvent', { eventId: invite.id, answer: 'accepted' })
+  await active()
+  for (const [provider, calendarId] of [['outlook', outlook], ['google', google]]) {
+    const input = { calendarId, title: 'marker-new', ...range(16, 17) }
+    assert.match(await codex('createEvent', { input }, true), /read-only access/)
+    const { result: made } = await claude('createEvent', { input })
+    assert.equal(made.title, input.title, provider + ' created')
+    await active()
+    const { result: changed } = await claude('updateEvent', { eventId: made.id, patch: { title: 'marker-edited' } })
+    assert.equal(changed.title, 'marker-edited', provider + ' updated')
+    await active()
+    await claude('deleteEvent', { eventId: made.id })
+    await active()
+    for (const action of ['create', 'update', 'delete'])
+      assert.equal(reads().filter((v) => v === provider + '-' + action).length, 1, provider + ' ' + action)
+  }
+  assert.ok(reads().includes('outlook-accept'))
+  await claude('setCalendarVisible', { calendarId: google, visible: false })
+  const hidden = await codex('listCalendars')
+  assert.equal(hidden.result.find((c) => c.id === google).visible, false)
+  assert.ok(hidden.warnings.some((w) => w.code === 'no-visible-calendar'))
+  await claude('setCalendarVisible', { calendarId: google, visible: true })
+  await talk({ command: 'remove', name: 'Claude Code' })
+  assert.equal(await claude('listAccounts', {}, true), told('Claude Code'), 'no inherited full access')
+  assert.equal((await codex('listAccounts')).length, 2, 'independent revoke')
+  assert.match(await codex('deleteEvent', { eventId: invite.id }, true), /read-only access/)
+  await talk({ command: 'allow', name: 'Codex' }, 'f')
+  const input = {
+    calendarId: google, title: 'marker-invite', ...range(16, 17),
+    guests: [{ email: 'guest@example.com', optional: false }]
+  }
+  assert.equal(await claude('createEvent', { input }, true), told('Claude Code'))
+  const { result: meeting } = await codex('createEvent', { input })
+  await active()
+  assert.equal(reads().filter((v) => v === 'google-invite-all').length, 1)
+  await codex('deleteEvent', { eventId: meeting.id })
+  await active()
+  console.log('PASS Claude Code and Codex, full, cancel, read, restart, both providers, reply, visibility, revoke')
 
   // Microsoft has ended the session. The next step is in the account.
   await skipLog()
@@ -1155,7 +1285,9 @@ async function outlookLogins() {
   microsoft()
   running = await login(one)
   await signIn(running.link, one)
-  assert.deepEqual(await last(running), synced(one), 'the account works again')
+  assert.deepEqual(await last(running), savedLogin(one), 'the account works again')
+  await waitFor(async () => (await accounts())[0].status === 'ok', 'Outlook sync after reconnect')
+  await waitFor(() => !readdirSync(path('r')).some((name) => name.startsWith('browser-')), 'browser closed')
   assert.deepEqual(readdirSync(path('r')).filter((name) => name.startsWith('browser-')), [])
   assert.deepEqual(
     await command('disconnect', 'outlook', one),
@@ -1186,11 +1318,11 @@ const ended = (command, email = one) =>
   `The login of ${email} has ended, so its events are old. Tell the user to run this on the server ${hostname()}: ` +
   command
 const question = (name, twin = '') =>
-  `"${name}" asks to read your calendars.\n` +
-  'It could read all events of all accounts in Busy Peasy on this server. It cannot change them.\n' +
+  `"${name}" asks for access to your calendars.\n` +
+  'Full access lets it read and change events in all accounts, send invites and answer them.\n' +
   'Allow it only if you just started this agent.\n' +
   twin +
-  '  a = Allow read only\n  c = Cancel\n'
+  '  f = Allow full access\n  a = Allow read only\n  c = Cancel\n'
 const allowed = (name) => `"${name}" can read your calendars now.\n`
 
 // A new agent reads nothing until the user answers in the terminal.
@@ -1249,6 +1381,8 @@ async function agents() {
     'the question in the terminal'
   )
   assert.deepEqual((await agent('listAccounts')).result, [], 'an allowed agent reads')
+  const visibility = { calendarId: 1, visible: false }
+  await agent('setCalendarVisible', visibility, 403)
   for (const name of [
     'createEvent',
     'deleteEvent',
@@ -1260,8 +1394,8 @@ async function agents() {
   for (const name of ['snapshot', 'screenshot', 'click', 'listReminders'])
     await agent(name, {}, 400)
   assert.equal((await agent('startSignIn', { provider: 'google' }, 400)).code, 'use_login')
-  await agent('getFreeBusy', {}, 409)
-  await agent('findFreeSlots', {}, 409)
+  await agent('getFreeBusy', {}, 400)
+  await agent('findFreeSlots', {}, 400)
 
   // An app of the user. It gets less.
   const app = (await register('Program', true)).token
@@ -1271,7 +1405,7 @@ async function agents() {
     `Allow "Program" first. Run this in a terminal on the server ${hostname()}: ${program} allow`
   )
   assert.match(
-    await talk({ command: 'allow' }, 'a'),
+    await talk({ command: 'allow' }, 'f', 'a'),
     /only titles, times and the names of guests[^]*"Program" can read your calendars now\./
   )
   await call(app, 'listAccounts', {}, 403)
@@ -1301,10 +1435,10 @@ async function agents() {
   )
   assert.match(await talk({ command: 'allow', name: 'Alpha (2)' }, 'a'), /can read your calendars now/)
   await call(twin.token, 'listAccounts')
-  assert.equal(
-    await talk({ command: 'allow', name: 'alpha (2)' }),
-    '"alpha (2)" can read your calendars already.\n'
-  )
+  const grant = await talk({ command: 'allow', name: 'alpha (2)' }, 'f')
+  await call(twin.token, 'setCalendarVisible', visibility)
+  assert.match(grant, /can read and change/)
+  await agent('setCalendarVisible', visibility, 403)
   assert.deepEqual(
     await command('remove', 'Alpha', '(2)'),
     {
@@ -1332,6 +1466,7 @@ async function agents() {
       'Agent alpha (2) (ID): asked for access',
       'Agent alpha (2) (ID): denied',
       'Agent alpha (2) (ID): allowed, read only',
+      'Agent alpha (2) (ID): allowed, full access',
       'Agent alpha (2) (ID): removed'
     ],
     'who asked for access and what the user answered'
@@ -1348,11 +1483,16 @@ async function agents() {
 
   const rpc = connectMcp()
   const { instructions } = await rpc('initialize')
-  for (const text of [/Read-only Google/, /private input/, /Only Calendar synced confirms the first sync/])
+  const desktop = connectMcp(undefined, { ...env, BUSY_PEASY_SERVER: '0' })
+  for (const text of [instructions, (await desktop('initialize')).instructions])
+    assert.match(text, /Before you create, change or delete an event that has guests, say what you will do: guests get emails\./)
+  for (const text of [/need full access/, /private input/, /login google/, /Sync runs in the background/])
     assert.match(instructions, text)
   const tools = (await rpc('tools/list')).tools.map((t) => t.name)
   assert.ok(tools.includes('listEvents'))
-  for (const name of ['startSignIn', 'click', 'createEvent']) assert.ok(!tools.includes(name))
+  for (const name of ['startSignIn', 'click']) assert.ok(!tools.includes(name))
+  for (const name of ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'setCalendarVisible', 'getFreeBusy', 'findFreeSlots'])
+    assert.ok(tools.includes(name), name)
   // The chat shows the command only after the call has ended. So no call waits for the user.
   const from = Date.now()
   const answers = await Promise.all([
@@ -1432,7 +1572,7 @@ async function agents() {
     code: 0,
     text:
       `Busy Peasy ${version} runs on ${hostname()}.\n\nAccounts\n` +
-      `  None yet. Add one: ${program} login name@gmail.com, or for Outlook: ${program} login outlook\n\nAgents\n` +
+      `  None yet. Add one: ${program} login google, or for Outlook: ${program} login outlook\n\nAgents\n` +
       '  Alpha: can read\n' +
       '  Program: can read titles, times and the names of guests\n' +
       '  Busy Peasy CLI: can read\n' +
@@ -1455,23 +1595,17 @@ async function calendars({ agent, limited, rpc }) {
       target
     )
   const login = async (email, sub, more) =>
-    command('login', email, lastPage(await newLink(email), sub, more))
+    command('login', 'google', email, lastPage(await newLink(email), sub, more))
   control({ stall: 'one' })
-  const first = run(['login', one, lastPage(await newLink(one), 'one')])
+  const first = run(['login', 'google', one, lastPage(await newLink(one), 'one')])
   await waitFor(
     () => existsSync(path('d/actions')) && read('d/actions').includes('stall'),
     'stalled request'
   )
   assert.ok((await warnings()).includes('never-synced'))
   await skipLog()
+  assert.deepEqual(await first.ended, savedLogin(one))
   await stop()
-  assert.deepEqual(await first.ended, {
-    code: 1,
-    text:
-      'Connected one@example.com.Busy Peasy stopped before the end. Try again: ' +
-      program +
-      ' login one@example.com\n'
-  })
   write('c/data-key', randomBytes(32))
   await refuse('replacement key', 'The data key does not fit the saved data')
   write('c/data-key', key)
@@ -1511,7 +1645,7 @@ async function calendars({ agent, limited, rpc }) {
     (await agent('listEvents', { start: midnight - hour, end: midnight })).result,
     []
   )
-  assert.equal((await agent('listCalendars')).result[0].canEdit, false)
+  assert.equal((await agent('listCalendars')).result[0].canEdit, true)
   await agent('listEvents', { start: '2026-02-31', end: '2026-03-05' }, 400)
   assert.ok((await agent('getEventDetails', { eventId: meeting.id })).result)
   assert.ok((await agent('searchEvents', { text: 'marker' })).result)
@@ -1594,7 +1728,7 @@ async function calendars({ agent, limited, rpc }) {
   for (const [options, email, sub, more, text, label] of [
     [{}, one, 'other', { email: one }, wrongAccount, 'another Google ID with the same address'],
     [{ wrongRefresh: true }, one, 'one', {}, wrongAccount, 'renewed subject must match'],
-    [{ widerGrant: true }, one, 'one', {}, missing, 'reject write scope on refresh'],
+    [{ widerGrant: true }, one, 'one', {}, missing, 'reject extra scope on refresh'],
     [{ scope: 'openid email' }, one, 'one', {}, missing, 'no calendar scope'],
     [
       {},
@@ -1617,7 +1751,7 @@ async function calendars({ agent, limited, rpc }) {
     control(options)
     assert.deepEqual(
       await login(email, sub, more),
-      { code: 1, text: text + '\nNew link: ' + program + ' login ' + email + '\n' },
+      { code: 1, text: text + '\nNew link: ' + program + ' login google ' + email + '\n' },
       label
     )
     control()
@@ -1627,7 +1761,7 @@ async function calendars({ agent, limited, rpc }) {
   console.log('PASS wrong account, duplicate add, bad identity and scope')
 
   control({ stall: 'one' })
-  const again = run(['login', one, lastPage(await newLink(one), 'one')])
+  const again = run(['login', 'google', one, lastPage(await newLink(one), 'one')])
   await waitFor(() => again.text().includes('Connected'), 'a new grant')
   assert.ok(
     (await warnings())?.includes('sync-pending'),
@@ -1694,7 +1828,7 @@ async function calendars({ agent, limited, rpc }) {
   }
   assert.match(
     (await command('status')).text,
-    /two@example\.com \(Google\): the last sync failed, it tries again every two minutes\. Before that: synced /
+    /two@example\.com \(Google\): the last sync failed, it will retry automatically\. Before that: synced /
   )
   control()
   await agent('syncNow')
@@ -1711,7 +1845,7 @@ async function calendars({ agent, limited, rpc }) {
   control({ revoked: true, offset: 2 * hour })
   await agent('syncNow')
   await status('needs-sign-in', two)
-  const next = program + ' login ' + two
+  const next = program + ' login google ' + two
   assert.deepEqual(
     (await rpc('listEvents', range(12, 13))).warnings.map((w) => [w.code, w.tell]),
     [['needs-sign-in', ended(next, two)]],
@@ -1749,13 +1883,16 @@ async function calendars({ agent, limited, rpc }) {
   )
   control()
   assert.equal((await login(two, 'two')).code, 0)
+  await status('ok', two)
   control({ unauthorized: true })
   await agent('syncNow')
   await status('needs-sign-in', two)
   await skipLog()
   control({ throttle: true })
   const three = 'three@example.com'
-  assert.equal((await login(three, 'three')).code, 1)
+  assert.deepEqual(await login(three, 'three'), savedLogin(three))
+  await status('error', three)
+  assert.match((await command('status')).text, /three@example\.com \(Google\): the last sync failed, it will retry automatically/)
   await logged(
     ['Login', 'Sync'],
     loginLines(
@@ -1787,6 +1924,11 @@ async function calendars({ agent, limited, rpc }) {
 }
 
 async function test() {
+  for (const args of [[], [one], [one, 'http://127.0.0.1/callback'], [one, '-']])
+    assert.deepEqual(await command('login', ...args), {
+      code: 1,
+      text: 'Use: ' + program + ' login google, or for Outlook: ' + program + ' login outlook\n'
+    }, 'login requires a provider before contacting the service')
   for (const dir of ['r', 'd', 'c']) mkdirSync(path(dir))
   control()
   await refuse('missing key', 'No credential data-key')
@@ -1795,10 +1937,12 @@ async function test() {
     await refuse('wrong key length ' + n, 'Wrong Google client or data key')
   }
   write('c/data-key', key)
+  await googleChooser()
+  await skipLog()
   await emailLogins()
   await outlookLogins()
   await calendars(await agents())
-  for (const dir of ['mail', 'outlook', 'd'])
+  for (const dir of ['choose', 'mail', 'outlook', 'd'])
     markers.push(
       ...read(dir + '/secrets')
         .trim()
@@ -1819,6 +1963,6 @@ try {
     service.kill()
     await once(service, 'exit')
   }
-  if (mcp) mcp.kill()
+  for (const client of clients) client.kill()
   rmSync(root, { force: true, recursive: true })
 }

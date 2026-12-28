@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { hostname, networkInterfaces } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import type { Browser, Size } from './browser'
 import { randomToken } from './store'
 
@@ -14,6 +16,19 @@ export const PAGE_PORT = 47180
 // The private address of this server in Tailscale. Without it only this server itself can reach the page.
 export const tailscale = (): string | undefined =>
   networkInterfaces().tailscale0?.find((a) => a.family === 'IPv4')?.address
+
+async function magicDNS(): Promise<string | undefined> {
+  try {
+    const { stdout } = await promisify(execFile)('tailscale', ['status', '--json', '--peers=false'], {
+      timeout: 2000
+    })
+    const { CurrentTailnet, Self } = JSON.parse(stdout)
+    if (CurrentTailnet?.MagicDNSEnabled) return Self.DNSName.replace(/\.$/, '')
+  } catch {
+    // The service can use the Tailscale address even without the CLI.
+  }
+  return undefined
+}
 
 const same = (a: unknown, b?: string): boolean =>
   typeof a === 'string' &&
@@ -69,12 +84,13 @@ export class OutlookPage {
   ) {}
 
   async listen(): Promise<string> {
-    const host = tailscale() ?? '127.0.0.1'
+    const address = tailscale()
     this.server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, (req, res) => {
       this.handle(req, res).catch(() => this.refuse(res, 400))
     })
-    this.server.listen(PAGE_PORT, host)
+    this.server.listen(PAGE_PORT, address ?? '127.0.0.1')
     await once(this.server, 'listening')
+    const host = address ? (await magicDNS()) || address : '127.0.0.1'
     this.origin = `http://${host}:${PAGE_PORT}`
     return this.origin + '/#' + this.secret
   }

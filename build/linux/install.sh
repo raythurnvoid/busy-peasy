@@ -175,7 +175,7 @@ show_next() {
       "How a script asks: $guide#read-it-from-a-script"
   [ ! -e /opt/busy-peasy ] ||
     echo "This server also has the old Busy Peasy for the whole server. It gets no updates. How to move: $guide#move-from-the-install-for-the-whole-server"
-  echo "Connect a calendar: $short login name@gmail.com, or for Outlook: $short login outlook"
+  echo "Connect a calendar: $short login google, or for Outlook: $short login outlook"
   [ "$short" = busy-peasy ] || echo 'The short name busy-peasy can work after your next login.'
 }
 

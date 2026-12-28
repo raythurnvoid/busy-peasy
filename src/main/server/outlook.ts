@@ -1,9 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Account } from '../../shared/api'
-import { cause, log, type SyncCount } from '../log'
+import { cause, log } from '../log'
 import type { GoogleDeps } from '../providers/google/client'
-import { OutlookAuthError, type OutlookToken } from '../providers/outlook/client'
-import { syncOutlookAccount } from '../providers/outlook/sync'
+import { OutlookAuthError, type OutlookDeps, type OutlookToken } from '../providers/outlook/client'
 import { openBrowser } from './browser'
 import { Failure, type Store } from './store'
 
@@ -58,34 +57,29 @@ async function renew(
   }
 }
 
-export async function syncOutlook(
+export async function withOutlook<T>(
   store: Store,
-  { id, email }: Account,
-  session: { outlook?: OutlookAccess },
+  { id, email }: Pick<Account, 'id' | 'email'>,
+  session: { outlook?: OutlookAccess; renewing?: Promise<OutlookAccess> },
   deps: Pick<GoogleDeps, 'fetch' | 'sleep'>,
-  signal: AbortSignal
-): Promise<SyncCount> {
+  signal: AbortSignal,
+  action: (deps: OutlookDeps) => Promise<T>
+): Promise<T> {
   const refresh = async (): Promise<void> => {
     session.outlook = undefined
-    session.outlook = await renew(store, id, email, signal)
+    session.renewing ??= renew(store, id, email, signal).finally(() => {
+      session.renewing = undefined
+    })
+    session.outlook = await session.renewing
   }
-  const sync = (): Promise<SyncCount> =>
-    syncOutlookAccount(
-      {
-        ...deps,
-        db: store.db,
-        now: Date.now,
-        getToken: () => session.outlook?.token ?? null
-      },
-      id
-    )
+  const run = (): Promise<T> => action({ ...deps, getToken: () => session.outlook?.token ?? null })
   if (!session.outlook || Date.now() >= session.outlook.renewAt) await refresh()
   try {
-    return await sync()
+    return await run()
   } catch (error) {
     if (!(error instanceof OutlookAuthError)) throw error
     log(`Renewal ${email}: Outlook refused the current token. Asking for a new one`)
     await refresh()
-    return sync()
+    return run()
   }
 }

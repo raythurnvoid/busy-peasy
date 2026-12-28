@@ -1,10 +1,10 @@
-# Read Google and Outlook calendars on a Linux server
+# Use Google and Outlook calendars on a Linux server
 
 Busy Peasy reads your Google and Outlook (Microsoft 365) calendars on a Linux server that has no desktop. It reads them
-again every two minutes.
+again every two minutes unless the provider asks it to wait longer.
 AI agents use it through MCP, a standard way to connect an agent to a program. Scripts can use the command or HTTP
 over a Unix socket, a file that works like a local port.
-It is read only. It cannot change events, and it has no reminders or window.
+Agents with full access can change events, send invites and answer them. The server has no reminders or window.
 
 Busy Peasy is for one person. You install it as your normal user, without `sudo`. A new agent reads nothing until you
 allow it in a terminal.
@@ -17,18 +17,19 @@ Log in to the server as your normal user and run
 curl -fsSL https://github.com/raythurnvoid/busy-peasy/releases/latest/download/busy-peasy-install.sh | sh
 ```
 
-Without curl, use `wget -qO- <the same address> | sh`. Then connect a calendar. Use your own email address.
+Without curl, use `wget -qO- <the same address> | sh`. Then connect a calendar. Choose your account in the browser.
 
 ```text
-$ ~/.local/bin/busy-peasy login name@gmail.com
+$ ~/.local/bin/busy-peasy login google
 Open this link in any browser:
 https://accounts.google.com/...
 ...
-Connected name@gmail.com. Calendar synced.
+Connected name@gmail.com. Your calendar is syncing in the background.
 ```
 
 [The Google guide](google-login.md) shows each step of the login. For an Outlook calendar run
 `~/.local/bin/busy-peasy login outlook`. [The Outlook guide](outlook-login.md) shows its steps.
+Once the account is saved, the terminal is free. Run `~/.local/bin/busy-peasy status` to check sync or see an error.
 Busy Peasy runs after you log out and after a restart of the server. After your next login to the
 server, the short name `busy-peasy` works too on most systems.
 Many rented servers show event times in UTC unless you [set your time zone](#files-and-time-zone).
@@ -54,24 +55,30 @@ If something is missing, the install command says what it is and what to do.
    ```
 
    For another MCP client, use the command `/home/ana/.local/bin/busy-peasy` with the argument `mcp`. Write your own
-   home folder.
+   home folder. For T3 Code, add that command once. Leave `BUSY_PEASY_AGENT` and `--agent` unset so Claude Code and
+   Codex ask separately. Giving them the same name makes them share one permission.
 2. Ask the agent about your calendar. The first time it shows you a command. Run it in a terminal on the server.
 
    ```text
    $ ~/.local/bin/busy-peasy allow
-   "Claude Code" asks to read your calendars.
-   It could read all events of all accounts in Busy Peasy on this server. It cannot change them.
+   "Claude Code" asks for access to your calendars.
+   Full access lets it read and change events in all accounts, send invites and answer them.
    Allow it only if you just started this agent.
+     f = Allow full access
      a = Allow read only
      c = Cancel
-   > a
-   "Claude Code" can read your calendars now.
+   > f
+   "Claude Code" can read and change your calendars now.
    ```
 
-3. Tell the agent that you are done. It then reads your calendar.
+3. Tell the agent that you are done. It can now do what you allowed. Repeat for each agent you want to use.
+
+An update keeps earlier read-only permissions. To change one, run `~/.local/bin/busy-peasy allow "Claude Code"`
+with that agent's name. If Google only allowed reads before, sign in again to that account to allow changes.
+The [Google guide](google-login.md) shows how. Other calendars shared with you can still be read only.
 
 Busy Peasy remembers your answer, also after a restart and an update. An agent without MCP can run the command.
-`~/.local/bin/busy-peasy help` lists what it can read. All who run the command like this share the name
+`~/.local/bin/busy-peasy help` lists the commands. All who run the command like this share the name
 `Busy Peasy CLI`. With `--agent="My agent"` an agent has its own name.
 
 **This question does not stop a bad program.** Every program that runs as your Linux user can read the files of Busy
@@ -84,9 +91,10 @@ cannot. To keep a program away from your calendars, run it as another Linux user
 | --- | --- |
 | See your accounts and agents | `~/.local/bin/busy-peasy status` |
 | Answer an agent that waits | `~/.local/bin/busy-peasy allow` |
-| Allow an agent that you refused | `~/.local/bin/busy-peasy allow "Claude Code"` |
+| Change an agent's access | `~/.local/bin/busy-peasy allow "Claude Code"` |
 | Take the access of an agent back | `~/.local/bin/busy-peasy remove "Claude Code"` |
-| Add a Google account, or log in to it again | `~/.local/bin/busy-peasy login name@gmail.com` |
+| Choose a Google or Google Workspace account | `~/.local/bin/busy-peasy login google` |
+| Log in to a specific Google account | `~/.local/bin/busy-peasy login google name@company.com` |
 | Add an Outlook account | `~/.local/bin/busy-peasy login outlook` |
 | Log in to an Outlook account again | `~/.local/bin/busy-peasy login outlook name@company.com` |
 | Remove an account and delete its calendars here | `~/.local/bin/busy-peasy disconnect name@gmail.com` |
@@ -163,7 +171,9 @@ In the answer, `startLocal` and `endLocal` are the times in the time zone of the
 Over HTTP use `GET /v1/help` for the current methods and `POST /v1/<method>` with JSON for a call. An agent can call
 `listAccounts`, `listCalendars`, `listEvents`, `getSettings`, `searchEvents`, `getEventDetails`,
 `getSeries`, `listPeople` and `syncNow`. `syncNow` starts a sync and returns at once. Check `listAccounts` for its result.
-Busy Peasy on Linux cannot check when a colleague is free.
+For Microsoft 365, use `getFreeBusy` or `findFreeSlots` to check when colleagues are free.
+With full access, use `createEvent`, `updateEvent`, `deleteEvent`, `respondEvent` and `setCalendarVisible`.
+Check `canEdit` on the calendar first. Guests may get email when you change an event.
 
 - `listEvents` returns the events that overlap the time from `start` up to `end`, for at most 430 days.
   Use epoch milliseconds or ISO times with an offset. All-day dates use the time zone of the service.
@@ -212,8 +222,8 @@ is still there.
 1. Run the [install command](#install) as the user who runs your agents. Both can run at the same time.
 2. Log in to each account again, as in the table above. The logins of the old one cannot be moved.
 3. In your agent, change the command of the MCP server from `/usr/bin/busy-peasy` to `/home/ana/.local/bin/busy-peasy`,
-   with your own home folder.
-4. Ask the agent about your calendar and run `~/.local/bin/busy-peasy allow`.
+   with your own home folder. Remove any shared name set with `BUSY_PEASY_AGENT` or `--agent`, then restart the agent.
+4. Approvals do not carry over. Ask each agent about your calendar and run `~/.local/bin/busy-peasy allow` for each one.
 5. If you used Tailscale for the private page, run `sudo tailscale serve status`. If a port serves only
    `/run/busy-peasy/private.sock`, run `sudo tailscale serve --https=PORT off` with the port number in place of `PORT`.
    If the port is shared, you see no match or you are unsure, leave all ports alone.

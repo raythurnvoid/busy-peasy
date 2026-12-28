@@ -1,4 +1,5 @@
 import type {
+  Account,
   Answer,
   CalendarEvent,
   EventInput,
@@ -22,8 +23,6 @@ import {
   type EventRecord
 } from './db/events'
 import { copyEventReminders, deleteInstanceReminders, saveEventReminders } from './db/reminders'
-import { withGoogle } from './google-session'
-import { withOutlook } from './outlook-session'
 import {
   createGoogleEvent,
   deleteGoogleEvent,
@@ -42,6 +41,7 @@ import {
   updateOutlookEvent,
   updateOutlookSeries
 } from './providers/outlook/write'
+import type { OutlookDeps } from './providers/outlook/client'
 import {
   checkSeriesGuests,
   ConflictError,
@@ -50,6 +50,12 @@ import {
   type EventChange
 } from './providers/write'
 import { noteLocalWrite } from './sync/local-writes'
+
+export interface Sessions {
+  db: Db
+  withGoogle: typeof import('./google-session').withGoogle
+  withOutlook<T>(db: Db, account: Pick<Account, 'id' | 'email'>, fn: (deps: OutlookDeps) => Promise<T>): Promise<T>
+}
 
 // Writes go to the provider first. Only what the provider answers is stored, so the DB never shows
 // a change that did not happen. The next sync fills in anything the answer lacks.
@@ -113,7 +119,7 @@ function storeReminders(db: Db, calendar: CalendarSyncState, record: EventRecord
 }
 
 // notify false: guests get no invitation (Google only). color: the provider fields of the color the user picked.
-export async function createEvent(db: Db, input: EventInput, notify?: boolean, color: EventChange = {}): Promise<CalendarEvent> {
+export async function createEvent({ db, withGoogle, withOutlook }: Sessions, input: EventInput, notify?: boolean, color: EventChange = {}): Promise<CalendarEvent> {
   const calendar = editableCalendar(db, input.calendarId)
   const account = { id: calendar.accountId, email: calendar.email }
   const minutes = input.reminders && syncsReminders(db, calendar) ? minutesOf(input.reminders) : undefined
@@ -128,12 +134,13 @@ export async function createEvent(db: Db, input: EventInput, notify?: boolean, c
 // the new times (not when only an alarm flag changed) and keeps what it can; the rest stay in this app.
 // scope 'following' or 'series' returns null: the sync brings the events of the changed series.
 export async function updateEvent(
-  db: Db,
+  sessions: Sessions,
   eventId: number | EventRef,
   change: EventChange,
   reminders?: EventReminder[],
   scope: Scope = 'event'
 ): Promise<CalendarEvent | null> {
+  const { db } = sessions
   const event = getEvent(db, eventId, change.times || scope !== 'event' ? 'version' : undefined)
   if (!event) throw new Error('This event no longer exists.')
   const calendar = getCalendarSyncState(db, event.calendarId)!
@@ -143,7 +150,7 @@ export async function updateEvent(
   if (scope !== 'event') {
     const record = getRecord(db, calendar.id, event.remoteId)!
     const seriesId = record.seriesRemoteId!
-    const series = Object.keys(change).length > 0 ? await sendSeriesChange(db, eventId, change, scope) : null
+    const series = Object.keys(change).length > 0 ? await sendSeriesChange(sessions, eventId, change, scope) : null
     if (series) {
       checkCalendar(db, calendar)
       noteLocalWrite(calendar.id)
@@ -162,7 +169,7 @@ export async function updateEvent(
     return null
   }
   if (Object.keys(change).length > 0)
-    return store(db, calendar, await sendChange(db, eventId, change), reminders)
+    return store(db, calendar, await sendChange(sessions, eventId, change), reminders)
   const record = getRecord(db, calendar.id, event.remoteId)!
   if (reminders) storeReminders(db, calendar, record, reminders)
   return getEventByRemoteId(db, calendar.id, record.remoteId)!
@@ -170,7 +177,7 @@ export async function updateEvent(
 
 // Send the change. A conflict brings the latest event back for review.
 async function sendChange(
-  db: Db,
+  { db, withGoogle, withOutlook }: Sessions,
   eventId: number | EventRef,
   change: EventChange
 ): Promise<EventRecord> {
@@ -193,7 +200,7 @@ async function sendChange(
 // "This and following" or "All events" of the user's own series. The answer is the series, which is not stored (a
 // Google master row would be swept); the sync brings its events. A split ends the old series' rows here at once.
 async function sendSeriesChange(
-  db: Db,
+  { db, withGoogle, withOutlook }: Sessions,
   eventId: number | EventRef,
   change: EventChange,
   scope: 'following' | 'series'
@@ -268,16 +275,17 @@ async function sendSeriesChange(
 // A meeting the organizer canceled is just removed, like Outlook's "Remove event". notify false: guests get no
 // cancellation (Google only). scope 'series' deletes the user's own series; 'following' ends it before this event.
 export async function deleteEvent(
-  db: Db,
+  sessions: Sessions,
   eventId: number | EventRef,
   notify?: boolean,
   scope: Scope = 'event'
 ): Promise<void> {
+  const { db, withGoogle, withOutlook } = sessions
   const { calendar, record } = editableEvent(db, eventId, 'time')
   if (isInvite(record)) {
     // Outside the main calendar it would act in the owner's name, like an answer.
     if (!calendar.isPrimary) throw new Error('You can only remove invites in your main calendar')
-    if (calendar.provider === 'outlook') return respondEvent(db, eventId, 'declined', 'event')
+    if (calendar.provider === 'outlook') return respondEvent(sessions, eventId, 'declined', 'event')
   }
   const account = { id: calendar.accountId, email: calendar.email }
   if (scope !== 'event') {
@@ -316,7 +324,7 @@ export async function deleteEvent(
 // Answers a meeting someone else organizes. Only in the user's main calendar: elsewhere the answer would go out in the
 // owner's name. A series answer is stored by the next sync (Google keeps no master here; it returns every event).
 export async function respondEvent(
-  db: Db,
+  { db, withGoogle, withOutlook }: Sessions,
   eventId: number | EventRef,
   answer: Answer,
   scope: Scope
@@ -347,7 +355,7 @@ export async function respondEvent(
 
 // The rule of the event's series. null: the event does not repeat. Outlook masters are stored (also signed out);
 // Google's are read when needed.
-export async function getSeries(db: Db, eventId: number | EventRef): Promise<Series | null> {
+export async function getSeries({ db, withGoogle }: Sessions, eventId: number | EventRef): Promise<Series | null> {
   const event = getEvent(db, eventId)
   if (!event) throw new Error('This event no longer exists.')
   if (event.seriesRemoteId === null) return null

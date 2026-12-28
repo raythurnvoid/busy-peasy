@@ -2,52 +2,57 @@
 
 ## On a Linux server
 
-First [install Busy Peasy](linux-server.md#install) once. Then run this in a terminal on the server. Use the email shown
-on the Google account. Where the short name `busy-peasy` works, you can use it.
+First [install Busy Peasy](linux-server.md#install) once. Then run this in a terminal on the server.
+Where the short name `busy-peasy` works, you can use it.
 
 ```text
-$ ~/.local/bin/busy-peasy login name@gmail.com
+$ ~/.local/bin/busy-peasy login google
 Open this link in any browser:
 https://accounts.google.com/...
 Log in. The last page will not load. That is normal.
 Copy the address of that page and paste it here:
 > http://127.0.0.1:53124/callback?state=...&code=...
-Connected name@gmail.com. Calendar synced.
+Connected name@gmail.com. Your calendar is syncing in the background.
 ```
 
 1. Open the link in any browser. It can be on your laptop or your phone.
-2. Log in to Google with that email. After that you see one to three pages from Google.
+2. Choose a Google or Google Workspace account. After that you see one to three pages from Google.
    - **Google hasn't verified this app.** Google has not finished its check of Busy Peasy. If you started this login,
      choose **Advanced** and then the link that goes on to Busy Peasy. A company account may be blocked by its administrator.
-   - **The access that Busy Peasy asks for.** Tick every calendar box and continue. Busy Peasy only reads. It cannot
-     change your calendar.
+   - **The access that Busy Peasy asks for.** Allow Busy Peasy to see your calendars and change events.
+     If you skip calendar labels, Busy Peasy uses the standard colors.
    - **Busy Peasy wants access to your Google Account.** This page comes only sometimes. It lists the access that Busy
      Peasy has already: your calendar list, your events, your email address and basic personal info. Continue.
 3. On another device, the last page normally does not load. Its address starts with `http://127.0.0.1`.
    Copy the whole address from the address bar. It contains a private, one-use code.
 4. Paste it at the server prompt and press Enter. If the browser runs on the server and says
-   **Calendar saved**, the reply arrived automatically. You can skip the paste.
+   **Account connected**, the reply arrived automatically. You can skip the paste.
 
-`Connected` means the server saved this account. Only `Calendar synced` confirms the first sync.
+`Connected` means the server saved this account. The prompt returns right away. Run `~/.local/bin/busy-peasy status`
+to see whether sync is running, when it last finished or if it failed. See [the log](linux-server.md#if-something-does-not-work)
+for the reason and the next retry.
 The server keeps syncing on its own. All agents that you [allowed](linux-server.md#let-an-agent-read) can read the
-calendar.
+calendar. Only agents with full access can change events. If you signed in with read-only access before,
+you can keep reading. To allow changes, run the same login command again and approve the new access at Google.
 
-- If a saved account needs a new sign-in, run the same command again. It never adds the same account twice.
+- To reconnect, choose the same account again. To require a particular account, run
+  `~/.local/bin/busy-peasy login google name@company.com`. Google gets this address as a hint.
 - Finish within ten minutes of starting. Paste promptly. Google can reject an older code.
-  Running the first command again for the same email replaces the old link.
+  A new chooser link replaces the previous chooser link. A new link for a specific email replaces the link for that email.
 
 ### Let an agent on the server do it
 
 Only use a trusted agent you asked to connect this account.
 
-1. The agent runs `~/.local/bin/busy-peasy login name@gmail.com` on the server. It has no terminal for the paste.
+1. The agent runs `~/.local/bin/busy-peasy login google` on the server. It has no terminal for the paste.
    This prints the link and ends. The account is not connected yet.
 2. Open that link, sign in and return the last address only to that agent. Use a private input when available.
    Never post it in shared chat or include it in a report. Never give an agent your password.
-3. Within ten minutes the agent runs `~/.local/bin/busy-peasy login name@gmail.com '<address>'`.
+3. Within ten minutes the agent runs `~/.local/bin/busy-peasy login google '<address>'`.
    The quotes keep the address together. The address can appear in command logs or shell history.
-   Prefer `~/.local/bin/busy-peasy login name@gmail.com -` with the address on standard input.
-   For a private file, run `~/.local/bin/busy-peasy login name@gmail.com - < "$file"`.
+   Prefer `~/.local/bin/busy-peasy login google -` with the address on standard input.
+   For a private file, run `~/.local/bin/busy-peasy login google - < "$file"`.
+   If the first command included an email, include it after `google` in the second command too.
 
 The second command reports what happened. Even with exit 0, check whether sync finished or is still running.
 
@@ -61,14 +66,12 @@ After a wrong paste it does not. Then your link is still open and you only copy 
 | This is still a Google page | You copied an address before the login was finished. Finish it, then copy the last one. |
 | This address is not complete | A part is missing. An agent must put the address in single quotes. |
 | This address belongs to another link | You used an older link. Use the newest one. |
-| A newer sign-in replaced this one during sync | Check the result of the newer sign-in for this email. |
 | This address was already used | Check the original command. Or see if the account is there: `~/.local/bin/busy-peasy status`. |
 | You logged in as (another email) | Nothing was saved. Use a new link and choose the right account at Google. |
 | Not every calendar box was ticked | Nothing was saved. Use a new link and tick them all. |
 | Access was not allowed at Google | You or your company refused the access. Nothing was saved. |
-| The first sync is still running | The account is saved. The server keeps syncing after the command ends. |
-| The first sync failed | The account is saved. The server tries again every two minutes. |
-| Google refused calendar access | The account is saved. Run the login command again. The server cannot retry on its own. |
+| `status` says the last sync failed | The account is saved. The server retries automatically. |
+| `status` says the login has ended | Run the login command it shows. |
 | Busy Peasy is not running | The message has the command that starts it, and the command that shows why it stopped. |
 
 ## On Windows
@@ -133,6 +136,6 @@ working SSH server and an authorized profile.
 
 Both apps use Google's [Desktop client](https://developers.google.com/identity/protocols/oauth2/native-app). Read its
 rules and the [verification guide](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification).
-Linux asks for event and calendar-list reads. Windows asks to edit events, read calendar lists and optionally read
+Both apps ask to edit events, read calendar lists and optionally read
 calendar labels. Do not add wider permissions.
 A consent screen in external Testing can give Calendar grants a [seven-day lifetime](https://developers.google.com/identity/protocols/oauth2#expiration).

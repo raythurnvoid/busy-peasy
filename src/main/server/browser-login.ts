@@ -130,7 +130,6 @@ export class BrowserLogin {
   error?: string
   message?: string
   savedId?: number
-  firstSync?: AbortSignal
   // Only in the log. Never part of a link or a reply.
   logId = loginId()
   private step = 'browser sign-in'
@@ -314,7 +313,7 @@ export class BrowserLogin {
       res.setTimeout(Math.max(1, this.expiresAt - Date.now()))
       try {
         await this.reply(new URLSearchParams(req.url.slice('/callback?'.length)))
-        return page(res, 'Calendar saved', 'You can close this tab.', '')
+        return page(res, 'Account connected', 'Your calendar is syncing in the background. You can close this tab.', '')
       } catch (error) {
         return page(res, 'Sign-in did not finish', (error as Error).message, '')
       }

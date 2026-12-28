@@ -4,7 +4,7 @@ import { SHOWN } from '../../../shared/events'
 import { cutPattern, dayOf, firstDay, fromPattern, scopeChoices, toPattern, type OutlookRecurrence } from '../../../shared/repeat'
 import { canonicalZone, ianaZone, isZone, windowsZone } from '../../../shared/zones'
 import type { EventRecord } from '../../db/events'
-import { checkInvitation, checkSeriesGuests, ConflictError, OWN_KEYS, seriesPlan, twice, type EventChange } from '../write'
+import { checkInvitation, checkSeriesGuests, CalendarWriteError, ConflictError, OWN_KEYS, seriesPlan, twice, type EventChange } from '../write'
 import { OUTLOOK_BASE, OutlookAuthError, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
 import { toRecord, type OutlookEvent } from './map'
 
@@ -20,7 +20,7 @@ function times(
 ): object {
   const userZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const takes = (zone?: string): boolean => (windowsZone(zone!) ?? 'UTC') !== 'UTC'
-  if (picked && !(takes(startZone) && takes(endZone))) throw new Error('Outlook does not take this time zone. Pick another one.')
+  if (picked && !(takes(startZone) && takes(endZone))) throw new CalendarWriteError('Outlook does not take this time zone. Pick another one.')
   const zone = (startZone && windowsZone(startZone)) || windowsZone(userZone) || 'UTC'
   const end = (endZone && windowsZone(endZone)) || zone
   // sv-SE prints "2026-10-27 09:00:00", Outlook's form once the space is a T.
@@ -134,7 +134,7 @@ export async function updateOutlookEvent(
 ): Promise<EventRecord> {
   const url = `${OUTLOOK_BASE}events/${encodeURIComponent(record.remoteId)}`
   // Outlook puts the Teams block into the body, and a body we write could drop it.
-  if (change.conference && change.description !== undefined) throw new Error('Save the description first, then add the Teams meeting.')
+  if (change.conference && change.description !== undefined) throw new CalendarWriteError('Save the description first, then add the Teams meeting.')
   try {
     const latest = await outlookRequest<OutlookEvent>(deps, url)
     const server = toRecord(latest)
@@ -145,7 +145,7 @@ export async function updateOutlookEvent(
     // either would cut the rest of the body (agenda, Teams block, links) for every attendee, so only bodies that fit in
     // the preview can be edited.
     if (change.description !== undefined && !previewIsWholeBody(latest)) {
-      throw new Error('This description has more than the app shows (long text, links or images). Edit it in Outlook so nothing is lost.')
+      throw new CalendarWriteError('This description has more than the app shows (long text, links or images). Edit it in Outlook so nothing is lost.')
     }
     // Outlook reports all-day events in UTC, and the app sent UTC before it sent real zones. Nobody chose those, so they
     // get the user's zone.
@@ -154,10 +154,10 @@ export async function updateOutlookEvent(
     return answer(await outlookRequest<OutlookEvent>(deps, url, { method: 'PATCH', body: out }), change.times)
   } catch (error) {
     if (!(error instanceof OutlookHttpError)) throw error
-    if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
+    if (error.status === 404 || error.status === 410) throw new CalendarWriteError('This event no longer exists.', { cause: error })
     // Outlook's rule: an event of a series cannot move onto or past the day of another event of that series.
     if (error.status === 400 && error.code === 'ErrorOccurrenceCrossingBoundary') {
-      throw new Error("Outlook can't move an event of a series onto or past another event of that series.", { cause: error })
+      throw new CalendarWriteError("Outlook can't move an event of a series onto or past another event of that series.", { cause: error })
     }
     throw error
   }
@@ -177,7 +177,7 @@ export function outlookSeriesZone(recurrence: OutlookRecurrence | undefined, sta
 
 // The repeat rule of a series, from its saved master.
 export function outlookSeries(master: EventRecord | null): Series {
-  if (!master?.recurrence) throw new Error('Could not load the repeat rule.')
+  if (!master?.recurrence) throw new CalendarWriteError('Could not load the repeat rule.')
   const recurrence = JSON.parse(master.recurrence) as OutlookRecurrence
   const zone = master.allDay ? null : outlookSeriesZone(recurrence, master.startTz)
   const repeat = zone || master.allDay ? fromPattern(recurrence, { start: master.start, allDay: master.allDay, zone: zone ?? 'UTC' }) : null
@@ -186,7 +186,7 @@ export function outlookSeries(master: EventRecord | null): Series {
 
 function seriesZone(master: OutlookEvent): string {
   const zone = outlookSeriesZone(master.Recurrence as OutlookRecurrence | undefined, master.OriginalStartTimeZone)
-  if (zone === null) throw new Error('The app does not know the time zone of this series. Change it in Outlook.')
+  if (zone === null) throw new CalendarWriteError('The app does not know the time zone of this series. Change it in Outlook.')
   return zone
 }
 
@@ -208,7 +208,7 @@ export async function updateOutlookSeries(
   expectedGuests?: string | null
 ): Promise<EventRecord> {
   const path = (id: string): string => `${OUTLOOK_BASE}events/${encodeURIComponent(id)}`
-  if (change.conference && change.description !== undefined) throw new Error('Save the description first, then add the Teams meeting.')
+  if (change.conference && change.description !== undefined) throw new CalendarWriteError('Save the description first, then add the Teams meeting.')
   try {
     // Fresh copies, like updateOutlookEvent: a shown change to this event since the last sync is a conflict.
     const latest = await outlookRequest<OutlookEvent>(deps, path(record.remoteId))
@@ -218,9 +218,9 @@ export async function updateOutlookSeries(
     }
     // The pattern is built from this copy, not the stored row.
     const master = await outlookRequest<OutlookEvent>(deps, path(record.seriesRemoteId!))
-    if (master.IsOrganizer !== true) throw new Error('Only the organizer can change all events.')
+    if (master.IsOrganizer !== true) throw new CalendarWriteError('Only the organizer can change all events.')
     if (change.description !== undefined && !previewIsWholeBody(master)) {
-      throw new Error('This description has more than the app shows (long text, links or images). Edit it in Outlook so nothing is lost.')
+      throw new CalendarWriteError('This description has more than the app shows (long text, links or images). Edit it in Outlook so nothing is lost.')
     }
     const recurrence = master.Recurrence as OutlookRecurrence
     const zone = seriesZone(master)
@@ -234,7 +234,7 @@ export async function updateOutlookSeries(
     const zones = plan.times.allDay ? {} : { timeZone: plan.next.zone, endTimeZone: change.endTimeZone ?? plan.next.zone }
     const times = change.times || scope === 'following' ? { times: plan.times, ...zones } : {}
     const windows = plan.next.allDay ? (recurrence.Range?.RecurrenceTimeZone ?? 'UTC') : windowsZone(plan.next.zone)!
-    if (plan.rewrite && plan.rule === null) throw new Error('The app cannot change this repeat rule. Change it in Outlook.')
+    if (plan.rewrite && plan.rule === null) throw new CalendarWriteError('The app cannot change this repeat rule. Change it in Outlook.')
     const pattern = (): object => toPattern(plan.rule!, plan.next, windows)
     if (scope === 'series') {
       const out = body({ ...change, ...times }, undefined, undefined, master)
@@ -252,16 +252,16 @@ export async function updateOutlookSeries(
     } catch (error) {
       // A re-run with a fresh token sends the same TransactionId: safe. A clear 4xx made nothing.
       if (error instanceof OutlookAuthError || (error instanceof OutlookHttpError && error.status < 500)) throw error
-      throw new Error(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause: error })
+      throw new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause: error })
     }
     // A TransactionId reused after a rollback may give back the deleted series: cut only for a live one. Any
     // other failure leaves both series.
     const live = await outlookRequest<OutlookEvent>(deps, path(created.Id)).catch((error: unknown) => {
       if (error instanceof OutlookHttpError && (error.status === 404 || error.status === 410)) return null
       if (error instanceof OutlookAuthError) throw error
-      throw new Error(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause: error })
+      throw new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause: error })
     })
-    if (live?.Type !== 'SeriesMaster') throw new Error('This split was undone before. Change these events in Outlook.')
+    if (live?.Type !== 'SeriesMaster') throw new CalendarWriteError('This split was undone before. Change these events in Outlook.')
     // Outlook needs the full Pattern with the new end.
     const end = cutPattern(recurrence, instance.originalStart ?? instance.start, instance.allDay, zone)
     try {
@@ -273,7 +273,7 @@ export async function updateOutlookSeries(
       // Only a clear 4xx says it was not made; else read the series to know. Only the old rule, as it was, is safe to
       // roll back; our cut is done; anything else keeps both.
       if (!(error instanceof OutlookHttpError && error.status < 500)) {
-        const unknown = (cause: unknown): Error => new Error(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause })
+        const unknown = (cause: unknown): Error => new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause })
         const latest = await outlookRequest<OutlookEvent>(deps, path(master.Id)).catch((readError: unknown) => {
           throw unknown(readError)
         })
@@ -284,7 +284,7 @@ export async function updateOutlookSeries(
       try {
         await outlookRequest(deps, path(created.Id), { method: 'DELETE' })
       } catch (rollbackError) {
-        throw new Error(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause: rollbackError })
+        throw new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Outlook'), { cause: rollbackError })
       }
       // A plain error, never an auth error: a re-run after a rollback must not split again.
       throw new Error(`Could not change this and following events. ${error instanceof Error ? error.message : ''}`.trim(), { cause: error })
@@ -292,7 +292,7 @@ export async function updateOutlookSeries(
     return toRecord(live)
   } catch (error) {
     if (!(error instanceof OutlookHttpError)) throw error
-    if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
+    if (error.status === 404 || error.status === 410) throw new CalendarWriteError('This event no longer exists.', { cause: error })
     throw error
   }
 }
@@ -312,7 +312,7 @@ export async function deleteOutlookSeries(
   })
   // Already gone counts as done.
   if (master === null) return
-  if (master.IsOrganizer !== true) throw new Error('Only the organizer can delete all events.')
+  if (master.IsOrganizer !== true) throw new CalendarWriteError('Only the organizer can delete all events.')
   const recurrence = master.Recurrence as OutlookRecurrence
   const zone = seriesZone(master)
   const m = toRecord(master)
@@ -322,7 +322,7 @@ export async function deleteOutlookSeries(
   // Not on the first event (that is all events), and not on a rule the app cannot read.
   const repeat = fromPattern(recurrence, { start: m.start, allDay: m.allDay, zone })
   if (!scopeChoices({ repeat, firstDate: date(m.start), from: date(cut), to: date(cut) }).includes('following')) {
-    throw new Error('The series was changed somewhere else. Try again.')
+    throw new CalendarWriteError('The series was changed somewhere else. Try again.')
   }
   await outlookRequest(deps, path, { method: 'PATCH', body: { Recurrence: cutPattern(recurrence, cut, record.allDay, zone) } })
 }
@@ -340,7 +340,7 @@ export async function respondOutlookEvent(deps: OutlookDeps, remoteId: string, r
   } catch (error) {
     if (!(error instanceof OutlookHttpError) || (error.status !== 404 && error.status !== 410)) throw error
     // A decline removes the event anyway, so a gone one is done. Yes or Maybe to a gone event is not.
-    if (reply !== 'declined') throw new Error('This event no longer exists.', { cause: error })
+    if (reply !== 'declined') throw new CalendarWriteError('This event no longer exists.', { cause: error })
   }
 }
 

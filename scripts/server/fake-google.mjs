@@ -23,7 +23,8 @@ Server.prototype.listen = function (...args) {
 }
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const scope =
-  'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.calendarlist.readonly'
+  'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly'
+let created
 const reply = (data, status = 200) => Response.json(data, { status })
 const log = (label) => appendFileSync(join(dir, 'actions'), label + '\n')
 // The test checks that none of these values is in the service log.
@@ -71,6 +72,10 @@ globalThis.fetch = async (input, init) => {
   if (mode.networkDown) return originalFetch('http://127.0.0.1:65535')
   // The real browser, for the Outlook login.
   if (url.origin === 'https://storage.googleapis.com') return originalFetch(input, init)
+  if (mode.holdSync && (url.hostname === 'outlook.office.com' || url.pathname.startsWith('/calendar/'))) {
+    log('sync-blocked')
+    while (settings().holdSync) await sleep(20, undefined, { signal: init.signal })
+  }
   if (url.origin === 'https://outlook.office.com') return outlookApi(url, init, mode, log)
   if (url.href === 'https://www.googleapis.com/oauth2/v3/certs')
     return reply({
@@ -100,6 +105,10 @@ globalThis.fetch = async (input, init) => {
       log('delayed-renewal')
       await sleep(350)
     }
+    if (mode.holdRefresh) {
+      log('renewal-blocked')
+      while (settings().holdRefresh) await sleep(20, undefined, { signal: init.signal })
+    }
     const sub = refresh.split('-').at(-1)
     log(refresh.includes('rotated') ? 'renewed-rotated' : 'renewed')
     if (mode.revoked) return reply({ error: 'invalid_grant' }, 400)
@@ -121,9 +130,30 @@ globalThis.fetch = async (input, init) => {
       refresh_token: 'marker-rotated-' + sub,
       expires_in: 3600,
       scope: mode.widerGrant
-        ? scope + ' https://www.googleapis.com/auth/calendar.events'
+        ? scope + ' https://www.googleapis.com/auth/calendar'
         : scope
     })
+  }
+  if (url.origin === 'https://www.googleapis.com' && init.redirect === 'error' && mode.writes) {
+    if (init.method === 'POST' && url.pathname.endsWith('/events')) {
+      log('google-create')
+      // Google drops the null date or dateTime that clears the other form.
+      created = JSON.parse(init.body, (_, value) => value ?? undefined)
+      if (created.attendees?.length) log('google-invite-' + url.searchParams.get('sendUpdates'))
+      return reply(created)
+    }
+    if (created && url.pathname.endsWith('/events/' + created.id)) {
+      if (init.method === 'PATCH') {
+        log('google-update')
+        Object.assign(created, JSON.parse(init.body))
+        return reply(created)
+      }
+      if (init.method === 'DELETE') {
+        log('google-delete')
+        created = undefined
+        return new Response(null, { status: 204 })
+      }
+    }
   }
   if (
     url.origin !== 'https://www.googleapis.com' ||
@@ -150,6 +180,7 @@ globalThis.fetch = async (input, init) => {
     return reply({ items, nextSyncToken: 'calendars' })
   }
   const shared = url.pathname.endsWith('/shared/events')
+  if (url.searchParams.get('fields') === 'labelProperties') return reply({})
   if (!shared && !url.pathname.endsWith('/' + who + '/events')) return reply({}, 400)
   if (mode.gone && url.searchParams.has('syncToken')) return reply({}, 410)
   if (mode.noCursor) return reply({ items: [] })
@@ -207,5 +238,5 @@ globalThis.fetch = async (input, init) => {
     start: { date: new Date(now() - 61 * 86400000).toISOString().slice(0, 10) },
     end: { date: new Date(now() - 60 * 86400000).toISOString().slice(0, 10) }
   }
-  return reply({ items: [meeting, edge], nextPageToken: 'page2' })
+  return reply({ items: created ? [meeting, edge, created] : [meeting, edge], nextPageToken: 'page2' })
 }

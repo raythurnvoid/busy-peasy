@@ -6,7 +6,7 @@ import type { EventRecord } from '../db/events'
 
 // An exception can have different guests. Ask about the series and check that same list at the write.
 export function seriesGuests(master: EventRecord): string {
-  if (master.attendeesOmitted) throw new Error('Could not check the guests of this series.')
+  if (master.attendeesOmitted) throw new CalendarWriteError('Could not check the guests of this series.')
   const people = master.attendees.filter((g) => !g.self && !g.organizer && !g.resource)
   if (!people.length) return ''
   return createHash('sha256')
@@ -15,7 +15,7 @@ export function seriesGuests(master: EventRecord): string {
 }
 
 export function checkSeriesGuests(master: EventRecord, expected?: string | null): void {
-  if (expected !== undefined && expected !== seriesGuests(master)) throw new Error(EVENT_CHANGED)
+  if (expected !== undefined && expected !== seriesGuests(master)) throw new CalendarWriteError(EVENT_CHANGED)
 }
 
 // An existing provider read can reveal a change before sync does. A guest's reply alone is fine.
@@ -66,8 +66,11 @@ export interface EventChange {
 // The user's own keys: reminders and colors. A change of only these never splits a series.
 export const OWN_KEYS = ['reminders', 'notify', 'label', 'colorId', 'categories']
 
+// A message for the caller. Never include a raw provider error.
+export class CalendarWriteError extends Error {}
+
 // The event changed on the server since we last synced. Carries the latest version so the caller can store it.
-export class ConflictError extends Error {
+export class ConflictError extends CalendarWriteError {
   constructor(readonly latest: EventRecord) {
     super('This event was changed somewhere else. The latest version is shown now; please try again.')
   }

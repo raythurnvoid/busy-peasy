@@ -32,6 +32,7 @@ function token(email, life = 93600) {
 }
 
 // The calendar of Outlook. It refuses a token that has ended. refuse: also the first one it sees.
+let created
 export function outlookApi(url, init, settings, log) {
   const raw = init.headers.Authorization.slice('Bearer '.length)
   const { exp, upn, number } = JSON.parse(Buffer.from(raw.split('.')[1], 'base64url').toString())
@@ -42,6 +43,31 @@ export function outlookApi(url, init, settings, log) {
   }
   log('outlook-read')
   const base = 'https://outlook.office.com/api/beta/me/calendars'
+  if (settings.writes) {
+    if (url.pathname.endsWith('/calendar/getschedule'))
+      return Response.json({ value: JSON.parse(init.body).Schedules.map((ScheduleId) => ({ ScheduleId })) })
+    if (url.pathname.endsWith('/events/one/accept') && init.method === 'POST') {
+      log('outlook-accept')
+      return new Response(null, { status: 202 })
+    }
+    if (url.pathname.endsWith('/main/events') && init.method === 'POST') {
+      log('outlook-create')
+      created = { ...JSON.parse(init.body), Id: 'created', IsOrganizer: true, Type: 'SingleInstance' }
+      return Response.json(created)
+    }
+    if (created && url.pathname.endsWith('/events/created')) {
+      if (init.method === 'PATCH') {
+        log('outlook-update')
+        Object.assign(created, JSON.parse(init.body))
+      }
+      if (init.method === 'DELETE') {
+        log('outlook-delete')
+        created = undefined
+        return new Response(null, { status: 204 })
+      }
+      return Response.json(created)
+    }
+  }
   if (url.href === base)
     return Response.json({
       value: [{ Id: 'main', Name: 'Calendar', IsDefaultCalendar: true, CanEdit: true }]
@@ -66,6 +92,7 @@ export function outlookApi(url, init, settings, log) {
             Id: 'one',
             Type: 'SingleInstance',
             Subject: 'marker-outlook ' + upn,
+            Attendees: [{ EmailAddress: { Address: upn } }],
             Start: at(0, 14),
             End: at(0, 15)
           },

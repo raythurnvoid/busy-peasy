@@ -36,8 +36,9 @@ vi.mock('./ipc', () => ({
   askApproval: vi.fn(async () => true)
 }))
 // These modules need a running Electron when they load.
-vi.mock('./google-session', () => ({ addGoogle: vi.fn(), forgetGoogle: vi.fn() }))
+vi.mock('./google-session', () => ({ withGoogle: vi.fn(), addGoogle: vi.fn(), forgetGoogle: vi.fn() }))
 vi.mock('./outlook-session', () => ({
+  withOutlook: vi.fn(),
   newOutlookPartition: () => 'persist:outlook-' + crypto.randomUUID(),
   forgetOutlookSession: vi.fn(),
   readOutlookPassword: vi.fn(),
@@ -881,7 +882,7 @@ describe('event writes', () => {
     await expect(api.deleteEvent(stored({ recurringEventId: 's1', attendees: invite }), { scope: 'series' })).rejects.toThrow('Invalid arguments')
     const id = stored({ recurringEventId: 's1' })
     await api.deleteEvent(id, { scope: 'following' })
-    expect(deleteEvent).toHaveBeenCalledWith(db, id, undefined, 'following')
+    expect(deleteEvent).toHaveBeenCalledWith(expect.objectContaining({ db }), id, undefined, 'following')
     expect(deleteEvent).toHaveBeenCalledTimes(1)
   })
 
@@ -897,7 +898,7 @@ describe('event writes', () => {
     vi.mocked(deleteEvent).mockClear().mockResolvedValue()
     await expect(api.deleteEvent(id, { notify: 'no' as never })).rejects.toThrow('Invalid arguments')
     await api.deleteEvent(id, { notify: false })
-    expect(deleteEvent).toHaveBeenCalledWith(db, id, false, 'event')
+    expect(deleteEvent).toHaveBeenCalledWith(expect.objectContaining({ db }), id, false, 'event')
   })
 
   it('lets only the organizer change the time, unless Google lets guests change it', async () => {
@@ -1018,7 +1019,7 @@ describe('respondEvent', () => {
     const id = invite({ recurringEventId: 'e0' })
     vi.mocked(respondEvent).mockResolvedValue()
     await api.respondEvent(id, 'tentative', 'series')
-    expect(respondEvent).toHaveBeenCalledWith(db, id, 'tentative', 'series')
+    expect(respondEvent).toHaveBeenCalledWith(expect.objectContaining({ db }), id, 'tentative', 'series')
   })
 
   it('says an event that is gone no longer exists', async () => {

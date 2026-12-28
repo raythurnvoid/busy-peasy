@@ -50,13 +50,11 @@ const outlook = vi.hoisted((): OutlookDeps => ({
   getToken: () => ({ raw: 't', anchor: 'a', exp: Infinity, upn: 'me@work.com', tid: 'x' }),
   sleep: async () => {}
 }))
-// The real sessions need a running Electron.
-vi.mock('./google-session', () => ({
-  withGoogle: (_db: unknown, _id: number, fn: (deps: GoogleDeps) => unknown) => fn(google)
-}))
-vi.mock('./outlook-session', () => ({
-  withOutlook: (_db: unknown, _account: unknown, fn: (deps: OutlookDeps) => unknown) => fn(outlook)
-}))
+const sessions = {
+  get db() { return db },
+  withGoogle: <T>(_db: Db, _id: number, fn: (deps: GoogleDeps) => Promise<T>) => fn(google),
+  withOutlook: <T>(_db: Db, _account: unknown, fn: (deps: OutlookDeps) => Promise<T>) => fn(outlook)
+}
 
 const T0 = Date.UTC(2026, 9, 27, 9)
 const input: EventInput = {
@@ -104,13 +102,13 @@ beforeEach(() => {
 describe('event writes', () => {
   it('counts a create as a local write of its calendar', async () => {
     const before = localWrites(1)
-    await createEvent(db, input)
+    await createEvent(sessions, input)
     expect(localWrites(1)).toBe(before + 1)
   })
 
   it('creates with the picked color', async () => {
     reply.event = { ...served, colorId: '11' }
-    await createEvent(db, input, undefined, { colorId: '11' })
+    await createEvent(sessions, input, undefined, { colorId: '11' })
     expect(bodies[0]).toMatchObject({ colorId: '11' })
   })
 
@@ -122,7 +120,7 @@ describe('event writes', () => {
       { minutes: -540, alarm: true },
       { minutes: 420, alarm: false }
     ]
-    await updateEvent(db, getEventByRemoteId(db, 1, 'd1')!.id, {}, reminders)
+    await updateEvent(sessions, getEventByRemoteId(db, 1, 'd1')!.id, {}, reminders)
     expect(bodies[methods.indexOf('PATCH')]).toMatchObject({ reminders: { overrides: [{ method: 'popup', minutes: 420 }] } })
     expect(getEventByRemoteId(db, 1, 'd1')!.reminders).toEqual([...reminders].reverse())
   })
@@ -130,28 +128,28 @@ describe('event writes', () => {
   it('counts a delete as a local write of its calendar', async () => {
     upsertEvents(db, 1, [toRecord(served)], 0)
     const before = localWrites(1)
-    await deleteEvent(db, getEventByRemoteId(db, 1, 'e1')!.id)
+    await deleteEvent(sessions, getEventByRemoteId(db, 1, 'e1')!.id)
     expect(localWrites(1)).toBe(before + 1)
   })
 
   it("drops the event's own reminders with it", async () => {
     upsertEvents(db, 1, [toRecord(served)], 0)
     saveEventReminders(db, 1, 'e1', [{ minutes: 5, alarm: false }], [], false)
-    await deleteEvent(db, getEventByRemoteId(db, 1, 'e1')!.id)
+    await deleteEvent(sessions, getEventByRemoteId(db, 1, 'e1')!.id)
     expect(db.prepare('SELECT remote_id FROM event_reminders').all()).toEqual([])
   })
 
   it('removes a meeting the organizer canceled, without declining it', async () => {
     upsertEvents(db, 1, [{ ...toRecord(served), isOrganizer: false, attendeeCount: 2, cancelled: true }], 0)
     methods.length = 0
-    await deleteEvent(db, getEventByRemoteId(db, 1, 'e1')!.id)
+    await deleteEvent(sessions, getEventByRemoteId(db, 1, 'e1')!.id)
     expect(methods).toEqual(['DELETE'])
   })
 
   // Seen live: Google web puts the invite in the bin, and the organizer gets no answer.
   it('takes a Google invite off this calendar without an answer, like "Remove from this calendar"', async () => {
     upsertEvents(db, 1, [toRecord(invite)], 0)
-    await deleteEvent(db, getEventByRemoteId(db, 1, invite.id)!.id)
+    await deleteEvent(sessions, getEventByRemoteId(db, 1, invite.id)!.id)
     expect(methods).toEqual(['DELETE'])
     expect(new URL(urls[0]).searchParams.get('sendUpdates')).toBe('none')
     expect(getEventByRemoteId(db, 1, invite.id)).toBeNull()
@@ -163,7 +161,7 @@ describe('event writes', () => {
       { remoteId: 'team@group.calendar.google.com', name: 'Team', color: '#000', canEdit: true, isPrimary: false, defaultReminders: [], conference: null }
     ])
     upsertEvents(db, 2, [toRecord(invite)], 0)
-    await expect(deleteEvent(db, getEventByRemoteId(db, 2, invite.id)!.id)).rejects.toThrow('main calendar')
+    await expect(deleteEvent(sessions, getEventByRemoteId(db, 2, invite.id)!.id)).rejects.toThrow('main calendar')
     expect(methods).toEqual([])
     expect(getEventByRemoteId(db, 2, invite.id)).not.toBeNull()
   })
@@ -174,7 +172,7 @@ describe('answers', () => {
     upsertEvents(db, 1, [toRecord(invite)], 0)
     reply.event = { ...invite, attendees: [invite.attendees![0], { ...invite.attendees![1], responseStatus: 'declined' }] }
     const before = localWrites(1)
-    await respondEvent(db, getEventByRemoteId(db, 1, invite.id)!.id, 'declined', 'event')
+    await respondEvent(sessions, getEventByRemoteId(db, 1, invite.id)!.id, 'declined', 'event')
     expect(new URL(urls[0]).pathname).toMatch(/\/events\/i1_20261027T090000Z$/)
     // Google keeps a declined event, so the row stays.
     expect(getEventByRemoteId(db, 1, invite.id)!.response).toBe('declined')
@@ -184,7 +182,7 @@ describe('answers', () => {
   it('answers all events of a Google series on the series, and leaves the rows to the next sync', async () => {
     upsertEvents(db, 1, [toRecord(invite)], 0)
     reply.event = { ...invite, id: 'i1', recurringEventId: undefined, recurrence: ['RRULE:FREQ=WEEKLY'] }
-    await respondEvent(db, getEventByRemoteId(db, 1, invite.id)!.id, 'accepted', 'series')
+    await respondEvent(sessions, getEventByRemoteId(db, 1, invite.id)!.id, 'accepted', 'series')
     expect(methods).toEqual(['PATCH'])
     expect(new URL(urls[0]).pathname).toMatch(/\/events\/i1$/)
     expect(getEventByRemoteId(db, 1, invite.id)!.response).toBe('none')
@@ -197,7 +195,7 @@ describe('answers', () => {
       { ...calendar, isPrimary: false, defaultReminders: [], conference: null }
     ])
     upsertEvents(db, 2, [toRecord(invite)], 0)
-    await expect(respondEvent(db, getEventByRemoteId(db, 2, invite.id)!.id, 'accepted', 'event')).rejects.toThrow('main calendar')
+    await expect(respondEvent(sessions, getEventByRemoteId(db, 2, invite.id)!.id, 'accepted', 'event')).rejects.toThrow('main calendar')
     expect(methods).toEqual([])
   })
 
@@ -222,14 +220,14 @@ describe('answers', () => {
     })
 
     it('takes a declined event off the calendar, like Outlook', async () => {
-      await respondEvent(db, getEventByRemoteId(db, 2, 'O1')!.id, 'declined', 'event')
+      await respondEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id, 'declined', 'event')
       expect(outlookCalls).toEqual(['POST events/O1/decline'])
       expect(getEventByRemoteId(db, 2, 'O1')).toBeNull()
       expect(getEventByRemoteId(db, 2, 'O2')).not.toBeNull()
     })
 
     it('takes every event of a series off the calendar for "No" to all events', async () => {
-      await respondEvent(db, getEventByRemoteId(db, 2, 'O1')!.id, 'declined', 'series')
+      await respondEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id, 'declined', 'series')
       expect(outlookCalls).toEqual(['POST events/S/decline'])
       expect(getEventByRemoteId(db, 2, 'O1')).toBeNull()
       expect(getEventByRemoteId(db, 2, 'O2')).toBeNull()
@@ -237,20 +235,20 @@ describe('answers', () => {
 
     it('declines an invite on Delete like "No", and tells the organizer only if asked', async () => {
       upsertEvents(db, 2, [event('O1', { responseRequested: false })], 0)
-      await deleteEvent(db, getEventByRemoteId(db, 2, 'O1')!.id)
+      await deleteEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id)
       expect(outlookCalls).toEqual(['POST events/O1/decline'])
       expect(outlookBodies).toEqual([{ SendResponse: false }])
       expect(getEventByRemoteId(db, 2, 'O1')).toBeNull()
     })
 
     it('tells the organizer when the invite says nothing about a reply', async () => {
-      await respondEvent(db, getEventByRemoteId(db, 2, 'O1')!.id, 'tentative', 'event')
+      await respondEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id, 'tentative', 'event')
       expect(outlookBodies).toEqual([{ SendResponse: true }])
     })
 
     it('stores a Yes at once, since Outlook sends nothing back', async () => {
       const before = localWrites(2)
-      await respondEvent(db, getEventByRemoteId(db, 2, 'O1')!.id, 'accepted', 'event')
+      await respondEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id, 'accepted', 'event')
       expect(outlookCalls).toEqual(['POST events/O1/accept'])
       expect(getEventByRemoteId(db, 2, 'O1')!.response).toBe('accepted')
       expect(localWrites(2)).toBe(before + 1)
@@ -269,20 +267,20 @@ describe('series rules', () => {
     const master = { ...toRecord(served), remoteId: 'S', kind: 'master' as const, recurrence: JSON.stringify(recurrence) }
     const occurrence = { ...toRecord(served), remoteId: 'O1', kind: 'occurrence' as const, seriesRemoteId: 'S' }
     upsertEvents(db, 2, [master, occurrence, { ...occurrence, remoteId: 'O2', seriesRemoteId: 'gone' }], 0)
-    await expect(getSeries(db, getEventByRemoteId(db, 2, 'O1')!.id)).resolves.toEqual({
+    await expect(getSeries(sessions, getEventByRemoteId(db, 2, 'O1')!.id)).resolves.toEqual({
       repeat: { freq: 'weekly', interval: 1, days: [2], monthly: 'day', until: null, count: 6 },
       first: T0,
       zone: 'Europe/Berlin'
     })
-    await expect(getSeries(db, getEventByRemoteId(db, 2, 'O2')!.id)).rejects.toThrow('Could not load the repeat rule.')
-    await expect(getSeries(db, getEventByRemoteId(db, 2, 'S')!.id)).resolves.toBeNull()
+    await expect(getSeries(sessions, getEventByRemoteId(db, 2, 'O2')!.id)).rejects.toThrow('Could not load the repeat rule.')
+    await expect(getSeries(sessions, getEventByRemoteId(db, 2, 'S')!.id)).resolves.toBeNull()
   })
 
   it('does not split an Outlook series: its deleted events would come back (S-M3)', async () => {
     const account = upsertAccount(db, 'outlook', 'me@work.com', null, T0)
     syncCalendarList(db, account, [{ remoteId: 'cal', name: 'Calendar', color: '#000', canEdit: true, isPrimary: true, defaultReminders: [], conference: null }])
     upsertEvents(db, 2, [{ ...toRecord(served), remoteId: 'O1', kind: 'occurrence', seriesRemoteId: 'S' }], 0)
-    await expect(updateEvent(db, getEventByRemoteId(db, 2, 'O1')!.id, { title: 'New' }, undefined, 'following')).rejects.toThrow(
+    await expect(updateEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id, { title: 'New' }, undefined, 'following')).rejects.toThrow(
       'Change this and following events in Outlook.'
     )
     expect(outlookCalls).toEqual([])
@@ -296,7 +294,7 @@ describe('series rules', () => {
     const times = { start: T0 + 3600_000, end: T0 + 5400_000, allDay: false, startDate: null, endDate: null }
     const weekly = { freq: 'weekly' as const, interval: 1, days: [3], monthly: 'day' as const, until: null, count: null }
     for (const change of [{ times }, { repeat: weekly }]) {
-      await expect(updateEvent(db, id, change, undefined, 'series')).rejects.toThrow('Change the time or repeat rule of all events in Outlook.')
+      await expect(updateEvent(sessions, id, change, undefined, 'series')).rejects.toThrow('Change the time or repeat rule of all events in Outlook.')
     }
     expect(outlookCalls).toEqual([])
   })
@@ -330,7 +328,7 @@ describe('series rules', () => {
     const own: OutlookEvent = { ...plain, ...at('2026-12-08'), Id: 'X1', Type: 'Exception', Categories: ['Red category'] }
     Object.assign(outlookEvents, { S: master, O1: plain, X1: own })
     upsertEvents(db, 2, [master, plain, own].map((e) => outlookRecord(e)), 0)
-    await updateEvent(db, getEventByRemoteId(db, 2, 'O1')!.id, { categories: { first: 'Green category', remove: [] } }, undefined, 'series')
+    await updateEvent(sessions, getEventByRemoteId(db, 2, 'O1')!.id, { categories: { first: 'Green category', remove: [] } }, undefined, 'series')
     expect(outlookCalls.filter((c) => !c.startsWith('GET'))).toEqual(['PATCH events/S', 'PATCH events/X1'])
     expect(outlookBodies.filter(Boolean)).toEqual([{ Categories: ['Green category', 'Yellow category'] }, { Categories: ['Green category', 'Red category'] }])
     expect(getRecord(db, 2, 'X1')!.categories).toEqual(['Green category', 'Red category'])
@@ -374,7 +372,7 @@ describe('series writes', () => {
     // Its "All events" reminders (Google: no master row) and one event's own go too.
     saveEventReminders(db, 1, 's1', [{ minutes: 30, alarm: true }], [], false)
     saveEventReminders(db, 1, instance('2026-12-08').id, [{ minutes: 10, alarm: false }], [], false)
-    await deleteEvent(db, idOf('2026-12-15'), undefined, 'series')
+    await deleteEvent(sessions, idOf('2026-12-15'), undefined, 'series')
     expect(methods).toEqual(['GET', 'DELETE'])
     expect(new URL(urls[1]).pathname).toMatch(/\/events\/s1$/)
     expect(left()).toEqual([])
@@ -383,7 +381,7 @@ describe('series writes', () => {
   })
 
   it('deletes this and following by ending the series, and drops the rows from this event on', async () => {
-    await deleteEvent(db, idOf('2026-12-15'), undefined, 'following')
+    await deleteEvent(sessions, idOf('2026-12-15'), undefined, 'following')
     expect(methods).toEqual(['GET', 'PATCH'])
     expect(left()).toEqual(['2026-12-01', '2026-12-08'])
   })
@@ -393,7 +391,7 @@ describe('series writes', () => {
     saveEventReminders(db, 1, 's1', reminders, [], false)
     reply.event = { ...master, id: 'n1' }
     const before = localWrites(1)
-    await expect(updateEvent(db, idOf('2026-12-15'), { title: 'Standup v2' }, undefined, 'following')).resolves.toBeNull()
+    await expect(updateEvent(sessions, idOf('2026-12-15'), { title: 'Standup v2' }, undefined, 'following')).resolves.toBeNull()
     expect(methods).toEqual(['GET', 'GET', 'GET', 'POST', 'PATCH'])
     expect(localWrites(1)).toBe(before + 2)
     expect(left()).toEqual(['2026-12-01', '2026-12-08'])
@@ -409,13 +407,13 @@ describe('series writes', () => {
     // 09:00 to 10:00 in Berlin.
     const start = Date.UTC(2026, 11, 15, 8)
     const times = { allDay: false, start, end: start + 3600_000, startDate: null, endDate: null }
-    await updateEvent(db, getEventByRemoteId(db, 1, one.id)!.id, { times }, undefined, 'series')
+    await updateEvent(sessions, getEventByRemoteId(db, 1, one.id)!.id, { times }, undefined, 'series')
     expect(bodies[methods.indexOf('PATCH')]).toMatchObject({ start: { dateTime: '2026-12-01T08:00:00.000Z', timeZone: 'Europe/Berlin' } })
   })
 
   it('saves "All events" reminders on the series, in place of the ones of single events', async () => {
     saveEventReminders(db, 1, instance('2026-12-08').id, [{ minutes: 10, alarm: false }], [], false)
-    await updateEvent(db, idOf('2026-12-15'), {}, [{ minutes: 5, alarm: true }], 'series')
+    await updateEvent(sessions, idOf('2026-12-15'), {}, [{ minutes: 5, alarm: true }], 'series')
     expect(methods).toEqual(['GET', 'GET', 'PATCH'])
     expect(saved()).toEqual([`s1 ${JSON.stringify([{ minutes: 5, alarm: true }])}`])
   })

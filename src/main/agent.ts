@@ -213,14 +213,11 @@ export function withLocalTimes(value: unknown): unknown {
   return out
 }
 
-function methods(o: AgentOptions): Record<string, Method> {
-  const { api } = o
-  const login = (name: string): Method['run'] => async (body, _, caller) => {
-    if (!o.login) throw new Error('Sign-in is not configured.')
-    return o.login.call(name, caller, body)
-  }
-  const requestId: Param = { type: 'string', about: 'ID from startSignIn.' }
-  const id = (about: string): Param => ({ type: 'integer', about })
+const id = (about: string): Param => ({ type: 'integer', about })
+
+export function calendarMethods(
+  api: Pick<Api, 'listAccounts' | 'getFreeBusy' | 'setCalendarVisible' | 'createEvent' | 'updateEvent' | 'deleteEvent' | 'respondEvent'>
+): Record<string, Method> {
   const notify: Param = { type: 'boolean', about: 'false: guests get no email (Google only; Outlook always emails them).', optional: true }
   const scope: Param = {
     type: 'string',
@@ -233,6 +230,94 @@ function methods(o: AgentOptions): Record<string, Method> {
     if (invalid.length > 0 || emails.length === 0) throw new Error('Invalid arguments')
     return emails
   }
+  return {
+    getFreeBusy: {
+      about:
+        'When colleagues are busy (no titles) and their working hours, read now from a Microsoft 365 account. ' +
+        'At most 20 people and 62 days.',
+      params: { accountId: id('Microsoft 365 account id.'), emails, start: { type: TIME, about: TIME_ABOUT }, end: { type: TIME, about: TIME_ABOUT } },
+      write: false,
+      run: (b) => api.getFreeBusy(b.accountId as number, emailList(b.emails), { start: time(b.start), end: time(b.end) } as never)
+    },
+    findFreeSlots: {
+      about:
+        'Start times (on the hour or half hour) when the account\'s user and the people are all free and inside their ' +
+        'working hours, from getFreeBusy. people: each one\'s working hours and time zone, or why Outlook could not ' +
+        'read them (left out of the check). Without working hours: Monday to Friday, 09:00 to 17:00 on this PC. 100 at most.',
+      params: {
+        accountId: id('Microsoft 365 account id.'),
+        emails,
+        start: { type: TIME, about: TIME_ABOUT },
+        end: { type: TIME, about: TIME_ABOUT },
+        minutes: { type: 'integer', about: 'Length of the meeting. Default 30.', optional: true }
+      },
+      write: false,
+      run: async (b) => {
+        const minutes = b.minutes ?? 30
+        if (!Number.isSafeInteger(minutes) || (minutes as number) < 5 || (minutes as number) > 480) throw new Error('Invalid arguments')
+        const own = (await api.listAccounts()).find((a) => a.id === b.accountId)?.email
+        const list = emailList(b.emails)
+        if (own && !list.some((email) => email.toLowerCase() === own.toLowerCase())) list.unshift(own)
+        const range = { start: time(b.start), end: time(b.end) } as Range
+        const people = await api.getFreeBusy(b.accountId as number, list, range)
+        return {
+          slots: findFreeSlots(people, range, minutes as number, Intl.DateTimeFormat().resolvedOptions().timeZone),
+          people: people.map(({ email, workingHours, error }) => ({ email, workingHours, error }))
+        }
+      }
+    },
+    setCalendarVisible: {
+      about: 'Shows or hides a calendar.',
+      params: { calendarId: id('Calendar id.'), visible: { type: 'boolean', about: 'true: show.' } },
+      write: true,
+      run: (b) => api.setCalendarVisible(b.calendarId as number, b.visible as boolean)
+    },
+    createEvent: {
+      about:
+        'Creates an event in a calendar with canEdit. Guests get an invite. Timed: start and end. All-day: allDay true, ' +
+        'startDate and endDate (YYYY-MM-DD, end exclusive). Optional: title, location, description, guests ' +
+        '([{ email, optional }]), reminders ([{ minutes, alarm }]), conference (true: Teams or Meet), timeZone (IANA), ' +
+        'repeat ({ freq, interval, days, monthly, until, count }; a timed one needs timeZone), colorKey.',
+      params: { input: { type: 'object', about: 'The event: calendarId and the fields above.' }, notify },
+      write: true,
+      run: (b) => api.createEvent(newEvent(b.input) as never, b.notify as boolean | undefined)
+    },
+    updateEvent: {
+      about:
+        'Changes an event. patch: only the fields to change (title, start, end, allDay, startDate, endDate, location, ' +
+        'description, reminders, conference, timeZone, repeat, colorKey). Times change together: send start and end. ' +
+        'guests: { add: [{ email, optional }], set: [], remove: [emails] }. Returns the event, or null after a series change.',
+      params: { eventId: id('Event id.'), patch: { type: 'object', about: 'The fields to change.' }, notify, scope },
+      write: true,
+      run: (b) =>
+        api.updateEvent(b.eventId as number, eventFields(b.patch) as never, { notify: b.notify, scope: b.scope } as never)
+    },
+    deleteEvent: {
+      about: 'Deletes an event. An invite is declined (Outlook) or removed from the calendar (Google).',
+      params: { eventId: id('Event id.'), notify, scope },
+      write: true,
+      run: (b) => api.deleteEvent(b.eventId as number, { notify: b.notify, scope: b.scope } as never)
+    },
+    respondEvent: {
+      about: 'Answers an invite: "accepted", "tentative" or "declined".',
+      params: {
+        eventId: id('Event id.'),
+        answer: { type: 'string', about: '"accepted", "tentative" or "declined".' },
+        scope: { type: 'string', about: '"event" (default) or "series".', optional: true }
+      },
+      write: true,
+      run: (b) => api.respondEvent(b.eventId as number, b.answer as never, (b.scope ?? 'event') as never)
+    }
+  }
+}
+
+function methods(o: AgentOptions): Record<string, Method> {
+  const { api } = o
+  const login = (name: string): Method['run'] => async (body, _, caller) => {
+    if (!o.login) throw new Error('Sign-in is not configured.')
+    return o.login.call(name, caller, body)
+  }
+  const requestId: Param = { type: 'string', about: 'ID from startSignIn.' }
   const event = (eventId: unknown): CalendarEvent => {
     const found = Number.isSafeInteger(eventId) ? o.getEvent(eventId as number) : null
     if (!found) throw new Error('No event with this id.')
@@ -276,86 +361,10 @@ function methods(o: AgentOptions): Record<string, Method> {
       write: false,
       run: (b) => api.listPeople(b.accountId as number)
     },
-    getFreeBusy: {
-      about:
-        'When colleagues are busy (no titles) and their working hours, read now from a Microsoft 365 account. ' +
-        'At most 20 people and 62 days.',
-      params: { accountId: id('Microsoft 365 account id.'), emails, start: { type: TIME, about: TIME_ABOUT }, end: { type: TIME, about: TIME_ABOUT } },
-      write: false,
-      run: (b) => api.getFreeBusy(b.accountId as number, emailList(b.emails), { start: time(b.start), end: time(b.end) } as never)
-    },
-    findFreeSlots: {
-      about:
-        'Start times (on the hour or half hour) when the account\'s user and the people are all free and inside their ' +
-        'working hours, from getFreeBusy. people: each one\'s working hours and time zone, or why Outlook could not ' +
-        'read them (left out of the check). Without working hours: Monday to Friday, 09:00 to 17:00 on this PC. 100 at most.',
-      params: {
-        accountId: id('Microsoft 365 account id.'),
-        emails,
-        start: { type: TIME, about: TIME_ABOUT },
-        end: { type: TIME, about: TIME_ABOUT },
-        minutes: { type: 'integer', about: 'Length of the meeting. Default 30.', optional: true }
-      },
-      write: false,
-      run: async (b) => {
-        const minutes = b.minutes ?? 30
-        if (!Number.isSafeInteger(minutes) || (minutes as number) < 5 || (minutes as number) > 480) throw new Error('Invalid arguments')
-        const own = (await api.listAccounts()).find((a) => a.id === b.accountId)?.email
-        const list = emailList(b.emails)
-        if (own && !list.some((email) => email.toLowerCase() === own.toLowerCase())) list.unshift(own)
-        const range = { start: time(b.start), end: time(b.end) } as Range
-        const people = await api.getFreeBusy(b.accountId as number, list, range)
-        return {
-          slots: findFreeSlots(people, range, minutes as number, Intl.DateTimeFormat().resolvedOptions().timeZone),
-          people: people.map(({ email, workingHours, error }) => ({ email, workingHours, error }))
-        }
-      }
-    },
+    ...calendarMethods(api),
     listReminders: { about: 'Reminders showing now.', params: {}, write: false, run: () => api.listReminders() },
     getSettings: { about: 'The app settings.', params: {}, write: false, run: () => api.getSettings() },
     syncNow: { about: 'Syncs every account now and waits for it.', params: {}, write: false, run: () => api.syncNow() },
-    setCalendarVisible: {
-      about: 'Shows or hides a calendar.',
-      params: { calendarId: id('Calendar id.'), visible: { type: 'boolean', about: 'true: show.' } },
-      write: true,
-      run: (b) => api.setCalendarVisible(b.calendarId as number, b.visible as boolean)
-    },
-    createEvent: {
-      about:
-        'Creates an event in a calendar with canEdit. Guests get an invite. Timed: start and end. All-day: allDay true, ' +
-        'startDate and endDate (YYYY-MM-DD, end exclusive). Optional: title, location, description, guests ' +
-        '([{ email, optional }]), reminders ([{ minutes, alarm }]), conference (true: Teams or Meet), timeZone (IANA), ' +
-        'repeat ({ freq, interval, days, monthly, until, count }; a timed one needs timeZone), colorKey.',
-      params: { input: { type: 'object', about: 'The event: calendarId and the fields above.' }, notify },
-      write: true,
-      run: (b) => api.createEvent(newEvent(b.input) as never, b.notify as boolean | undefined)
-    },
-    updateEvent: {
-      about:
-        'Changes an event. patch: only the fields to change (title, start, end, allDay, startDate, endDate, location, ' +
-        'description, reminders, conference, timeZone, repeat, colorKey). Times change together: send start and end. ' +
-        'guests: { add: [{ email, optional }], set: [], remove: [emails] }. Returns the event, or null after a series change.',
-      params: { eventId: id('Event id.'), patch: { type: 'object', about: 'The fields to change.' }, notify, scope },
-      write: true,
-      run: (b) =>
-        api.updateEvent(b.eventId as number, eventFields(b.patch) as never, { notify: b.notify, scope: b.scope } as never)
-    },
-    deleteEvent: {
-      about: 'Deletes an event. An invite is declined (Outlook) or removed from the calendar (Google).',
-      params: { eventId: id('Event id.'), notify, scope },
-      write: true,
-      run: (b) => api.deleteEvent(b.eventId as number, { notify: b.notify, scope: b.scope } as never)
-    },
-    respondEvent: {
-      about: 'Answers an invite: "accepted", "tentative" or "declined".',
-      params: {
-        eventId: id('Event id.'),
-        answer: { type: 'string', about: '"accepted", "tentative" or "declined".' },
-        scope: { type: 'string', about: '"event" (default) or "series".', optional: true }
-      },
-      write: true,
-      run: (b) => api.respondEvent(b.eventId as number, b.answer as never, (b.scope ?? 'event') as never)
-    },
     getState: {
       about: 'What the app shows: view, date, title, open event, open dialog, search, toast.',
       params: {},

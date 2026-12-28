@@ -3,7 +3,8 @@ import type { IncomingMessage } from 'node:http'
 import { hostname } from 'node:os'
 import type { Range } from '../../shared/api'
 import { allDayFireAt } from '../../shared/reminders'
-import { cleanName, freeName, MAX_AGENTS, MAX_PENDING, withLocalTimes } from '../agent'
+import { calendarMethods, cleanName, freeName, MAX_AGENTS, MAX_PENDING, withLocalTimes } from '../agent'
+import { calendarApi } from '../calendar-api'
 import { getAccount, getCalendarAccount, listAccounts, listCalendars } from '../db/accounts'
 import {
   getEvent,
@@ -16,7 +17,7 @@ import {
   searchEvents
 } from '../db/events'
 import { getSettings } from '../db/settings'
-import { log } from '../log'
+import { agentName, log } from '../log'
 import { outlookSeries } from '../providers/outlook/write'
 import type { Google } from './google'
 import { command, Failure, hash, label, loginCommand, randomToken, requireValid, type Client, type Store } from './store'
@@ -41,7 +42,7 @@ const accountId = { type: 'integer', about: 'Account ID.' }
 const method = (about: string, params = {}): object => ({ about, params, write: false })
 const methods = {
   listAccounts: method('Check account IDs, status and last successful sync.'),
-  listCalendars: method('List read-only calendars and their synced date ranges.'),
+  listCalendars: method('List calendars, canEdit and synced date ranges.'),
   listEvents: method(
     'Visible events overlapping [start,end), up to 430 days. Warnings mean availability is unknown.',
     { start: time, end: time }
@@ -58,7 +59,6 @@ const methods = {
   getSettings: method('Read calendar settings.'),
   syncNow: method('Request a sync. Check listAccounts for completion.')
 }
-const writes = ['createEvent', 'updateEvent', 'deleteEvent', 'respondEvent', 'setCalendarVisible']
 const desktop = [
   'getState',
   'navigate',
@@ -136,6 +136,14 @@ export function warnings(store: Store, google: Google, range?: Range, only?: num
 
 export function agentApi(store: Store, google: Google, registration: string) {
   const db = store.db
+  const actions = (beforeWrite?: () => void): ReturnType<typeof calendarMethods> => calendarMethods({
+    listAccounts: async () => listAccounts(db),
+    ...calendarApi(google.calendarSessions(beforeWrite), {
+      syncNow: () => google.sync(),
+      syncAccount: (id) => google.syncAccount(id)
+    })
+  })
+  const calendar = actions()
   function register(body: Body, program: boolean): object {
     const wanted = cleanName(body.name)
     requireValid(wanted)
@@ -178,7 +186,8 @@ export function agentApi(store: Store, google: Google, registration: string) {
     const token = req.headers.authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
     if (!token) throw new Failure(401, 'unauthorized')
     if (token === registration && name === 'register' && post) return register(body, program)
-    const check = (): void => {
+    const method = Object.hasOwn(calendar, name) ? calendar[name] : undefined
+    const check = (): Client => {
       // Up to 0.5.23 this token was enough to read.
       if (token === registration)
         throw new Failure(
@@ -191,6 +200,13 @@ export function agentApi(store: Store, google: Google, registration: string) {
       if (program !== client.program) throw new Failure(403, 'forbidden')
       if (client.level === 'pending') throw new Failure(403, 'waiting', waiting(client))
       if (client.level === 'off') throw new Failure(403, 'denied', denied(client.name))
+      if (method?.write && client.level !== 'full')
+        throw new Failure(
+          403,
+          'read_only',
+          `"${client.name}" has read-only access. Only the user can change it on ${hostname()}: ${command} allow "${client.name}"`
+        )
+      return client
     }
     // An agent lists its tools before the user has allowed it.
     if (!program && name === 'help' && req.method === 'GET') {
@@ -198,25 +214,23 @@ export function agentApi(store: Store, google: Google, registration: string) {
         throw new Failure(401, 'unauthorized')
       return {
         result: {
-          methods,
+          methods: { ...methods, ...calendar },
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           about:
-            'Read only. Warnings mean the cached schedule may be incomplete. Never confirm free time with a warning.'
+            'Changing events needs full access. Warnings mean the cached schedule may be incomplete. Never confirm free time with a warning.'
         }
       }
     }
-    check()
-    if (!post || (program && name !== 'listEvents') || writes.includes(name) || name === 'register')
+    const client = check()
+    if (!post || (program && name !== 'listEvents') || name === 'register')
       throw new Failure(403, 'forbidden')
     if (desktop.includes(name)) throw new Failure(400, 'no_window', 'This service has no window.')
     if (name === 'startSignIn' || name === 'addAccount')
       throw new Failure(
         400,
         'use_login',
-        `Run this on the server: ${command} login name@gmail.com, or for Outlook: ${command} login outlook`
+        `Run this on the server: ${command} login google, or for Outlook: ${command} login outlook`
       )
-    if (name === 'findFreeSlots' || name === 'getFreeBusy')
-      throw new Failure(409, 'availability_unknown')
     let result: unknown
     let range: Range | undefined
     let only: number | undefined
@@ -277,10 +291,46 @@ export function agentApi(store: Store, google: Google, registration: string) {
         check()
         break
       }
-      default:
-        throw new Failure(404, 'unknown_method')
+      default: {
+        if (!method) throw new Failure(404, 'unknown_method')
+        let sent = false
+        // A 401 makes the CLI register again and retry. Never replay a write after access changes.
+        const checkAccess = (): void => {
+          if (!method.write) {
+            check()
+            return
+          }
+          if (!store.policy.clients.some((c) => c.digest === client.digest && c.level === 'full'))
+            throw new Failure(409, 'access_changed', sent
+              ? 'Access changed. The event may have changed. Check the calendar before trying again.'
+              : 'Access changed before the request was sent. No change was made.')
+        }
+        const operation = method.write ? actions(() => {
+          checkAccess()
+          sent = true
+        })[name] : method
+        if (method.write && name !== 'setCalendarVisible') {
+          const calendarId = name === 'createEvent'
+            ? id((body.input as Body)?.calendarId)
+            : getEvent(db, id(body.eventId))?.calendarId
+          const target = calendarId && getCalendarAccount(db, calendarId)
+          if (target && target.provider === 'google' && !store.grant(target.accountId).editable)
+            throw new Failure(409, 'read_only_login',
+              `Google has read-only access. Ask the user to sign in again to allow changes: ${loginCommand('google', target.email)}`)
+        }
+        try {
+          result = await agentName.run(client.name, () =>
+            operation.run(body, client.level === 'full' ? 'full' : 'read', client.id)
+          )
+        } catch (error) {
+          checkAccess()
+          if (error instanceof Failure) throw error
+          throw new Failure(400, 'invalid_request', (error as Error).message)
+        }
+        checkAccess()
+      }
     }
     const issues = warnings(store, google, range, only)
-    return { result: withLocalTimes(result), ...(issues.length && { warnings: issues }) }
+    return { result: withLocalTimes(result ?? null), ...(issues.length && { warnings: issues }) }
   }
 }

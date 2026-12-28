@@ -2,15 +2,18 @@ import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { finishSync, getAccount, listAccounts, setAccountStatus } from '../db/accounts'
-import { GoogleAuthError, type GoogleDeps } from '../providers/google/client'
+import type { Sessions } from '../event-writes'
 import { cause, firstSyncs, log, stillSignedOut, synced, syncName } from '../log'
+import { GoogleAuthError, type GoogleDeps } from '../providers/google/client'
 import { GOOGLE_SCOPES, LABELS_SCOPE } from '../providers/google/oauth'
 import { syncGoogleAccount } from '../providers/google/sync'
 import { getGoogleSeries } from '../providers/google/write'
+import { syncOutlookAccount } from '../providers/outlook/sync'
+import { CalendarWriteError } from '../providers/write'
 import { Failure, loginCommand, randomToken, type Grant, type Store } from './store'
-import { syncOutlook, type OutlookAccess } from './outlook'
+import { withOutlook, type OutlookAccess } from './outlook'
 
-const scopes = [
+const oldScopes = [
   'openid',
   'email',
   'https://www.googleapis.com/auth/calendar.events.readonly',
@@ -26,10 +29,7 @@ export interface OAuthClient {
   windows?: boolean
 }
 
-function permissions(config: OAuthClient): string[] {
-  if (!config.windows) return scopes
-  return ['openid', 'email', ...GOOGLE_SCOPES, LABELS_SCOPE]
-}
+const scopes = ['openid', 'email', ...GOOGLE_SCOPES, LABELS_SCOPE]
 
 export function begin(
   config: OAuthClient,
@@ -48,7 +48,7 @@ export function begin(
   const args = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: redirect,
-    scope: permissions(config).join(' '),
+    scope: scopes.join(' '),
     response_type: 'code',
     access_type: 'offline',
     prompt: 'select_account consent',
@@ -80,7 +80,8 @@ interface Tokens {
 async function tokens(
   config: OAuthClient,
   args: Record<string, string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  editable = true
 ): Promise<Tokens> {
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -110,9 +111,9 @@ async function tokens(
         .split(' ')
         .map((s) => (s === 'https://www.googleapis.com/auth/userinfo.email' ? 'email' : s))
     )
-    const expected = permissions(config)
-    // Windows can use the classic colors if the user declines labels.
-    if (config.windows) actual.add(LABELS_SCOPE)
+    const expected = editable ? scopes : oldScopes
+    // Both apps can use the classic colors if the user declines labels.
+    if (editable) actual.add(LABELS_SCOPE)
     const missing = expected.filter((s) => !actual.has(s)).map((s) => s.split('/').at(-1))
     if (missing.length || actual.size !== expected.length)
       throw new Failure(409, 'wrong_permissions', undefined, {
@@ -141,7 +142,7 @@ export async function exchange(
   )
   if (!value.refresh_token || !value.id_token) throw new Failure(409, 'missing_grant')
   const identity = await verify(config, value.id_token, attempt.nonce)
-  return { ...identity, refresh: value.refresh_token }
+  return { ...identity, refresh: value.refresh_token, editable: true }
 }
 
 async function verify(
@@ -193,7 +194,8 @@ export async function renew(
   const result = await tokens(
     config,
     { grant_type: 'refresh_token', refresh_token: grant.refresh },
-    signal
+    signal,
+    !!(config.windows || grant.editable)
   )
   if (result.id_token) {
     const identity = await verify(config, result.id_token)
@@ -217,13 +219,14 @@ interface Session {
   retryAt?: number
   access?: Renewal['access']
   outlook?: OutlookAccess
+  renewing?: Promise<OutlookAccess>
   refreshing?: Promise<string>
   syncing?: Promise<void>
   queued?: boolean
   confirmed?: boolean
 }
 
-// Reads every account. Only the calls to Outlook are in outlook.ts.
+// One session per account, shared by sync and agent requests.
 export class Google {
   private sessions = new Map<number, Session>()
   // When the log last said that an account must sign in again.
@@ -255,14 +258,13 @@ export class Google {
     return this.sessions.get(id)!
   }
 
-  connect(id: number, access: Renewal['access'] | OutlookAccess, login: string): AbortSignal {
+  connect(id: number, access: Renewal['access'] | OutlookAccess, login: string): void {
     this.invalidate(id, 'replaced')
     firstSyncs.set(id, login)
     const session = this.session(id)
     if ('renewAt' in access) session.outlook = access
     else session.access = access
     this.sync(id)
-    return session.controller.signal
   }
 
   private async refresh(id: number, session: Session): Promise<string> {
@@ -279,11 +281,14 @@ export class Google {
     return result.access.token
   }
 
-  private async read<T>(
+  private async request<T>(
     id: number,
     action: (deps: GoogleDeps, signal: AbortSignal) => Promise<T>,
-    timeout = 120_000
+    timeout = 120_000,
+    beforeWrite?: () => void
   ): Promise<T> {
+    if (getAccount(this.store.db, id)?.status === 'needs-sign-in')
+      throw new Failure(409, 'needs-sign-in')
     const session = this.session(id)
     const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(timeout)])
     const deps: GoogleDeps = {
@@ -298,6 +303,7 @@ export class Google {
       sleep: (ms) => sleep(ms, undefined, { signal }),
       fetch: async (url, init) => {
         if (session.retryAt && Date.now() < session.retryAt) throw new Failure(429, 'rate_limited')
+        if (init?.method !== 'GET') beforeWrite?.()
         const reply = await fetch(url, {
           ...init,
           redirect: 'error',
@@ -342,16 +348,35 @@ export class Google {
           setAccountStatus(this.store.db, id, 'needs-sign-in', how)
           throw new Failure(409, 'needs-sign-in', undefined, { cause: error })
         }
+        if (error instanceof CalendarWriteError) throw error
         if (!session.access || session.access.until <= Date.now()) session.confirmed = false
-        throw new Failure(502, 'provider_error', undefined, { cause: error })
+        throw new Failure(502, 'provider_error', 'The calendar provider did not complete the request.', { cause: error })
       }
     }
   }
 
   series(id: number, calendar: string, series: string): Promise<unknown> {
-    if (getAccount(this.store.db, id)?.status === 'needs-sign-in')
-      throw new Failure(409, 'needs-sign-in')
-    return this.read(id, (deps) => getGoogleSeries(deps, calendar, series))
+    return this.request(id, (deps) => getGoogleSeries(deps, calendar, series))
+  }
+
+  calendarSessions(beforeWrite?: () => void): Sessions {
+    return {
+      db: this.store.db,
+      withGoogle: (_, id, action) => this.request(id, action, undefined, beforeWrite),
+      withOutlook: (_, account, action) =>
+        this.request(account.id, (deps, signal) =>
+          withOutlook(this.store, account, this.session(account.id), deps, signal, action),
+          undefined, beforeWrite
+        )
+    }
+  }
+
+  async syncAccount(id: number): Promise<void> {
+    const session = this.session(id)
+    this.sync(id)
+    const current = session.syncing
+    await current
+    if (session.syncing !== current) await session.syncing
   }
 
   // Keep one follow-up when a request arrives after a running sync has already read some events.
@@ -380,14 +405,18 @@ export class Google {
       session.syncing = (
         account.provider === 'outlook'
           ? // The first sync of a big calendar has many requests. Each one has its own limit.
-            this.read(
+            this.request(
               id,
-              (deps, signal) => syncOutlook(this.store, account, session, deps, signal),
+              (deps, signal) =>
+                withOutlook(this.store, account, session, deps, signal, (outlook) =>
+                  syncOutlookAccount({ ...outlook, db, now: Date.now }, id)
+                ),
               30 * 60_000
             )
-          : this.read(id, (deps, signal) =>
-              syncGoogleAccount({ ...deps, signal, readOnly: true, db, now: Date.now }, id)
-            )
+          : this.request(id, (deps, signal) => {
+              const server = this.store.grant(id).editable ? 'full' : 'read'
+              return syncGoogleAccount({ ...deps, signal, server, db, now: Date.now }, id)
+            })
       )
         .then((count) => {
           if (session.controller.signal.aborted) return

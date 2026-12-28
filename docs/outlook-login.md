@@ -1,8 +1,7 @@
 # Add or reconnect an Outlook calendar on the Linux server
 
 This is for Microsoft 365 calendars, such as the one of your company. First
-[install Busy Peasy](linux-server.md#install) once. Version 0.5.23 is the first one with this login. An older one answers
-only `Use: busy-peasy login name@gmail.com`. Then run the install command again.
+[install Busy Peasy](linux-server.md#install) once. If you have a version older than 0.5.23, run the install command again.
 
 Run this in a terminal on the server and leave it open until you have signed in. Where the short name `busy-peasy`
 works, you can use it.
@@ -11,13 +10,14 @@ works, you can use it.
 $ ~/.local/bin/busy-peasy login outlook
 Getting the browser (132 MB).
 Open this link in the browser on one of your devices in Tailscale:
-http://100.64.0.7:47180/#...
+http://box.example.ts.net:47180/#...
 It works once, in one tab, for ten minutes. Ctrl+C here stops the sign-in.
-Connected name@company.com. Calendar synced.
+Connected name@company.com. Your calendar is syncing in the background.
 ```
 
 1. Open the link.
-   - **The server is in Tailscale.** Open the link on a computer that is in the same Tailscale network. Your browser
+   - **The server is in Tailscale.** Open the link on a computer in the same Tailscale network. The link uses the
+     server's MagicDNS name when available, or its Tailscale IP address. Your browser
      can show **Not secure** beside the address, because the link has no `https`. Tailscale itself encrypts the connection.
    - **The server is not in Tailscale.** The link starts with `http://127.0.0.1` and works only on the server. If your
      browser is on another computer, open a second terminal there first and run
@@ -29,9 +29,10 @@ Connected name@company.com. Calendar synced.
    Copy the password from it and paste it. If Microsoft asks **Stay signed in?**, choose **Yes**.
 4. The page says that you are signed in. Close the tab. The command ends with `Connected`.
 
-`Connected` means the server saved this account. Only `Calendar synced` confirms the first sync. A big calendar can
-take longer than the command waits. Then the sync goes on without it. The server reads the calendar every two minutes. It
-is read only. All agents that you [allowed](linux-server.md#let-an-agent-read) can read it.
+`Connected` means the server saved this account. The prompt returns right away. Run `~/.local/bin/busy-peasy status`
+to see whether sync is running, when it last finished or if it failed. See [the log](linux-server.md#if-something-does-not-work)
+for the reason and the next retry. The server normally reads the calendar every two minutes.
+Only agents you [allow full access](linux-server.md#let-an-agent-read) can change events or answer invites.
 
 - **Sign in again.** If `~/.local/bin/busy-peasy status` says that the login has ended, run the command it shows. With the
   address in the command, no other account can sign in. The calendars stay.
@@ -77,4 +78,4 @@ the page and `~/.local/bin/busy-peasy status` show the reason. To see each step,
 | You signed in as (another email) | Nothing was saved. Run the command again and choose the account of the command. |
 | The browser for the sign-in did not start | Run the command again. If that does not help, the log has the reason. For example, the server cannot download the browser. |
 | This sign-in has ended | Ten minutes passed, or the command was stopped. Run it again. |
-| The first sync failed | The account is saved. The server tries again every two minutes. |
+| `status` says the last sync failed | The account is saved. The server retries automatically. |

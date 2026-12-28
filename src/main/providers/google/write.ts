@@ -4,7 +4,7 @@ import type { Answer, EventInput, GuestEdit, Repeat, Series } from '../../../sha
 import { EVENT_CHANGED, GUEST_FLAGS, SHOWN } from '../../../shared/events'
 import { cutRrule, dayOf, exdateLine, exdates, fromRrule, makesDay, ruleParts, scopeChoices, shiftStart, toRrule, weekStartOf, type First } from '../../../shared/repeat'
 import type { EventRecord } from '../../db/events'
-import { checkInvitation, checkSeriesGuests, ConflictError, OWN_KEYS, seriesGuests, seriesPlan, twice, type EventChange } from '../write'
+import { checkInvitation, checkSeriesGuests, CalendarWriteError, ConflictError, OWN_KEYS, seriesGuests, seriesPlan, twice, type EventChange } from '../write'
 import { GOOGLE_BASE, GoogleAuthError, GoogleHttpError, googleRequest, type GoogleDeps } from './client'
 import { toRecord, type GoogleEvent } from './map'
 
@@ -120,7 +120,7 @@ async function colorIdPatch(
       return await patch(latest)
     }
   } catch (error) {
-    throw new Error('The event was saved, but its color could not be changed.', { cause: error })
+    throw new CalendarWriteError('The event was saved, but its color could not be changed.', { cause: error })
   }
 }
 
@@ -208,7 +208,7 @@ export async function updateGoogleEvent(
     }
   } catch (error) {
     if (!(error instanceof GoogleHttpError)) throw error
-    if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
+    if (error.status === 404 || error.status === 410) throw new CalendarWriteError('This event no longer exists.', { cause: error })
     if (error.status !== 412) throw error
     const latest = await googleRequest<GoogleEvent>(deps, url())
     throw new ConflictError(toRecord(latest))
@@ -278,7 +278,7 @@ async function recurrenceOf(
   const since = plan.old.start
   const lines = master.recurrence ?? []
   // A rule the app cannot read cannot be written again, and its other lines (RDATE) would not move.
-  if (plan.rule === null) throw new Error('The app cannot change this repeat rule. Change it in Google Calendar.')
+  if (plan.rule === null) throw new CalendarWriteError('The app cannot change this repeat rule. Change it in Google Calendar.')
   const wkst = ruleParts(lines).get('WKST')
   const rule = toRrule(plan.rule, plan.next) + (wkst ? `;WKST=${wkst}` : '')
   const cancelled = await cancelledStarts(deps, calendarRemoteId, master.id, since, windowEnd)
@@ -343,7 +343,7 @@ export async function updateGoogleSeries(
     if (SHOWN.some((k) => instance[k] !== record[k])) throw new ConflictError(instance)
     const master = await googleRequest<GoogleEvent>(deps, url(record.seriesRemoteId!))
     // Google calls an event without guests the user's own, also when someone else made it.
-    if (master.organizer?.self !== true || master.status === 'cancelled') throw new Error('Only the organizer can change all events.')
+    if (master.organizer?.self !== true || master.status === 'cancelled') throw new CalendarWriteError('Only the organizer can change all events.')
     const { first, repeat } = seriesOf(master)
     const weekStart = weekStartOf(ruleParts(master.recurrence ?? []).get('WKST'))
     const plan = seriesPlan({ master: toRecord(master), zone: first.zone, repeat, weekStart, instance, change, scope })
@@ -386,16 +386,16 @@ export async function updateGoogleSeries(
   } catch (error) {
     // After a 412, restarting the edit with a fresh token would forget the original series version.
     if (hadConflict && error instanceof GoogleAuthError)
-      throw new Error(EVENT_CHANGED, { cause: error })
+      throw new CalendarWriteError(EVENT_CHANGED, { cause: error })
     if (!(error instanceof GoogleHttpError)) throw error
-    if (error.status === 404 || error.status === 410) throw new Error('This event no longer exists.', { cause: error })
+    if (error.status === 404 || error.status === 410) throw new CalendarWriteError('This event no longer exists.', { cause: error })
     if (error.status !== 412) throw error
     let latest: EventRecord
     try {
       latest = toRecord(await googleRequest<GoogleEvent>(deps, url(record.remoteId)))
     } catch (cause) {
       // A token retry here would run the whole edit again.
-      throw new Error(EVENT_CHANGED, { cause })
+      throw new CalendarWriteError(EVENT_CHANGED, { cause })
     }
     throw new ConflictError(latest)
   }
@@ -445,13 +445,13 @@ async function splitSeries(
     } catch (readError) {
       if (readError instanceof GoogleAuthError) throw readError
       if (readError instanceof GoogleHttpError && (readError.status === 404 || readError.status === 410)) throw error
-      throw new Error(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause: readError })
+      throw new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause: readError })
     }
     // Google keeps a deleted id. A cancelled copy is a split that was undone: never end the old series then.
-    if (existing.status === 'cancelled') throw new Error('This split was undone before. Change these events in Google Calendar.', { cause: error })
+    if (existing.status === 'cancelled') throw new CalendarWriteError('This split was undone before. Change these events in Google Calendar.', { cause: error })
     // The id identifies the cut, not the edit or the send choice. Only resume our own unchanged pair.
     if (!o.retry.created || existing.etag !== o.retry.created || master.etag !== o.retry.original)
-      throw new Error('Another copy of this series exists. Check both series in Google Calendar.', {
+      throw new CalendarWriteError('Another copy of this series exists. Check both series in Google Calendar.', {
         cause: error
       })
     created = existing
@@ -479,7 +479,7 @@ async function splitSeries(
     // Only a clear 4xx says it was not made; else read the series to know. Only the old rule, as it was, is safe to roll
     // back; our cut is done; anything else (another form, someone's change) keeps both.
     if (!(error instanceof GoogleHttpError && error.status < 500)) {
-      const unknown = (cause: unknown): Error => new Error(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause })
+      const unknown = (cause: unknown): Error => new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause })
       let latest: GoogleEvent
       try {
         latest = await googleRequest<GoogleEvent>(deps, url(master.id))
@@ -497,7 +497,7 @@ async function splitSeries(
         headers: { 'If-Match': created.etag }
       })
     } catch (rollbackError) {
-      throw new Error(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause: rollbackError })
+      throw new CalendarWriteError(twice(title, plan.next.start, plan.next.zone, 'Google Calendar'), { cause: rollbackError })
     }
     // A plain error, never an auth error: a re-run after a rollback would find the deleted copy.
     throw new Error(`Could not change this and following events. ${error instanceof Error ? error.message : ''}`.trim(), { cause: error })
@@ -525,7 +525,7 @@ export async function deleteGoogleSeries(
     throw error
   }
   if (master.status === 'cancelled') return
-  if (master.organizer?.self !== true) throw new Error('Only the organizer can delete all events.')
+  if (master.organizer?.self !== true) throw new CalendarWriteError('Only the organizer can delete all events.')
   checkSeriesGuests(toRecord(master), expectedGuests)
   if (scope === 'series') return deleteGoogleEvent(deps, calendarRemoteId, toRecord(master), notify)
   const { first, repeat } = seriesOf(master)
@@ -533,7 +533,7 @@ export async function deleteGoogleSeries(
   const cut = record.originalStart ?? record.start
   // Not on the first event (that is all events), and not on a rule the app cannot read.
   if (!scopeChoices({ repeat, firstDate: date(first.start), from: date(cut), to: date(cut) }).includes('following')) {
-    throw new Error('The series was changed somewhere else. Try again.')
+    throw new CalendarWriteError('The series was changed somewhere else. Try again.')
   }
   try {
     await googleRequest(deps, url(sendUpdates(toRecord(master), { notify })), {
@@ -543,7 +543,7 @@ export async function deleteGoogleSeries(
     })
   } catch (error) {
     if (!(error instanceof GoogleHttpError) || error.status !== 412) throw error
-    throw new Error('The series was changed somewhere else. Try again.', { cause: error })
+    throw new CalendarWriteError('The series was changed somewhere else. Try again.', { cause: error })
   }
 }
 
@@ -557,7 +557,7 @@ export async function deleteGoogleEvent(deps: GoogleDeps, calendarRemoteId: stri
     })
   } catch (error) {
     if (error instanceof GoogleHttpError && error.status === 412)
-      throw new Error(EVENT_CHANGED, { cause: error })
+      throw new CalendarWriteError(EVENT_CHANGED, { cause: error })
     // Already gone counts as done.
     if (!(error instanceof GoogleHttpError) || (error.status !== 404 && error.status !== 410)) throw error
   }
@@ -580,6 +580,6 @@ export async function respondGoogleEvent(
     return toRecord(updated)
   } catch (error) {
     if (!(error instanceof GoogleHttpError) || (error.status !== 404 && error.status !== 410)) throw error
-    throw new Error('This event no longer exists.', { cause: error })
+    throw new CalendarWriteError('This event no longer exists.', { cause: error })
   }
 }
