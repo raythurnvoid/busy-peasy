@@ -1118,6 +1118,9 @@ async function emailLogins() {
     'the removal in the log'
   )
   google()
+  const disconnect = await privateTerminal(JSON.stringify({ email: two, terminal: false, disconnect: true }))
+  assert.match(disconnect.text(), /"code":1/)
+  assert.ok((await dashboard()).accounts.some((a) => a.email === two), 'disconnect is only for an own install')
   pairKey = undefined
 
   // No access to the socket means no administrator. An agent gets a plain next step.
@@ -2013,6 +2016,9 @@ async function test() {
   const token = client.token
   const agent = (method, params, status) => call(token, method, params, status)
   assert.equal((await agent('listAccounts', {}, 403)).code, 'waiting', 'pending client cannot read')
+  // Only an install of one user reads with this token.
+  await call(registration, 'listAccounts', {}, 403)
+  await call(registration, 'listEvents', range(12, 13), 403, true)
   await dashboard('/agents/level', { id: client.id, program: true, level: 'calendar' }, 409)
   await dashboard('/agents/level', { id: client.id, program: false, level: 'full' }, 409)
   await approve(client.id)

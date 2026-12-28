@@ -155,6 +155,10 @@ grep -qF /home/bp-own/.local/share/busy-peasy "$RUNNER_TEMP/out"
 test -z "$(pid bp-own)"
 own "test ! -e $installed && test ! -e $data/program && test ! -e ~/.config/systemd/user/busy-peasy.service"
 own "test -s $data/data/calendar.db && test -s $data/key/data-key"
+# A new key would make the saved sign-ins useless.
+own "mv $data/key/data-key ~/saved-key"
+refused 'data-key is missing' own "sh $web/install-$version.sh"
+own "test ! -e $data/key/data-key && mv ~/saved-key $data/key/data-key"
 own "sh $web/install-$version.sh"
 reads
 own "$installed disconnect ONE@example.com" | grep -q '^Disconnected one@example.com'
