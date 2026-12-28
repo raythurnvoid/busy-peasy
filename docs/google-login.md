@@ -2,12 +2,14 @@
 
 ## On the Linux server
 
-On a new server, [install the Linux package](linux-server.md#install-or-upgrade) and
-[finish the first setup](linux-server.md#first-setup-only) once. This creates the key that protects
-your calendars and starts Busy Peasy. Skip first setup on an upgrade.
+First install Busy Peasy once, in one of two ways.
+
+- [For yourself](linux-server.md#install-for-yourself): one command, without administrator rights.
+  Then write `~/.local/bin/busy-peasy` where this guide says `busy-peasy`.
+- [For the whole server](linux-server.md#install-for-the-whole-server): an administrator installs it. Then you also need
+  administrator rights to connect a calendar. The command asks for your `sudo` password if that is needed.
 
 Run this in a private terminal on the server. Use the email shown on the Google account.
-You need administrator rights to connect a calendar. You do not need an approved calendar reader.
 
 ```text
 $ busy-peasy login name@gmail.com
@@ -20,29 +22,34 @@ Connected name@gmail.com. Calendar synced.
 ```
 
 1. Open the link in any browser. It can be on your laptop or your phone.
-2. Log in to Google with that email and tick every calendar box.
-   Google may first say that it has not verified this app. Its check of Busy Peasy is not finished.
-   If you started this sign-in, choose **Advanced** and go on. A company account may be blocked by its administrator.
+2. Log in to Google with that email. Then Google shows up to three pages.
+   - **Google hasn't verified this app.** Google has not finished its check of Busy Peasy. If you started this login,
+     choose **Advanced** and then the link that goes on to Busy Peasy. A company account may be blocked by its administrator.
+   - **The access that Busy Peasy asks for.** Tick every calendar box and continue. Busy Peasy only reads. It cannot
+     change your calendar.
+   - **Busy Peasy wants access to your Google Account.** This page comes only sometimes. It lists the access that Busy
+     Peasy has already: your calendar list, your events, your email address and your name. Continue.
 3. On another device, the last page normally does not load. Its address starts with `http://127.0.0.1`.
    Copy the whole address from the address bar. It contains a private, one-use code.
 4. Paste it at the server prompt and press Enter. If the browser runs on the server and says
    **Calendar saved**, the reply arrived automatically. You can skip the paste.
 
 `Connected` means the server saved this account. Only `Calendar synced` confirms the first sync.
-The server keeps syncing on its own. Existing approved readers can read the new calendar.
-To give a new reader access, [approve it separately](linux-server.md#mcp-on-the-server).
+The server keeps syncing on its own. After an install for yourself, all your programs can read the calendar at once.
+After an install for the whole server, approved readers can read it. To give a new reader access there,
+[approve it separately](linux-server.md#mcp-on-the-server).
 
 - If a saved account needs a new sign-in, run the same command again. It never adds the same account twice.
-- The command needs administrator rights. It asks for your `sudo` password if that is needed.
 - Finish within ten minutes of starting. Paste promptly. Google can reject an older code.
   Running the first command again for the same email replaces the old link.
-- If the command is missing, check `/usr/bin/busy-peasy`. [Install or upgrade](linux-server.md#install-or-upgrade)
-  to 0.5.20 or later.
+- If the command is missing, look for `~/.local/bin/busy-peasy` and `/usr/bin/busy-peasy`. If you have neither,
+  [install Busy Peasy](linux-server.md).
 
 ### Let an agent on the server do it
 
-Only use a trusted agent you asked to connect this account. It needs admin access on the server.
-Keep ordinary calendar readers in a separate Linux login without sudo.
+Only use a trusted agent you asked to connect this account. After an install for yourself, it runs as your Linux user.
+After an install for the whole server, it needs admin access. Keep ordinary calendar readers there in a separate Linux
+login without sudo.
 
 1. The agent runs `busy-peasy login name@gmail.com` without a terminal on the server.
    This prints the link and ends. The account is not connected yet.
@@ -67,19 +74,22 @@ After a wrong paste it does not. Then your link is still open and you only copy 
 | This address is not complete | A part is missing. An agent must put the address in single quotes. |
 | This address belongs to another link | You used an older link. Use the newest one. |
 | A newer sign-in replaced this one during sync | Check the result of the newer sign-in for this email. |
-| This address was already used | Check the original command or run `sudo /opt/busy-peasy/login.mjs status` on the server. |
+| This address was already used | Check the original command. Or see if the account is there: `~/.local/bin/busy-peasy listAccounts`, or for the whole server `sudo /opt/busy-peasy/login.mjs status`. |
 | You logged in as (another email) | Nothing was saved. Use a new link and choose the right account at Google. |
 | Not every calendar box was ticked | Nothing was saved. Use a new link and tick them all. |
 | Access was not allowed at Google | You or your company refused the access. Nothing was saved. |
 | The first sync is still running | The account is saved. The server keeps syncing after the command ends. |
 | The first sync failed | The account is saved. The server tries again every two minutes. |
 | Google refused calendar access | The account is saved. Run the login command again. The server cannot retry on its own. |
+| Busy Peasy is not running | The message has the command that starts it, and the command that shows why it stopped. |
+| This Linux user may not read the shared calendars of this server | Ask the administrator of the server, or [install Busy Peasy for yourself](linux-server.md#install-for-yourself). |
 | Busy Peasy is not running on this server | On a new server, [finish setup](linux-server.md#first-setup-only). On a configured server, run `sudo systemctl start busy-peasy`. |
 
 ## From your laptop over SSH
 
-This is another way. You do not copy an address, but you run a longer command on your laptop. It
-gives you a link. Open it, sign in with Google once, and the server saves the calendar.
+This is another way, only for an [install for the whole server](linux-server.md#install-for-the-whole-server).
+You do not copy an address, but you run a longer command on your laptop. It gives you a link. Open it, sign in with
+Google once, and the server saves the calendar.
 You can run the command yourself or let an agent on the laptop run it.
 
 You need:

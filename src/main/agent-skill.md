@@ -12,7 +12,9 @@ Check listEvents for the exact range. With any warning, tell the user why free t
 To add a Google account there or sign in again:
 
 1. Only when the user asks, run `busy-peasy login name@gmail.com` without a terminal on that server.
-   This prints the link and ends. Login needs admin rights. Reading calendars needs separate approval.
+   This prints the link and ends. If the command is `~/.local/bin/busy-peasy`, use that path in each step. The user
+   installed it without admin rights, and nothing needs an approval. Otherwise login needs admin rights, and reading
+   calendars needs separate approval.
 2. Give the user the link. They log in with any browser. The last page does not load. That is normal.
 3. Request the last address privately. It starts with `http://127.0.0.1`. Use a private input when available.
    Never repeat the address. It contains a one-use code.

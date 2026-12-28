@@ -1,11 +1,130 @@
 # Read Google calendars on a Linux server
 
-The server runs without a desktop. It syncs Google calendars at startup and every two minutes.
-Agents use local MCP. Scripts can use HTTP over a Unix socket, a file only approved Linux users can open.
+Busy Peasy reads Google calendars on a Linux server that has no desktop. It reads them again every two minutes.
+AI agents use it through MCP. Scripts can use the command or HTTP over a Unix socket, a file that works like a local port.
+It is read only. It cannot change events, and it has no Microsoft 365, reminders or window.
+
+There are two ways to install it.
+
+| | [For yourself](#install-for-yourself) | [For the whole server](#install-for-the-whole-server) |
+| --- | --- | --- |
+| Who installs it | You, as a normal user | An administrator with `sudo` |
+| Who can read the calendars | Every program that runs as your Linux user | Linux users in one group, after an approval for each program |
+| Who can connect a calendar | You | An administrator |
+
+Both can run on one server. They do not share calendars.
+
+## Install for yourself
+
+You need no `sudo`, no group and no approval. Log in to the server as your normal user and run
+
+```bash
+curl -fsSL https://github.com/raythurnvoid/busy-peasy/releases/latest/download/busy-peasy-install.sh | sh
+```
+
+Without curl, use `wget -qO- <the same address> | sh`. Then connect a calendar and read it.
+
+```text
+$ ~/.local/bin/busy-peasy login name@gmail.com
+Open this link in any browser:
+https://accounts.google.com/...
+...
+Connected name@gmail.com. Calendar synced.
+$ ~/.local/bin/busy-peasy listEvents '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}'
+```
+
+[The login guide](google-login.md) shows each step of the login. Busy Peasy runs after you log out and after a
+restart of the server. After your next login to the server, the short name `busy-peasy` works too on most systems.
+
+**Every program that runs as your Linux user can read these calendars**, also every AI agent. Busy Peasy does not ask you
+first. Other normal users of the server cannot read them. An administrator can. To keep a program away from your
+calendars, run it as another Linux user.
+
+### What it needs
+
+- Ubuntu or Debian on x86_64 (amd64) with systemd. We tested Ubuntu 24.04. A container often has no systemd.
+- The programs `dpkg-deb`, `openssl` 3 and `flock`. These servers normally have them.
+- A home folder on a disk of this server. A network disk does not work.
+- Permission to keep a service running after logout. systemd gives it to every user by default. If your company turned it
+  off, the install changes nothing and prints the one command that an administrator must run once.
+
+If something is missing, the install command says what it is and what to do.
+
+### Let an agent use it
+
+Add this to the settings of Claude Code, Codex or another MCP client that runs as your user. Use your own home folder.
+
+```json
+{
+  "command": "/home/ana/.local/bin/busy-peasy",
+  "args": ["mcp"]
+}
+```
+
+An agent without MCP can run the command. `~/.local/bin/busy-peasy help` lists what it can read.
+A script can use HTTP. The token is in a file that only your user can read.
+
+```bash
+cd "/run/user/$(id -u)/busy-peasy"
+jq -r '"Authorization: Bearer " + .token' agent-api.json |
+  curl -fsS --unix-socket agent.sock -H @- -H 'Content-Type: application/json' \
+    -d '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}' http://localhost/v1/listEvents
+```
+
+Read the token again before each call. It changes when Busy Peasy restarts. [Read the results](#read-the-results) explains
+the answers. If an answer has `warnings`, do not tell anyone that a time is free.
+
+### Update, disconnect, remove
+
+| To do this | Run |
+| --- | --- |
+| Update | The install command again. Calendars and logins stay. |
+| Log in to an account again | `~/.local/bin/busy-peasy login name@gmail.com` |
+| Disconnect an account and delete its calendars here | `~/.local/bin/busy-peasy disconnect name@gmail.com` |
+| Remove Busy Peasy | `~/.local/bin/busy-peasy uninstall` |
+| See what happened, with the reason of each failure | `journalctl --user -u busy-peasy --since today` |
+
+After `disconnect`, Google still lists Busy Peasy as an app with access to the account. You can remove it on
+[Google's page](https://myaccount.google.com/connections). That also ends the login on your other computers with Busy Peasy.
+
+If you delete a calendar at Google, its events disappear here and answers keep the warning `calendar-unavailable`. To
+clear the warning, disconnect the account and log in again.
+
+`uninstall` keeps the calendars, the logins and their key in `~/.local/share/busy-peasy`. A new install uses them again.
+To delete them too, remove that folder. The database is not encrypted, only the saved logins in it are. The key is in the
+same folder. So keep the folder out of shared backups.
+
+Busy Peasy uses the time zone of the server. For another one, run this with your zone.
+
+```bash
+mkdir -p ~/.config/systemd/user/busy-peasy.service.d
+printf '[Service]\nEnvironment=TZ=Europe/Lisbon\n' > ~/.config/systemd/user/busy-peasy.service.d/time-zone.conf
+systemctl --user daemon-reload
+systemctl --user restart busy-peasy
+```
+
+### Check the install script first
+
+The script checks the signature of the program it downloads. To check the script itself too, get the publisher's Ed25519
+public key through a separate trusted channel, save it as `busy-peasy-release.pub` and run
+
+```bash
+from=https://github.com/raythurnvoid/busy-peasy/releases/latest/download
+curl -fsSLO "$from/busy-peasy-install.sh"
+curl -fsSLO "$from/busy-peasy-install.sh.sig"
+openssl pkeyutl -verify -pubin -inkey busy-peasy-release.pub -rawin -in busy-peasy-install.sh -sigfile busy-peasy-install.sh.sig &&
+  sh busy-peasy-install.sh
+```
+
+## Install for the whole server
+
+An administrator installs one service for the server. Linux users in the group `busy-peasy-agents` can read the
+calendars after an approval for each program. The rest of this page is about this way, except
+[Read the results](#read-the-results), which is for both.
+
 To [sign in to Google](google-login.md), run `busy-peasy login name@gmail.com` on the server and open the link it prints
 in any browser. You need no agent or server desktop for this. Approving a new reader still uses the paired browser
 on the server. You can close it after setup. The service keeps running.
-The server has no event changes, Microsoft 365, scheduling tools, reminders or screen controls.
 
 **Before deployment** check the host, separate Linux logins and Google client. Local tests use fake
 Google data. Only a real sign-in can confirm company policy, consent and renewal.
