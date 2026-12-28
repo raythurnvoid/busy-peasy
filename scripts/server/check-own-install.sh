@@ -4,7 +4,16 @@
 set -euo pipefail
 test "$GITHUB_ACTIONS" = true
 test "$RUNNER_ENVIRONMENT" = github-hosted
-trap 'echo "FAILED at line $LINENO"' ERR
+# The state of the user's session explains most failures. All data is fake.
+state() {
+  local uid
+  uid=$(id -u bp-own) || return 0
+  sudo systemctl status --no-pager -l "user@$uid.service" || true
+  sudo ps -u bp-own -o pid,ppid,etimes,stat,wchan:24,args || true
+  sudo systemctl --user -M bp-own@ list-jobs --no-pager || true
+  sudo journalctl -b --no-pager -o short-precise -n 120 "_UID=$uid" + "UNIT=user@$uid.service" + "UNIT=user-runtime-dir@$uid.service" || true
+}
+trap 'echo "FAILED at line $LINENO"; state' ERR
 new=$(echo dist/busy-peasy-server_*_amd64.deb)
 version=$(dpkg-deb -f "$new" Version)
 
@@ -144,9 +153,13 @@ echo 'PASS a second user cannot read the files, the key or the sockets'
 old=$(pid bp-own)
 sleep 12
 test "$(pid bp-own)" = "$old"
-sudo systemctl restart "user@$(id -u bp-own).service"
-for i in {1..100}; do if sudo test -f "$run/agent-api.json"; then break; fi; sleep .2; done
-test "$(pid bp-own)" != "$old"
+sudo systemctl restart --no-block "user@$(id -u bp-own).service"
+for i in {1..150}; do
+  now=$(pid bp-own)
+  if test -n "$now" && test "$now" != "$old" && sudo test -f "$run/agent-api.json"; then break; fi
+  sleep .2
+done
+test -n "$now" && test "$now" != "$old"
 reads
 echo 'PASS runs after logout and starts with the system'
 
