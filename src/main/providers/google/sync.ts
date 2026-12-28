@@ -131,6 +131,11 @@ async function syncCalendar(
   } catch (error) {
     // 410: the sync token expired, so a full sync is required.
     if (!(error instanceof GoogleHttpError) || error.status !== 410) throw error
+    // The token of a holiday calendar is as old as its last change. After some weeks Google refuses it, and a full sync
+    // gives the same token again. One full sync a day is enough there.
+    const isHoliday = calendar.remoteId.endsWith('#holiday@group.v.calendar.google.com')
+    if (isHoliday && deps.now() - calendar.lastFullSync! < DAY) return
+    log(`Calendar #${calendar.id}: the saved sync token is refused: ${cause(error)}. Reading it in full`)
     await runSync(deps, calendar, true, count)
   }
 }

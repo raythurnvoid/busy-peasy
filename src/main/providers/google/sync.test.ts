@@ -157,9 +157,31 @@ describe('syncGoogleAccount', () => {
       if (q.get('syncToken')) return new Response('{"error":{"errors":[{"reason":"fullSyncRequired"}]}}', { status: 410 })
       return { items: [ev('c', 30)], nextSyncToken: 'f1' }
     }
+    const lines = watchLog()
     await syncGoogleAccount(deps(), account)
     expect(titles()).toEqual(['c'])
     expect(getCalendarSyncState(db, 1)!.cursor).toBe('f1')
+    expect(lines()).toEqual([
+      'Calendar #1: the saved sync token is refused: Google 410 fullSyncRequired. Reading it in full'
+    ])
+  })
+
+  it('reads a holiday calendar in full only once a day when Google refuses its token each time', async () => {
+    const id = 'en.italian#holiday@group.v.calendar.google.com'
+    route = (path, q) => {
+      if (path === 'users/me/calendarList') return { items: [...calendarList.items, { id }] }
+      if (path === EVENTS) return { items: [], nextSyncToken: 's2' }
+      if (q.get('syncToken')) return new Response('{"error":{"errors":[{"reason":"updatedMinTooLongAgo"}]}}', { status: 410 })
+      return { items: [ev('holiday', 30)], nextSyncToken: 'old' }
+    }
+    const HOUR = 3600_000
+    const full: number[] = []
+    for (const hours of [0, 1, 23, 25, 26]) {
+      const count = await syncGoogleAccount({ ...deps(), now: () => NOW + hours * HOUR }, account)
+      full.push(count.full)
+      expect(titles()).toContain('holiday')
+    }
+    expect(full).toEqual([1, 0, 0, 1, 0])
   })
 })
 
