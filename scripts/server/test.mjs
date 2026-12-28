@@ -992,7 +992,7 @@ async function emailLogins() {
     ['Login', 'Calendar'],
     [
       ...loginLines('A', ...begun(two, 'account #2'), ...saves(two, 2)),
-      'Calendar #2: not read. The sync of its account stops here',
+      'Calendar #2: not read: Google 500 INTERNAL. The other calendars go on',
       'Login A: first sync failed: provider_error: Google 500 INTERNAL. Next try in two minutes'
     ],
     'the reason of a failed first sync'
