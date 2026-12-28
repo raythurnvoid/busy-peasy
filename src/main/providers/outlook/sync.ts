@@ -3,7 +3,7 @@ import { tx, type Db } from '../../db/db'
 import { deleteEvents, deleteSeriesInstancesExcept, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
 import { cause, log, type SyncCount } from '../../log'
 import { localWrites, skipCommit } from '../../sync/local-writes'
-import { OUTLOOK_BASE, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
+import { OUTLOOK_BASE, OutlookAuthError, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
 import { isRemoved, removedId, toRecord, type OutlookEvent } from './map'
 
 export interface OutlookSyncDeps extends OutlookDeps {
@@ -78,13 +78,21 @@ export async function syncOutlookAccount(
   } catch (error) {
     log(`Sync of account #${accountId}: Outlook categories not read: ${cause(error)}`)
   }
+  let failed: Error | undefined
   for (const calendar of listCalendarSyncStates(deps.db, accountId)) {
     count.calendars++
     await syncCalendar(deps, calendar, count).catch((error) => {
-      log(`Calendar #${calendar.id}: not read. The sync of its account stops here`)
-      throw error
+      // outlookRequest already waited for the last two. They are for the whole account.
+      const stop = error instanceof OutlookAuthError || error.status === 429 || error.status === 503
+      log(
+        `Calendar #${calendar.id}: not read: ${cause(error)}. ` +
+          (stop ? 'The sync of its account stops here' : 'The other calendars go on')
+      )
+      if (stop) throw error
+      failed ??= error
     })
   }
+  if (failed) throw failed
   return count
 }
 

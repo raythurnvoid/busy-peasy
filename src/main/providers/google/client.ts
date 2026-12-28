@@ -23,6 +23,11 @@ export class GoogleHttpError extends Error {
 const MAX_RETRIES = 4
 const RATE_LIMIT_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded'])
 
+// Also for the server's own error, which has the status 429 and no reason.
+export function isRateLimit({ status, reason }: { status?: number; reason?: string }): boolean {
+  return status === 429 || (status === 403 && RATE_LIMIT_REASONS.has(reason ?? ''))
+}
+
 export async function googleRequest<T>(
   deps: GoogleDeps,
   url: string,
@@ -42,7 +47,7 @@ export async function googleRequest<T>(
     if (res.ok) return (text ? JSON.parse(text) : null) as T
     const reason = errorReason(text)
     // Back off with jitter: about 1 s, 2 s, 4 s, 8 s.
-    if ((res.status === 429 || (res.status === 403 && RATE_LIMIT_REASONS.has(reason))) && attempt < MAX_RETRIES) {
+    if (isRateLimit({ status: res.status, reason }) && attempt < MAX_RETRIES) {
       await deps.sleep(1000 * 2 ** attempt + Math.random() * 1000)
       continue
     }

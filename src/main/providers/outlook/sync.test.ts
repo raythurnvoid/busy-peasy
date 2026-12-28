@@ -150,15 +150,39 @@ describe('syncOutlookAccount', () => {
     ])
   })
 
-  it('logs which calendar stopped the sync', async () => {
-    const lines = watchLog()
-    route = (path) => {
-      if (path === 'calendars') return { value: [{ Id: 'cal1', Name: 'Calendar' }] }
-      if (path === 'MasterCategories') return { value: [] }
-      return new Response('', { status: 404 })
+  // Three calendars. The second one fails.
+  describe('with a calendar that fails', () => {
+    const LAST = 'calendars/cal3/calendarview'
+    const failWith = (status: number): void => {
+      calls = []
+      route = (path) => {
+        if (path === 'calendars') return { value: ['cal1', 'cal2', 'cal3'].map((Id) => ({ Id, Name: Id })) }
+        if (path === 'MasterCategories') return { value: [] }
+        if (path.startsWith('calendars/cal2/')) return new Response('', { status })
+        if (path.startsWith(LAST + '?start')) return page([{ ...single, Id: 'last', Subject: 'Last' }], 'x1')
+        return page([], 'x2')
+      }
     }
-    await expect(syncOutlookAccount(deps(), account)).rejects.toThrow('Outlook 404')
-    expect(lines()).toEqual(['Calendar #1: not read. The sync of its account stops here'])
+
+    it('reads the calendars after it, and still fails', async () => {
+      const lines = watchLog()
+      failWith(404)
+      await expect(syncOutlookAccount(deps(), account)).rejects.toThrow('Outlook 404')
+      expect(titles()).toContain('Last@27')
+      expect(lines()).toEqual(['Calendar #2: not read: Outlook 404 unknown. The other calendars go on'])
+    })
+
+    it.each([
+      [401, 'Outlook token rejected'],
+      [429, 'Outlook 429 unknown'],
+      [503, 'Outlook 503 unknown']
+    ])('ends at once after a %i for the whole account', async (status, message) => {
+      const lines = watchLog()
+      failWith(status)
+      await expect(syncOutlookAccount(deps(), account)).rejects.toThrow(message)
+      expect(calls.some((path) => path.startsWith(LAST))).toBe(false)
+      expect(lines()).toEqual([`Calendar #2: not read: ${message}. The sync of its account stops here`])
+    })
   })
 
   it('deletes a single event and a whole series from wrapped removal ids', async () => {

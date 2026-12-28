@@ -163,6 +163,73 @@ describe('syncGoogleAccount', () => {
   })
 })
 
+// Three calendars, read in this order: me, holidays, team. The holidays fail.
+describe('syncGoogleAccount with a calendar that fails', () => {
+  const TEAM = 'calendars/team/events'
+  const list = {
+    items: [
+      ...calendarList.items,
+      { id: 'holidays', summary: 'Holidays' },
+      { id: 'team', summary: 'Team' }
+    ]
+  }
+  const error = (status: number, reason: string): Response =>
+    new Response(JSON.stringify({ error: { errors: [{ reason }] } }), { status })
+  const failWith = (fail: () => unknown): void => {
+    calls = []
+    route = (path) => {
+      if (path === 'users/me/calendarList') return list
+      if (path === 'calendars/holidays/events') return fail()
+      return { items: [ev(path, 28)], nextSyncToken: 's2' }
+    }
+  }
+
+  it.each([
+    ['is gone', () => error(404, 'notFound'), 'Google 404 notFound'],
+    ['is not allowed', () => error(403, 'forbidden'), 'Google 403 forbidden'],
+    ['breaks at Google', () => error(500, 'backendError'), 'Google 500 backendError'],
+    ['has no sync token', () => ({ items: [] }), 'Google events list has no sync token']
+  ])('reads the calendars after one that %s, and still fails', async (_, fail, message) => {
+    const lines = watchLog()
+    failWith(fail)
+    await expect(syncGoogleAccount(deps(), account)).rejects.toThrow(message)
+    expect(titles()).toContain(TEAM)
+    expect(lines()).toEqual([`Calendar #2: not read: ${message}. The other calendars go on`])
+  })
+
+  it.each([
+    ['a refused sign-in', () => new Response('', { status: 401 }), 'Google token rejected'],
+    ['a rate limit', () => error(429, 'x'), 'Google 429 x'],
+    ['a user rate limit', () => error(403, 'userRateLimitExceeded'), 'Google 403 userRateLimitExceeded']
+  ])('ends at once after %s', async (_, fail, message) => {
+    const lines = watchLog()
+    failWith(fail)
+    await expect(syncGoogleAccount(deps(), account)).rejects.toThrow(message)
+    expect(calls).not.toContain(TEAM)
+    expect(lines()).toEqual([`Calendar #2: not read: ${message}. The sync of its account stops here`])
+  })
+
+  it('ends at once after a stop', async () => {
+    const stop = new AbortController()
+    failWith(() => {
+      stop.abort()
+      return error(404, 'notFound')
+    })
+    await expect(syncGoogleAccount({ ...deps(), signal: stop.signal }, account)).rejects.toThrow()
+    expect(calls).not.toContain(TEAM)
+  })
+
+  it('ends at once when the sign-in cannot be renewed', async () => {
+    failWith(() => error(404, 'notFound'))
+    const getAccessToken = async (): Promise<string> => {
+      if (calls.includes('calendars/holidays/events')) throw new Error('needs-sign-in')
+      return 'token'
+    }
+    await expect(syncGoogleAccount({ ...deps(), getAccessToken }, account)).rejects.toThrow('needs-sign-in')
+    expect(calls).not.toContain(TEAM)
+  })
+})
+
 // The write runs inside the fake request: after the sync started reading, before it commits.
 describe('syncGoogleAccount during a local write', () => {
   // What event-writes.ts store() does.
@@ -230,7 +297,7 @@ describe('syncGoogleAccount during a local write', () => {
     expect(cursors).toEqual(['s1', 's1', 's1', 's9'])
   })
 
-  it('logs which calendar stopped the sync, and which one is gone', async () => {
+  it('logs which calendar was not read, and which one is gone', async () => {
     const lines = watchLog()
     const team = { id: 'team@group', summary: 'Team', accessRole: 'reader' }
     route = (path) => {
@@ -243,7 +310,7 @@ describe('syncGoogleAccount during a local write', () => {
       path === 'users/me/calendarList' ? calendarList : { items: [], nextSyncToken: 's3' }
     await syncGoogleAccount(deps(), account)
     expect(lines()).toEqual([
-      'Calendar #2: not read. The sync of its account stops here',
+      'Calendar #2: not read: Google 404 notFound. The other calendars go on',
       'Calendar #2: removed, me@gmail.com does not have it any more'
     ])
   })

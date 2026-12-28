@@ -2,9 +2,9 @@ import { ALL_DAY_SLACK } from '../../../shared/reminders'
 import { listCalendarSyncStates, saveCursor, saveLabels, syncCalendarList, type CalendarSyncState } from '../../db/accounts'
 import { tx, type Db } from '../../db/db'
 import { deleteEvents, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
-import { log, type SyncCount } from '../../log'
+import { cause, log, type SyncCount } from '../../log'
 import { localWrites, skipCommit } from '../../sync/local-writes'
-import { GOOGLE_BASE, GoogleHttpError, googleRequest, type GoogleDeps } from './client'
+import { GOOGLE_BASE, GoogleAuthError, GoogleHttpError, googleRequest, isRateLimit, type GoogleDeps } from './client'
 import { popups, toRecord, type GoogleEvent } from './map'
 
 export interface GoogleSyncDeps extends GoogleDeps {
@@ -85,7 +85,10 @@ export async function syncGoogleAccount(
       timeZone: c.timeZone
     }))
   )
+  let failed: Error | undefined
   for (const calendar of listCalendarSyncStates(deps.db, accountId)) {
+    // A renewal that fails hits every calendar, so it ends the sync here.
+    await deps.getAccessToken()
     // Labels are Google's event colors, only needed where the user can pick one. A sign-in from before the labels scope
     // gets 403 insufficientPermissions: the classic colors then. Other errors keep the last labels; a token or network
     // error fails the events read next anyway.
@@ -103,10 +106,16 @@ export async function syncGoogleAccount(
     }
     count.calendars++
     await syncCalendar(deps, calendar, count).catch((error) => {
-      log(`Calendar #${calendar.id}: not read. The sync of its account stops here`)
-      throw error
+      const stop = error instanceof GoogleAuthError || isRateLimit(error) || deps.signal?.aborted
+      log(
+        `Calendar #${calendar.id}: not read: ${cause(error)}. ` +
+          (stop ? 'The sync of its account stops here' : 'The other calendars go on')
+      )
+      if (stop) throw error
+      failed ??= error
     })
   }
+  if (failed) throw failed
   return count
 }
 
