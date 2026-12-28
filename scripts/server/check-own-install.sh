@@ -11,9 +11,10 @@ state() {
   sudo systemctl status --no-pager -l "user@$uid.service" || true
   sudo ps -u bp-own -o pid,ppid,etimes,stat,wchan:24,args || true
   sudo systemctl --user -M bp-own@ list-jobs --no-pager || true
-  sudo journalctl -b --no-pager -o short-precise -n 120 "_UID=$uid" + "UNIT=user@$uid.service" + "UNIT=user-runtime-dir@$uid.service" || true
+  sudo journalctl -b --no-pager -o short-precise -n 300 "_UID=$uid" + "UNIT=user@$uid.service" + "UNIT=user-runtime-dir@$uid.service" || true
 }
-trap 'echo "FAILED at line $LINENO"; state' ERR
+trap 'echo "FAILED at line $LINENO"' ERR
+trap 'test $? = 0 || { echo "Called from line ${BASH_LINENO[*]}"; state; }' EXIT
 new=$(echo dist/busy-peasy-server_*_amd64.deb)
 version=$(dpkg-deb -f "$new" Version)
 
@@ -153,13 +154,17 @@ echo 'PASS a second user cannot read the files, the key or the sockets'
 old=$(pid bp-own)
 sleep 12
 test "$(pid bp-own)" = "$old"
-sudo systemctl restart --no-block "user@$(id -u bp-own).service"
+session=user@$(id -u bp-own).service
+systemctl is-active "$session"
+sudo systemctl restart --no-block "$session"
 for i in {1..150}; do
   now=$(pid bp-own)
   if test -n "$now" && test "$now" != "$old" && sudo test -f "$run/agent-api.json"; then break; fi
   sleep .2
 done
-test -n "$now" && test "$now" != "$old"
+test -n "$now"
+test "$now" != "$old"
+systemctl is-active "$session"
 reads
 echo 'PASS runs after logout and starts with the system'
 
