@@ -1,7 +1,8 @@
 # Read Google calendars on a Linux server
 
 Busy Peasy reads Google calendars on a Linux server that has no desktop. It reads them again every two minutes.
-AI agents use it through MCP. Scripts can use the command or HTTP over a Unix socket, a file that works like a local port.
+AI agents use it through MCP, a standard way to connect an agent to a program. Scripts can use the command or HTTP
+over a Unix socket, a file that works like a local port.
 It is read only. It cannot change events, and it has no Microsoft 365, reminders or window.
 
 There are two ways to install it.
@@ -22,7 +23,8 @@ You need no `sudo`, no group and no approval. Log in to the server as your norma
 curl -fsSL https://github.com/raythurnvoid/busy-peasy/releases/latest/download/busy-peasy-install.sh | sh
 ```
 
-Without curl, use `wget -qO- <the same address> | sh`. Then connect a calendar and read it.
+Without curl, use `wget -qO- <the same address> | sh`. Then connect a calendar and read it. Use your own email address
+and dates.
 
 ```text
 $ ~/.local/bin/busy-peasy login name@gmail.com
@@ -35,6 +37,7 @@ $ ~/.local/bin/busy-peasy listEvents '{"start":"2026-12-28T00:00","end":"2026-12
 
 [The login guide](google-login.md) shows each step of the login. Busy Peasy runs after you log out and after a
 restart of the server. After your next login to the server, the short name `busy-peasy` works too on most systems.
+If the server also has the install for the whole server, the command of that one is `/usr/bin/busy-peasy`.
 
 **Every program that runs as your Linux user can read these calendars**, also every AI agent. Busy Peasy does not ask you
 first. Other normal users of the server cannot read them. An administrator can. To keep a program away from your
@@ -45,24 +48,27 @@ calendars, run it as another Linux user.
 - Ubuntu or Debian on x86_64 (amd64) with systemd. We tested Ubuntu 24.04. A container often has no systemd.
 - The programs `dpkg-deb`, `openssl` 3 and `flock`. These servers normally have them.
 - A home folder on a disk of this server. A network disk does not work.
-- Permission to keep a service running after logout. systemd gives it to every user by default. If your company turned it
-  off, the install changes nothing and prints the one command that an administrator must run once.
+- Permission to keep a service running after logout. Most servers give it to every user. If yours does not,
+  for example Debian without the package `polkitd`, the install changes nothing and prints the one command that an
+  administrator must run once.
 
 If something is missing, the install command says what it is and what to do.
 
 ### Let an agent use it
 
-Add this to the settings of Claude Code, Codex or another MCP client that runs as your user. Use your own home folder.
+Run the line for your agent, as your user.
 
-```json
-{
-  "command": "/home/ana/.local/bin/busy-peasy",
-  "args": ["mcp"]
-}
+```bash
+claude mcp add --scope user busy-peasy -- ~/.local/bin/busy-peasy mcp
+codex mcp add busy-peasy -- ~/.local/bin/busy-peasy mcp
 ```
 
+For another MCP client, use the command `/home/ana/.local/bin/busy-peasy` with the argument `mcp`. Write your own home
+folder.
+
 An agent without MCP can run the command. `~/.local/bin/busy-peasy help` lists what it can read.
-A script can use HTTP. The token is in a file that only your user can read.
+A script can use HTTP. Each call needs a token, a secret text that Busy Peasy makes at each start. It is in
+`agent-api.json`, which only your user can read. The example needs `curl` and `jq`.
 
 ```bash
 cd "/run/user/$(id -u)/busy-peasy"
@@ -71,7 +77,7 @@ jq -r '"Authorization: Bearer " + .token' agent-api.json |
     -d '{"start":"2026-12-28T00:00","end":"2026-12-29T00:00"}' http://localhost/v1/listEvents
 ```
 
-Read the token again before each call. It changes when Busy Peasy restarts. [Read the results](#read-the-results) explains
+Read the token again before each call. [Read the results](#read-the-results) explains
 the answers. If an answer has `warnings`, do not tell anyone that a time is free.
 
 ### Update, disconnect, remove
@@ -94,7 +100,8 @@ clear the warning, disconnect the account and log in again.
 To delete them too, remove that folder. The database is not encrypted, only the saved logins in it are. The key is in the
 same folder. So keep the folder out of shared backups.
 
-Busy Peasy uses the time zone of the server. For another one, run this with your zone.
+Busy Peasy uses the time zone of the server. For another one, run this with your zone. `timedatectl list-timezones`
+shows the names. With a wrong name Busy Peasy does not start.
 
 ```bash
 mkdir -p ~/.config/systemd/user/busy-peasy.service.d
@@ -105,8 +112,9 @@ systemctl --user restart busy-peasy
 
 ### Check the install script first
 
-The script checks the signature of the program it downloads. To check the script itself too, get the publisher's Ed25519
-public key through a separate trusted channel, save it as `busy-peasy-release.pub` and run
+The script checks the signature of the program it downloads. To check the script itself too, you need the
+public key of the publisher. Ask the publisher for it in a call or a message. Do not take it from this website: someone
+who changed the script could change the website too. Save the key as `busy-peasy-release.pub` and run
 
 ```bash
 from=https://github.com/raythurnvoid/busy-peasy/releases/latest/download
@@ -125,6 +133,7 @@ calendars after an approval for each program. The rest of this page is about thi
 To [sign in to Google](google-login.md), run `busy-peasy login name@gmail.com` on the server and open the link it prints
 in any browser. You need no agent or server desktop for this. Approving a new reader still uses the paired browser
 on the server. You can close it after setup. The service keeps running.
+If you also installed Busy Peasy for yourself, write `/usr/bin/busy-peasy` for this one.
 
 **Before deployment** check the host, separate Linux logins and Google client. Local tests use fake
 Google data. Only a real sign-in can confirm company policy, consent and renewal.
@@ -345,11 +354,11 @@ Return it only to the trusted agent you asked to connect that account. Use a pri
 
 ## Read the results
 
-Use `GET /v1/help` for current methods. For `POST /v1/<method>` send JSON. Approved agents can call
+Use `GET /v1/help` for current methods. For `POST /v1/<method>` send JSON. Agents can call
 `listAccounts`, `listCalendars`, `listEvents`, `getSettings`, `searchEvents`, `getEventDetails`,
 `getSeries`, `listPeople` and `syncNow`. A sync request starts work and returns. Check status and last success.
-Unknown clients get 401. Pending and denied clients get 403. Registration has limits of three waiting and
-twenty total. Writes are forbidden. This service cannot check a colleague's free time.
+In an install for the whole server, unknown clients get 401. Pending and denied clients get 403. Registration has
+limits of three waiting and twenty total. Writes are forbidden. This service cannot check a colleague's free time.
 
 - Agent events overlap the requested start up to but excluding the end, for at most 430 days.
   Use epoch milliseconds or ISO timestamps with an offset. All-day dates use the configured time zone.
@@ -360,8 +369,9 @@ twenty total. Writes are forbidden. This service cannot check a colleague's free
   Never confirm free time with a warning. Check for no accounts, missing calendars, dates outside coverage,
   first sync, sign-in needed, a failed or pending sync and data over an hour old. After restart or reconnect
   wait for a new successful sync. Google normally covers 60 past and 365 future days from the last full sync.
-- A program uses the [program contract](../resources/app-api.md) over the same socket. Read the registration
-  token from the runtime file, verify `POST /api/v1/hello` as documented and register under `/api/v1/register`.
+- A program uses the [program contract](../resources/app-api.md) over the same socket. After an
+  install for yourself, it uses the token from the file and does not register. In an install for the whole server, read
+  the registration token from the runtime file, verify `POST /api/v1/hello` as documented and register under `/api/v1/register`.
   Compare its public ID and approve **Allow summaries**. Only `/api/v1/listEvents` is available with that
   token. It requires integer milliseconds and at most 32 days. Check `result.incomplete` even if `events` is empty.
 

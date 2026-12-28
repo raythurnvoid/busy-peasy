@@ -22,13 +22,13 @@ Connected name@gmail.com. Calendar synced.
 ```
 
 1. Open the link in any browser. It can be on your laptop or your phone.
-2. Log in to Google with that email. Then Google shows up to three pages.
+2. Log in to Google with that email. After that you see one to three pages from Google.
    - **Google hasn't verified this app.** Google has not finished its check of Busy Peasy. If you started this login,
      choose **Advanced** and then the link that goes on to Busy Peasy. A company account may be blocked by its administrator.
    - **The access that Busy Peasy asks for.** Tick every calendar box and continue. Busy Peasy only reads. It cannot
      change your calendar.
    - **Busy Peasy wants access to your Google Account.** This page comes only sometimes. It lists the access that Busy
-     Peasy has already: your calendar list, your events, your email address and your name. Continue.
+     Peasy has already: your calendar list, your events, your email address and basic personal info. Continue.
 3. On another device, the last page normally does not load. Its address starts with `http://127.0.0.1`.
    Copy the whole address from the address bar. It contains a private, one-use code.
 4. Paste it at the server prompt and press Enter. If the browser runs on the server and says
@@ -51,7 +51,7 @@ Only use a trusted agent you asked to connect this account. After an install for
 After an install for the whole server, it needs admin access. Keep ordinary calendar readers there in a separate Linux
 login without sudo.
 
-1. The agent runs `busy-peasy login name@gmail.com` without a terminal on the server.
+1. The agent runs `busy-peasy login name@gmail.com` on the server. It has no terminal for the paste.
    This prints the link and ends. The account is not connected yet.
 2. Open that link, sign in and return the last address only to that agent. Use a private input when available.
    Never post it in shared chat or include it in a report. Never give an agent your password.
