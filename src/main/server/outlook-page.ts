@@ -378,10 +378,11 @@ async function pictures() {
     if (!res.ok) return stop('This sign-in has ended. Start the command again.')
     const message = decodeURIComponent(res.headers.get('x-message'))
     if (message) return stop(message)
-    note.textContent = 'This page runs on your server. You type into the real page of the address above.'
+    note.textContent = ''
     after = Number(res.headers.get('x-number'))
     shown = res.headers.get('x-host')
-    host.textContent = shown ? 'https://' + shown : 'Opening Microsoft'
+    const address = shown ? 'https://' + shown : 'Opening Microsoft'
+    if (host.textContent !== address) host.textContent = address
     const data = await res.blob()
     if (!data.size) continue
     const image = await createImageBitmap(data)
@@ -411,9 +412,22 @@ start().catch(() => stop('This link has ended. Start the command again.'))
 const html = (nonce: string): string => `<!doctype html><html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Busy Peasy · Outlook</title>
-<style nonce="${nonce}">body{margin:0;background:#f6efe3;color:#2a1e16;font:16px/1.4 Georgia,serif}header{display:flex;gap:.75rem;align-items:center;padding:.5rem .75rem;flex-wrap:wrap}h1{font-size:1rem;margin:0;flex:1}#host{font:600 .95rem system-ui}#note{margin:0;padding:0 .75rem .5rem;font-size:.85rem}canvas{display:block;width:100%;max-width:960px;margin:0 auto;touch-action:none;background:#fff}textarea{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}button{font:inherit;background:#713e21;color:#fff;border:0;border-radius:.4rem;padding:.4rem .9rem}[hidden]{display:none}</style>
-<header><h1>Sign in to Outlook on ${hostname().replace(/[^\w.-]/g, '_')}</h1><span id="host">Opening Microsoft</span><button id="cancel">Cancel</button></header>
-<p id="note" aria-live="polite">Connecting.</p>
+<style nonce="${nonce}">
+body{margin:0 auto;max-width:960px;color:#242424;font:14px/1.4 system-ui;overflow-wrap:anywhere}
+header{display:grid;grid-template-columns:1fr auto;align-items:center;padding:6px 12px;gap:0 12px;border-bottom:1px solid #ddd}
+h1{font:inherit;color:#555;margin:0}
+#host{font-weight:600;grid-column:1}
+button{grid-column:2;grid-row:1/3;font:inherit;color:inherit;background:white;border:1px solid #999;border-radius:4px;padding:10px 12px}
+#note{margin:0}
+#note:not(:empty){padding:12px}
+canvas{display:block;width:100%;touch-action:none}
+textarea{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
+[hidden]{display:none}
+@media(max-width:440px){#host{grid-column:1/-1}button{grid-row:1}}
+@media(min-width:700px){header{grid-template-columns:1fr auto auto}#host,button{grid-area:auto}}
+</style>
+<header><h1>Busy Peasy · Outlook on ${hostname().replace(/[^\w.-]/g, '_')}</h1><span id="host" aria-live="polite">Opening Microsoft</span><button id="cancel">Cancel</button></header>
+<p id="note" role="status">Connecting.</p>
 <textarea id="keys" aria-label="Keyboard for the page below" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
 <canvas id="view" aria-label="Microsoft's page on your server"></canvas>
 <script nonce="${nonce}">${script}</script></html>`

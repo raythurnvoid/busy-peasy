@@ -8,12 +8,19 @@ works, you can use it.
 
 ```text
 $ ~/.local/bin/busy-peasy login outlook
+Remember the email for next time if you sign in? [y/N]
+> y
 Getting the browser (132 MB).
 Open this link in the browser on one of your devices in Tailscale:
 http://box.example.ts.net:47180/#...
 It works once, in one tab, for ten minutes. Ctrl+C here stops the sign-in.
 Connected name@company.com. Your calendar is syncing in the background.
 ```
+
+Press **Enter** to skip saving a choice. Type **y** to offer this account next time you run the command.
+Then press **Enter** to fill in its email, **n** to use another account, or **f** to forget the choice and
+start with a blank email. Forgetting the choice leaves the calendar connected. An email in the command
+always takes priority. Busy Peasy never saves your password.
 
 1. Open the link.
    - **The server is in Tailscale.** Open the link on a computer in the same Tailscale network. The link uses the
@@ -23,7 +30,7 @@ Connected name@company.com. Your calendar is syncing in the background.
      browser is on another computer, open a second terminal there first and run
      `ssh -N -L 47180:127.0.0.1:47180 user@server`, with your own login. It prints nothing. Leave it open, then open the
      link in the browser on that computer.
-2. You see Microsoft's page. It runs in a browser on the server, and your tab shows a picture of it. The address above
+2. The Busy Peasy bar shows the server running Microsoft's page. Your tab shows a live picture of it. The address above
    the picture must be one of Microsoft, such as `https://login.microsoftonline.com`.
 3. Sign in as you always do, also with the code or the app on your phone. Your password manager does not fill this page.
    Copy the password from it and paste it. If Microsoft asks **Stay signed in?**, choose **Yes**.
@@ -34,8 +41,10 @@ to see whether sync is running, when it last finished or if it failed. See [the 
 for the reason and the next retry. The server normally reads the calendar every two minutes.
 Only agents you [allow full access](linux-server.md#let-an-agent-read) can change events or answer invites.
 
-- **Sign in again.** If `~/.local/bin/busy-peasy status` says that the login has ended, run the command it shows. With the
-  address in the command, no other account can sign in. The calendars stay.
+- **Sign in again.** If `~/.local/bin/busy-peasy status` says the login has ended, run the command it shows, such as
+  `~/.local/bin/busy-peasy login outlook name@company.com`. Busy Peasy fills in the address if Microsoft shows an
+  empty email field. You can edit it, but Busy Peasy accepts only the email in the command or the one you chose
+  with **Enter**. To switch accounts, run the command without an email and choose **n** if asked.
 - **A passkey, a security key or Windows Hello does not work** on this page, because the browser is on the server. Choose
   another way on Microsoft's page.
 - **Your company can refuse the sign-in**, for example if it allows only its own computers. Then Microsoft's page says so,

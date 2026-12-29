@@ -40,10 +40,11 @@ export async function open(link) {
   return { status, post, look }
 }
 
-export async function signIn(link, email) {
+export async function signIn(link, email, replace = false) {
   const { post, look } = await open(link)
   await post('/input', [
-    { type: 'text', text: email },
+    ...(replace ? [{ type: 'key', key: 'a', ctrl: true }] : []),
+    ...(email ? [{ type: 'text', text: email }] : []),
     { type: 'key', key: 'Tab' },
     { type: 'text', text: 'marker-password' },
     { type: 'key', key: 'Enter' }

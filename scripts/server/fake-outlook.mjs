@@ -126,7 +126,8 @@ async function website(req, res, settings) {
   if (host === 'login.microsoftonline.com') {
     const args = new URLSearchParams(form)
     if (args.get('passwd') === 'marker-password') {
-      const session = Buffer.from(args.get('loginfmt')).toString('base64url')
+      // An empty field should fail the account check instead of looping back to the login page.
+      const session = Buffer.from(args.get('loginfmt') || 'empty@example.com').toString('base64url')
       return go('/', {
         'Set-Cookie': `ESTSAUTHPERSISTENT=marker-session-${session}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=7776000`
       })

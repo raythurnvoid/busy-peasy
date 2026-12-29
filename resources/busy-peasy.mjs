@@ -496,7 +496,8 @@ async function mcp() {
 // open when this command ends, and an Outlook one too if it was not started in a terminal.
 async function talk({ address, ...request }) {
   const { command, name, email, outlook } = request
-  const terminal = inTerminal()
+  const named = process.env.BUSY_PEASY_AGENT || process.argv.some((a) => a.startsWith('--agent='))
+  const terminal = inTerminal() && !(outlook && named)
   const provider = outlook ? 'outlook' : command === 'login' && 'google'
   const again = [program, command, provider, email, name && `"${name}"`].filter(Boolean).join(' ')
   if (command === 'allow' && !terminal)
@@ -519,6 +520,18 @@ async function talk({ address, ...request }) {
     asking = true
     if (input) return input.prompt()
     input = createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' })
+    if (outlook) {
+      input.once('line', (line) => {
+        asking = false
+        const choice = line.trim().toLowerCase()
+        socket.write((['', 'y', 'f'].includes(choice) ? choice : 'n') + '\n')
+        input.close()
+      })
+      input.once('close', () => {
+        if (asking && !ended) process.exit(130)
+      })
+      return input.prompt()
+    }
     let text = ''
     let timer
     input.on('line', (line) => {
@@ -663,6 +676,7 @@ async function cli() {
           '  Share the address only with the trusted agent you asked. Use private input if available.\n' +
           `  Use ${program} login google - to read the address from standard input.\n` +
           `${program} login outlook [email]  Add an Outlook (Microsoft 365) account or sign in again.\n` +
+          '  In a terminal, choose whether to remember the email. Run without an email to use it or forget it.\n' +
           '  It prints a link to a page of this server. Open it and sign in at Microsoft there.\n' +
           `  Both calendars sync in the background after login. Check ${program} status.\n` +
           `${program} disconnect name@gmail.com  Remove an account and its calendars from this computer.\n` +

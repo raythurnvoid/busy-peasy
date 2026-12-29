@@ -970,8 +970,12 @@ async function outlookLogins() {
     markers.push(new URL(link).hash.slice(1))
     return Object.assign(command, { link })
   }
-  const login = (...email) => {
-    const t = typed('login', 'outlook', ...email)
+  const login = async (email, answer = '', saved = false) => {
+    const t = typed('login', 'outlook', ...(email ? [email] : []))
+    await t.asks(1)
+    if (saved) assert.ok(t.text.startsWith('Fill in ' + one + '?'), 'offer the remembered email')
+    else assert.match(t.text, /^Remember the email/)
+    t.types(answer + '\n')
     return begin(t, () => t.text)
   }
   const again = program + ' login outlook'
@@ -1046,6 +1050,10 @@ async function outlookLogins() {
   // The page belongs to one tab. An address in the command is the only one that may sign in.
   let running = await login(one)
   const { origin, hash } = new URL(running.link)
+  const html = await (await fetch(origin)).text()
+  assert.match(html, /<h1>Busy Peasy · Outlook on [\w.-]+<\/h1>/)
+  assert.match(html, /id="host" aria-live="polite"/)
+  assert.match(html, /id="note" role="status"/)
   const tab = await open(running.link)
   const second = await send(origin, '/open', { secret: hash.slice(1) })
   assert.equal(second.status, 409, 'a second tab')
@@ -1058,7 +1066,7 @@ async function outlookLogins() {
   })
   running = await login(one)
   assert.match(
-    await signIn(running.link, two),
+    await signIn(running.link, two, true),
     /^You signed in as two@example.com/,
     'another account than in the command is refused'
   )
@@ -1075,8 +1083,8 @@ async function outlookLogins() {
   assert.equal(secret(1), before.secret, 'nothing was saved')
   assert.equal((await accounts()).length, 1)
   microsoft({ holdSync: true })
-  running = await login(one)
-  await signIn(running.link, one)
+  running = await login(one, 'y')
+  assert.equal(await signIn(running.link), done, 'the target email is filled without typing')
   await waitFor(() => reads().includes('sync-blocked'), 'Outlook sync blocked')
   await beforeSync(running, 'Outlook')
   microsoft()
@@ -1113,20 +1121,33 @@ async function outlookLogins() {
     'the page and the accounts'
   )
 
+  running = await login(undefined, '', true)
+  assert.equal(await signIn(running.link), done, 'Enter fills the remembered email')
+  assert.deepEqual(await last(running), savedLogin(one))
+  await waitFor(async () => (await accounts())[0].status === 'ok', 'remembered account sync')
+  const namedAgent = typed('--agent=Reader', 'login', 'outlook')
+  await waitFor(() => namedAgent.text.includes('stops the sign-in'), 'no email prompt for a named agent')
+  assert.equal(await namedAgent.ended, 0)
+  assert.ok(namedAgent.text.startsWith('Open this link'))
+  const other = await login(undefined, 'n', true)
+  await (await open(other.link)).post('/cancel', {})
+  assert.ok((await last(other)).text.endsWith('New link: ' + again + '\n'), 'another account has no target')
+  await skipLog()
+
   // Ctrl+C, then a login that a newer one replaces, then the page in Tailscale.
   microsoft({ tailscale: '127.0.0.2' })
-  running = await login()
+  running = await login(two)
   assert.match(running.link, /^http:\/\/127\.0\.0\.2:47180\/#/)
   running.types('\x03')
   assert.equal(await running.ended, 130)
   microsoft()
-  running = await login()
+  running = await login(undefined, 'f', true)
   write('outlook/dns', '{"CurrentTailnet":{"MagicDNSEnabled":true},"Self":{"DNSName":"localhost."}}')
   microsoft({ tailscale: '127.0.0.1' })
   const newer = await login()
   assert.equal(await running.ended, 1, 'a newer login replaces this one')
   assert.equal(new URL(newer.link).origin, 'http://localhost:47180', 'MagicDNS hostname')
-  assert.match(newer.text, /^Open this link in the browser on one of your devices in Tailscale:\n/)
+  assert.match(newer.text, /^Open this link in the browser on one of your devices in Tailscale:\n/m)
   const named = new URL(newer.link).origin
   assert.equal((await fetch(origin)).status, 403, 'wrong host')
   assert.equal((await fetch(named, { method: 'POST', headers: { origin } })).status, 403, 'wrong origin')
@@ -1136,7 +1157,7 @@ async function outlookLogins() {
   await logged(
     ['Login'],
     [
-      ...loginLines('A', began(), link.replace('on 127.0.0.1', 'in Tailscale'), 'cancelled: the command stopped'),
+      ...loginLines('A', began(two), link.replace('on 127.0.0.1', 'in Tailscale'), 'cancelled: the command stopped'),
       ...loginLines('B', began(), link),
       ...loginLines('C', began()),
       ...loginLines('B', 'cancelled: replaced by a newer login'),
@@ -1284,7 +1305,7 @@ async function outlookLogins() {
   )
   microsoft()
   running = await login(one)
-  await signIn(running.link, one)
+  await signIn(running.link)
   assert.deepEqual(await last(running), savedLogin(one), 'the account works again')
   await waitFor(async () => (await accounts())[0].status === 'ok', 'Outlook sync after reconnect')
   await waitFor(() => !readdirSync(path('r')).some((name) => name.startsWith('browser-')), 'browser closed')
@@ -1789,8 +1810,8 @@ async function calendars({ agent, limited, rpc }) {
   await logged(
     ['The', 'Command', 'Request'],
     [
-      'The list of agents could not be saved: ERR_SQLITE_ERROR: no space',
-      'The list of agents could not be saved: ERR_SQLITE_ERROR: no space',
+      'The settings could not be saved: ERR_SQLITE_ERROR: no space',
+      'The settings could not be saved: ERR_SQLITE_ERROR: no space',
       'Command failed: storage_error',
       'Request failed: ERR_SQLITE_ERROR: no such table: accounts'
     ],

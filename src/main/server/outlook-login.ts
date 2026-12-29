@@ -100,7 +100,7 @@ export class OutlookLogin {
   }
 
   private open(): void {
-    this.browser!.open().catch((error) =>
+    this.browser!.open(this.wanted).catch((error) =>
       this.end(
         'failed',
         undefined,

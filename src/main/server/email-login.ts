@@ -67,10 +67,11 @@ export async function emailLogin(
   store: Store,
   google: Google
 ): Promise<void> {
-  const email = request.email?.toLowerCase() ?? ''
-  const again = loginCommand(request.outlook ? 'outlook' : 'google', email)
+  let email = request.email?.toLowerCase() ?? ''
+  let remember = false
+  const again = (): string => loginCommand(request.outlook ? 'outlook' : 'google', email)
   const fail = (text: string, retry = false): void =>
-    say(text + (retry ? '\nNew link: ' + again : '') + '\n', { code: 1 })
+    say(text + (retry ? '\nNew link: ' + again() : '') + '\n', { code: 1 })
 
   function report(login: BrowserLogin | OutlookLogin): void {
     if (!login.savedId)
@@ -80,6 +81,15 @@ export async function emailLogin(
       )
     const saved = getAccount(store.db, login.savedId)
     if (!saved) return fail('The account was removed.')
+    if (remember) {
+      try {
+        store.change((policy) => {
+          policy.outlookAccount = saved.id
+        })
+      } catch {
+        say('Could not remember the email for next time.\n')
+      }
+    }
     say(`Connected ${saved.email}. Your calendar is syncing in the background.\n`, { code: 0 })
   }
 
@@ -103,6 +113,20 @@ export async function emailLogin(
       )
     }
     if (request.outlook) {
+      if (request.terminal) {
+        const id = store.policy.outlookAccount
+        const saved = id && getAccount(store.db, id)?.email
+        if (saved && !email) {
+          say(`Fill in ${saved}? [Enter] Yes, [n] Another account, [f] Forget this email\n`, { ask: true })
+          const choice = await input.question('')
+          if (!choice || choice === 'y') email = saved
+          if (choice === 'f') store.change((policy) => delete policy.outlookAccount)
+        } else if (!saved || email !== saved) {
+          say('Remember the email for next time if you sign in? [y/N]\n', { ask: true })
+          remember = (await input.question('')) === 'y'
+        }
+        if (socket.destroyed) return
+      }
       const login = new OutlookLogin(email || undefined, store, google)
       logins.outlook?.end('cancelled', 'replaced', undefined, 'replaced by a newer login')
       const { closed } = logins.outlook ?? {}
@@ -172,7 +196,7 @@ export async function emailLogin(
     if (!request.terminal)
       return say(
         text +
-          `. Then run this within ten minutes:\n${again} '<address>'\n` +
+          `. Then run this within ten minutes:\n${again()} '<address>'\n` +
           'Keep the address private. Use - in place of the address to read it from standard input.\n',
         { code: 0 }
       )

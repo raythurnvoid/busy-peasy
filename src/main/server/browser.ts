@@ -25,6 +25,7 @@ const VERSION = '159.0.8154.112'
 const SHA256 = '698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802'
 const NAME = 'chrome-headless-shell-linux64'
 const OUTLOOK_URL = 'https://outlook.cloud.microsoft/calendar/'
+export const LOGIN_HOSTS = new Set(['login.microsoftonline.com', 'login.microsoft.com', 'login.live.com'])
 const TOKEN_HOSTS = new Set(['outlook.cloud.microsoft', 'outlook.office.com'])
 // What a server without a desktop can miss.
 const LIBRARIES =
@@ -148,7 +149,7 @@ export interface Browser {
   // Ends with the reason when the browser has closed.
   gone: Promise<string>
   host(): string
-  open(): Promise<void>
+  open(email?: string): Promise<void>
   input(method: string, params: object): Promise<unknown>
   resize(size: Size): Promise<unknown>
   cookies(): Promise<Cookie[]>
@@ -334,7 +335,26 @@ export async function openBrowser(options: {
       close,
       resize,
       host: () => host,
-      async open() {
+      async open(email) {
+        if (email) {
+          // Microsoft can show the username step after page load. Fill once so the user can clear it.
+          const source = `if (window === top && location.protocol === 'https:' &&
+              ${JSON.stringify([...LOGIN_HOSTS])}.includes(location.host)) {
+            const timer = setInterval(() => {
+              for (const input of document.querySelectorAll('input[name=loginfmt], input[type=email][autocomplete=username]')) {
+                if (!['email', 'text'].includes(input.type) || input.disabled || input.readOnly ||
+                    !input.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
+                clearInterval(timer)
+                if (input.value) return
+                input.value = ${JSON.stringify(email)}
+                input.dispatchEvent(new Event('input', { bubbles: true }))
+                input.dispatchEvent(new Event('change', { bubbles: true }))
+                return
+              }
+            }, 250)
+          }`
+          await send('Page.addScriptToEvaluateOnNewDocument', { source, worldName: 'busy-peasy' }, page)
+        }
         const { errorText } = await send<{ errorText?: string }>(
           'Page.navigate',
           { url: OUTLOOK_URL },

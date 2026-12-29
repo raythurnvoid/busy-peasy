@@ -3,10 +3,8 @@ import type { Account } from '../../shared/api'
 import { cause, log } from '../log'
 import type { GoogleDeps } from '../providers/google/client'
 import { OutlookAuthError, type OutlookDeps, type OutlookToken } from '../providers/outlook/client'
-import { openBrowser } from './browser'
+import { LOGIN_HOSTS, openBrowser } from './browser'
 import { Failure, type Store } from './store'
-
-const LOGIN_HOSTS = new Set(['login.microsoftonline.com', 'login.microsoft.com', 'login.live.com'])
 
 export interface OutlookAccess {
   token: OutlookToken

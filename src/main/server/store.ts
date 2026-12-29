@@ -93,6 +93,7 @@ export const label = ({ program, name, id }: Client): string =>
 
 interface Policy {
   clients: Client[]
+  outlookAccount?: number
 }
 
 export interface Grant {
@@ -213,7 +214,7 @@ export class Store {
         throw new Error('No settings row')
       this.policy = next
     } catch (error) {
-      log('The list of agents could not be saved: ' + cause(error))
+      log('The settings could not be saved: ' + cause(error))
       throw new Failure(503, 'storage_error')
     }
   }
