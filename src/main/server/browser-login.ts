@@ -165,7 +165,7 @@ export class BrowserLogin {
     return new Failure(status, code)
   }
 
-  async listen(): Promise<void> {
+  async listen(): Promise<number> {
     const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, (req, res) => {
       res.setHeader('Connection', 'close')
       const { host } = new URL(this.origin)
@@ -180,26 +180,31 @@ export class BrowserLogin {
     this.server = server
     server.setTimeout(20_000)
     try {
-      server.listen(0, '127.0.0.1')
-      await once(server, 'listening')
+      // The CLI can forward this port over SSH before it starts the login.
+      const bind = (port: number): Promise<unknown[]> =>
+        once(server.listen(port, '127.0.0.1'), 'listening')
+      await bind(this.isDirect ? 47181 : 0).catch((error) => {
+        if (!this.isDirect || error.code !== 'EADDRINUSE') throw error
+        return bind(0)
+      })
       this.check()
       const { port } = server.address() as AddressInfo
       this.origin = 'http://127.0.0.1:' + port
       this.note(`link ready on port ${port}, open until ${new Date(this.expiresAt).toISOString()}`)
+      return port
     } catch (error) {
       this.end('failed', 'callback_unavailable', undefined, cause(error))
       throw new Failure(503, 'callback_unavailable')
     }
   }
 
-  // Google sends the browser to this address. On another computer that page does not load.
-  async direct(email: string): Promise<string> {
+  async direct(email: string): Promise<{ link: string; port: number }> {
     this.isDirect = true
-    await this.listen()
+    const port = await this.listen()
     const oauth = begin(this.client, this.origin + '/callback', email)
     this.attempt = { oauth }
     this.status = 'open'
-    return oauth.url
+    return { link: oauth.url, port }
   }
 
   // The pasted address, or the callback of a browser on this computer. The first one wins.
@@ -258,7 +263,7 @@ export class BrowserLogin {
   // What the login still waited for. Only for the log.
   private missing(): string | undefined {
     if (this.step !== 'browser sign-in') return undefined
-    if (this.isDirect) return 'no valid address was pasted'
+    if (this.isDirect) return 'no valid reply arrived'
     if (this.status === 'open') return 'no reply from Google arrived'
     if (this.opened) return 'nobody clicked Sign in with Google'
     return 'no browser opened the link' + (this.target.via === 'ssh' ? ' through SSH' : '')

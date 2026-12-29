@@ -5,12 +5,40 @@ import { listCalendars, syncCalendarList } from '../db/accounts'
 import { openDb } from '../db/db'
 import { agentApi, type Body } from './api'
 import * as browser from './browser'
+import { BrowserLogin } from './browser-login'
 import { Google } from './google'
 import { hash, randomToken, Store } from './store'
 
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('keeps concurrent Google replies separate and reuses the SSH port after cancellation', async () => {
+  const start = async (): Promise<{ login: BrowserLogin; callback: URL }> => {
+    const login = new BrowserLogin({ via: 'local' }, '', { clientId: 'test', clientSecret: 'test' }, async () => 1)
+    onTestFinished(() => login.cancel('test ended'))
+    const { link, port } = await login.direct('')
+    const args = new URL(link).searchParams
+    const callback = new URL(args.get('redirect_uri')!)
+    expect(callback.href).toBe(`http://127.0.0.1:${port}/callback`)
+    callback.searchParams.set('state', args.get('state')!)
+    callback.searchParams.set('error', 'access_denied')
+    return { login, callback }
+  }
+  const first = await start()
+  expect(first.callback.port).toBe('47181')
+  const other = await start()
+  expect(other.callback.port).not.toBe('47181')
+  first.login.cancel('replaced')
+  const next = await start()
+  expect(next.callback.port).toBe('47181')
+  expect(await (await fetch(first.callback)).text()).toContain('This address belongs to another link')
+  expect(next.login.active).toBe(true)
+  expect(await (await fetch(next.callback)).text()).toContain('Access was not allowed at Google')
+  expect(other.login.active).toBe(true)
+  await expect(other.login.reply(other.callback.searchParams, other.callback.origin + '/callback'))
+    .rejects.toMatchObject({ code: 'consent_failed' })
 })
 
 function writer(outlook = false): {

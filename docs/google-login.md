@@ -2,20 +2,35 @@
 
 ## On a Linux server
 
-First [install Busy Peasy](linux-server.md#install) once. Then run this in a terminal on the server.
-Where the short name `busy-peasy` works, you can use it.
+First [install Busy Peasy](linux-server.md#install) on the server. On the computer with your browser, run
+this command with your own SSH login in place of `user@server`.
+
+```sh
+ssh -t -L 47181:127.0.0.1:47181 user@server '~/.local/bin/busy-peasy login google'
+```
+
+Keep the terminal open. SSH forwards Google's reply to Busy Peasy on the server. You only need SSH and a
+browser on this computer. If SSH reports that it cannot listen on the local port, resolve that conflict
+before opening the link.
+
+If you are already on the server, run `~/.local/bin/busy-peasy login google` there instead. Either way,
+the command prints a link and the port it chose.
 
 ```text
-$ ~/.local/bin/busy-peasy login google
 Open this link in any browser:
 https://accounts.google.com/...
-Log in. The last page will not load. That is normal.
-Copy the address of that page and paste it here:
-> http://127.0.0.1:53124/callback?state=...&code=...
+Browser on another computer? If port 47181 is not forwarded, run this there in a second terminal:
+ssh -N -L 47181:127.0.0.1:47181 user@server
+If the last page does not load, copy its address and paste it here:
+>
 Connected name@gmail.com. Your calendar is syncing in the background.
 ```
 
-1. Open the link in any browser. It can be on your laptop or your phone.
+1. If your SSH command already forwards the printed port, open the link. If another login or program is using
+   47181 on the server, Busy Peasy chooses a free port. For example, if it prints 53124, leave the first
+   terminal open and run `ssh -N -L 53124:127.0.0.1:53124 user@server` in a second terminal on the browser
+   computer **before** opening the link. Use your own login and the port printed for this attempt.
+   The same steps work if you started directly on the server. A browser on the server needs no SSH forwarding.
 2. Choose a Google or Google Workspace account. After that you see one to three pages from Google.
    - **Google hasn't verified this app.** Google has not finished its check of Busy Peasy. If you started this login,
      choose **Advanced** and then the link that goes on to Busy Peasy. A company account may be blocked by its administrator.
@@ -23,10 +38,11 @@ Connected name@gmail.com. Your calendar is syncing in the background.
      If you skip calendar labels, Busy Peasy uses the standard colors.
    - **Busy Peasy wants access to your Google Account.** This page comes only sometimes. It lists the access that Busy
      Peasy has already: your calendar list, your events, your email address and basic personal info. Continue.
-3. On another device, the last page normally does not load. Its address starts with `http://127.0.0.1`.
-   Copy the whole address from the address bar. It contains a private, one-use code.
-4. Paste it at the server prompt and press Enter. If the browser runs on the server and says
-   **Account connected**, the reply arrived automatically. You can skip the paste.
+3. If the browser says **Account connected**, you are done. No paste is needed. Stop any separate
+   `ssh -N` command with Ctrl+C.
+4. Without forwarding, you can still open the link on another device, including a phone. If the last page
+   does not load, copy the whole address starting with `http://127.0.0.1` from the address bar.
+   Paste it at the server prompt and press Enter. It contains a private, one-use code.
 
 `Connected` means the server saved this account. The prompt returns right away. Run `~/.local/bin/busy-peasy status`
 to see whether sync is running, when it last finished or if it failed. See [the log](linux-server.md#if-something-does-not-work)
@@ -46,7 +62,9 @@ Only use a trusted agent you asked to connect this account.
 
 1. The agent runs `~/.local/bin/busy-peasy login google` on the server. It has no terminal for the paste.
    This prints the link and ends. The account is not connected yet.
-2. Open that link, sign in and return the last address only to that agent. Use a private input when available.
+2. The agent gives you the link and the optional SSH command. If you use SSH, forward the printed port before
+   opening the link. If the browser says **Account connected**, skip the second command and check sync.
+   Only if the last page does not load, return its address to that agent. Use a private input when available.
    Never post it in shared chat or include it in a report. Never give an agent your password.
 3. Within ten minutes the agent runs `~/.local/bin/busy-peasy login google '<address>'`.
    The quotes keep the address together. The address can appear in command logs or shell history.

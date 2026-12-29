@@ -188,11 +188,13 @@ export async function emailLogin(
     )
     login.started('busy-peasy login', email)
     logins.emails.set(email, login)
-    const link = await login.direct(email)
+    const { link, port } = await login.direct(email)
     const text =
       'Open this link in any browser:\n' +
       link +
-      '\nLog in. The last page will not load. That is normal.\nCopy the address of that page'
+      `\nBrowser on another computer? If port ${port} is not forwarded, run this there in a second terminal:\n` +
+      `ssh -N -L ${port}:127.0.0.1:${port} user@server\n` +
+      'If the last page does not load, copy its address'
     if (!request.terminal)
       return say(
         text +
@@ -208,7 +210,7 @@ export async function emailLogin(
         if (login.active) say((error as Error).message + '\n', { ask: true })
       }
     })
-    // A paste, or a browser on this computer.
+    // A paste or a reply from the browser.
     if (login.active) await once(login.finished.signal, 'abort')
     report(login)
   } catch (error) {

@@ -43,7 +43,7 @@ const texts: Record<string, string | undefined> = {
   cut_address:
     'This address is not complete. Copy the whole address of the last page and try again.',
   old_address:
-    'This address belongs to another link. Open the newest link, log in, copy the address of its last page and try again.',
+    'This address belongs to another link. Open the newest link and sign in. If the last page does not load, copy its address and paste it into the terminal.',
   refused_address:
     'Google did not accept this address. Check that you copied all of it from the last page and try again.',
   busy_address: 'This sign-in is being finished right now.',

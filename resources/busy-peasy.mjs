@@ -448,8 +448,8 @@ async function mcp() {
                 'The user must allow you once: the first answer has a command for the user. Show it at once, then stop. Never run it yourself. Ask the user to tell you when it is done, then call again. ' +
                 'If a warning has the field tell, show that text to the user at once. ' +
                 `To choose a Google account, run ${program} login google on this server. To reconnect a specific account, add its email. ` +
-                'It prints a Google link and ends. Give the user the link. They log in with any browser. The last page does not load, and that is normal. ' +
-                'Only for a login the user asked you to start, request the last address privately. Use a private input when available. Never repeat the address. ' +
+                'It prints a Google link and ends. Give the user the link and the optional SSH command. If the browser says Account connected, check status and skip the paste. ' +
+                'Only if the last page does not load for a login the user requested, ask for its address privately. Use a private input when available. Never repeat the address. ' +
                 "Within ten minutes run the same command with '<address>' added. Prefer - with the address on standard input to keep it out of command logs. " +
                 `For Outlook (Microsoft 365) run ${program} login outlook. It prints a link and ends. Give the user the link. They sign in on that page within ten minutes. Then check ${program} status. ` +
                 `Connected means saved. Sync runs in the background. Check ${program} status for either provider and report any delay or error. Never ask for passwords, keys or tokens. ` +
@@ -670,8 +670,8 @@ async function cli() {
           `${program} allow [name]  Choose full access, read only or cancel in a terminal.\n` +
           `${program} remove "<name>"  Take the access of an agent back.\n` +
           `${program} login google [email]  Choose a Google account or reconnect a specific one.\n` +
-          '  It prints a Google link. Open it in any browser and log in. The last page will not load. That is normal.\n' +
-          '  Copy the address of that page and paste it into the command.\n' +
+          '  From another computer, forward port 47181 over SSH or use the port shown by the command.\n' +
+          '  Open the Google link. If the last page does not load, paste its address into the command.\n' +
           `  An agent runs the same command again with '<address>' at the end.\n` +
           '  Share the address only with the trusted agent you asked. Use private input if available.\n' +
           `  Use ${program} login google - to read the address from standard input.\n` +

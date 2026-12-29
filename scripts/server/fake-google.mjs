@@ -101,10 +101,6 @@ globalThis.fetch = async (input, init) => {
       return grant(params.get('code'), params.get('code_verifier'), client)
     }
     const refresh = params.get('refresh_token')
-    if (mode.delayRefresh) {
-      log('delayed-renewal')
-      await sleep(350)
-    }
     if (mode.holdRefresh) {
       log('renewal-blocked')
       while (settings().holdRefresh) await sleep(20, undefined, { signal: init.signal })

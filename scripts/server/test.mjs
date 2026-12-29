@@ -334,8 +334,16 @@ async function googleChooser() {
   await t.asks(1)
   const link = t.text.match(/https:\S+/)[0]
   const args = new URL(link).searchParams
+  assert.equal(args.get('redirect_uri'), 'http://127.0.0.1:47181/callback', 'Google uses the fixed SSH port')
+  assert.ok(t.text.includes('ssh -N -L 47181:127.0.0.1:47181 user@server\n'))
   assert.equal(args.get('prompt'), 'select_account consent')
   assert.equal(args.has('login_hint'), false)
+  const other = await command('login', 'google', two)
+  const reply = lastPage(other.text.split('\n')[1], null)
+  const { port } = new URL(reply)
+  assert.notEqual(port, '47181', 'a second login gets a free port')
+  assert.ok(other.text.includes(`ssh -N -L ${port}:127.0.0.1:${port} user@server\n`))
+  assert.match(await (await fetch(reply)).text(), /Access was not allowed at Google/)
   t.types(lastPage(link, 'one') + '\r')
   await waitFor(() => read('choose/actions').includes('sync-blocked'), 'Google sync blocked')
   await beforeSync(t, 'Google')
@@ -423,7 +431,9 @@ async function emailLogins() {
       text:
         'Open this link in any browser:\n' +
         link +
-        '\nLog in. The last page will not load. That is normal.\nCopy the address of that page. Then run this within ten minutes:\n' +
+        '\nBrowser on another computer? If port 47181 is not forwarded, run this there in a second terminal:\n' +
+        'ssh -N -L 47181:127.0.0.1:47181 user@server\n' +
+        'If the last page does not load, copy its address. Then run this within ten minutes:\n' +
         program +
         " login google one@example.com '<address>'\n" +
         'Keep the address private. Use - in place of the address to read it from standard input.\n'
@@ -461,7 +471,11 @@ async function emailLogins() {
   const old = await newLink(one)
   const before = secret(1)
   const replacement = await newLink(one)
-  await assert.rejects(fetch(lastPage(old, 'one')), 'a new link closes the old callback')
+  assert.equal(new URL(lastPage(replacement, 'one')).port, '47181', 'a replacement reuses the fixed port')
+  const stale =
+    'This address belongs to another link. Open the newest link and sign in. If the last page does not load, copy its address and paste it into the terminal.'
+  const oldPage = await fetch(lastPage(old, 'one'))
+  assert.ok((await oldPage.text()).includes(`<p>${stale}</p>`), 'old tab explains when to paste')
   await connected(one, lastPage(replacement, 'one'), 'a saved email signs in again')
   assert.notEqual(secret(1), before)
   await logged(
@@ -470,9 +484,9 @@ async function emailLogins() {
       ...loginLines(
         'A',
         ...begun(one, 'account #1'),
-        'cancelled at browser sign-in: replaced by a newer login, and no valid address was pasted'
+        'cancelled at browser sign-in: replaced by a newer login, and no valid reply arrived'
       ),
-      ...loginLines('B', ...begun(one, 'account #1'), ...saves(one, 1), synced)
+      ...loginLines('B', ...begun(one, 'account #1'), 'address refused: old_address. The login stays open', ...saves(one, 1), synced)
     ],
     'the log tells two logins apart'
   )
@@ -547,7 +561,7 @@ async function emailLogins() {
     'This sign-in has ended. Links last ten minutes. Start again for a new one.' + again(two)
   )
   await refused(
-    'expired at browser sign-in: no valid address was pasted',
+    'expired at browser sign-in: no valid reply arrived',
     'address refused: the login has ended'
   )
   google()
@@ -608,13 +622,13 @@ async function emailLogins() {
   const actions = (label) => read('mail/actions').split(label).length - 1
   for (const replace of [false, true]) {
     const state = secret(1)
-    google({ delayRefresh: true })
+    google({ holdRefresh: true })
     const code = lastPage(await newLink(one), 'one')
-    const count = actions('delayed-renewal')
+    const count = actions('renewal-blocked')
     const finishing = login(one, code)
-    await waitFor(() => actions('delayed-renewal') > count, 'trial renewal started')
+    await waitFor(() => actions('renewal-blocked') > count, 'trial renewal started')
     if (replace) await newLink(one)
-    else google({ offset: 10 * 60_000 })
+    google(replace ? {} : { offset: 10 * 60_000 })
     const text = replace
       ? 'A newer command made a new link. Use that one.\n'
       : 'This sign-in has ended. Links last ten minutes. Start again for a new one.' + again(one)
@@ -649,7 +663,7 @@ async function emailLogins() {
     [
       ...loginLines(
         'A',
-        'cancelled at browser sign-in: replaced by a newer login, and no valid address was pasted'
+        'cancelled at browser sign-in: replaced by a newer login, and no valid reply arrived'
       ),
       ...loginLines('B', ...begun(one, 'account #1'), 'Google replied with a code'),
       ...loginLines('B', 'address refused: busy_address. The login stays open'),
@@ -663,8 +677,6 @@ async function emailLogins() {
   const next = await newLink(two)
   const address = lastPage(next, 'two')
   const cut = 'This address is not complete. Copy the whole address of the last page and try again.'
-  const stale =
-    'This address belongs to another link. Open the newest link, log in, copy the address of its last page and try again.'
   const wrong = [
     ['', 'Nothing was pasted. Copy the address of the last page and try again.'],
     [
@@ -801,7 +813,7 @@ async function emailLogins() {
   let t = typed('login', 'google', 'three@example.com')
   await t.asks(1)
   const asked = t.text.match(/https:\S+/)[0]
-  assert.ok(t.text.includes('Copy the address of that page and paste it here:\n'))
+  assert.ok(t.text.includes('If the last page does not load, copy its address and paste it here:\n'))
   for (const [i, [paste, text]] of wrong.entries()) {
     t.types(
       (i === 4
@@ -830,7 +842,9 @@ async function emailLogins() {
 
   t = typed('login', 'google', 'three@example.com')
   await t.asks(1)
-  await fetch(lastPage(t.text.match(/https:\S+/)[0], 'three'))
+  const callback = lastPage(t.text.match(/https:\S+/)[0], 'three')
+  assert.equal(new URL(callback).port, '47181')
+  assert.match(await (await fetch(callback)).text(), /Account connected/)
   assert.equal(await t.ended, 0)
   assert.ok(
     t.text.endsWith('> \n' + savedLogin('three@example.com').text),
@@ -924,7 +938,7 @@ async function emailLogins() {
       ...loginLines(
         'B',
         ...begun(one),
-        'cancelled at browser sign-in: the service stopped, and no valid address was pasted'
+        'cancelled at browser sign-in: the service stopped, and no valid reply arrived'
       ),
       'Service stopped ' + version,
       'Service ready ' + version + ', accounts: 1',

@@ -19,8 +19,8 @@ To add a Google account there or sign in again:
 
 1. Only when the user asks, run `~/.local/bin/busy-peasy login google` without a terminal on that server.
    This prints the link and ends.
-2. Give the user the link. They log in with any browser. The last page does not load. That is normal.
-3. Request the last address privately. It starts with `http://127.0.0.1`. Use a private input when available.
+2. Give the user the link and the optional SSH command. If the browser says **Account connected**, go to step 5.
+3. Only if the last page does not load, request its address privately. It starts with `http://127.0.0.1`. Use a private input when available.
    Never repeat the address. It contains a one-use code.
 4. Within ten minutes run `~/.local/bin/busy-peasy login google '<address>'`. Prefer
    `~/.local/bin/busy-peasy login google -` with the address on standard input to keep it out of command logs.
