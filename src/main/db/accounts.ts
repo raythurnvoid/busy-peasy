@@ -31,6 +31,8 @@ interface CalendarRow {
   cursor: string | null
   window_start: number | null
   window_end: number | null
+  outlook_parts: string | null
+  outlook_stale_since: number | null
   last_full_sync: number | null
   generation: number
 }
@@ -38,6 +40,8 @@ interface CalendarRow {
 // What sync needs to know about a calendar besides the public fields.
 export interface CalendarSyncState extends Omit<Calendar, 'colors'> {
   remoteId: string
+  outlookParts: { start: number; end: number; cursor: string }[] | null
+  outlookStaleSince: number | null
   cursor: string | null
   lastFullSync: number | null
   generation: number
@@ -252,11 +256,15 @@ export function setCalendarVisible(db: Db, id: number, visible: boolean): void {
 export function saveCursor(
   db: Db,
   id: number,
-  state: Pick<CalendarSyncState, 'cursor' | 'windowStart' | 'windowEnd' | 'lastFullSync' | 'generation'>
+  state: Pick<CalendarSyncState, 'cursor' | 'windowStart' | 'windowEnd' | 'lastFullSync' | 'generation'> & {
+    outlookParts?: CalendarSyncState['outlookParts']
+  }
 ): void {
   db.prepare(
-    'UPDATE calendars SET cursor = ?, window_start = ?, window_end = ?, last_full_sync = ?, generation = ? WHERE id = ?'
-  ).run(state.cursor, state.windowStart, state.windowEnd, state.lastFullSync, state.generation, id)
+    `UPDATE calendars SET cursor = ?, window_start = ?, window_end = ?, last_full_sync = ?, generation = ?,
+       outlook_parts = ?, outlook_stale_since = NULL WHERE id = ?`
+  ).run(state.cursor, state.windowStart, state.windowEnd, state.lastFullSync, state.generation,
+    state.outlookParts ? JSON.stringify(state.outlookParts) : null, id)
 }
 
 function toAccount(row: AccountRow): Account {
@@ -296,6 +304,8 @@ function toSyncState(row: CalendarRow): CalendarSyncState {
     ...toCalendar(row),
     remoteId: row.remote_id,
     cursor: row.cursor,
+    outlookParts: !row.cursor && row.outlook_parts ? JSON.parse(row.outlook_parts) : null,
+    outlookStaleSince: row.outlook_stale_since,
     lastFullSync: row.last_full_sync,
     generation: row.generation
   }

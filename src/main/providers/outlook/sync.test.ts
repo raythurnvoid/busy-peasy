@@ -257,6 +257,142 @@ describe('syncOutlookAccount', () => {
   })
 })
 
+describe('Outlook calendars over the find limit', () => {
+  const day = 24 * H
+  const start = NOW - 12 * H - 60 * day
+  const limit = (): Response => new Response('{"error":{"code":"ErrorExceededFindCountLimit"}}', { status: 500 })
+  const boundary = { ...single, Start: at(26, 0), End: at(26, 1) }
+  let full: (from: number, days: number) => object
+  let changes: (key: string) => object
+  let ranges: number[][]
+  let instances: OutlookEvent[]
+
+  beforeEach(() => {
+    ranges = []
+    instances = []
+    full = (from) => page(from === 60 ? [boundary] : [], 'part' + from)
+    changes = (key) => key === 'd2' ? limit() : page([], key)
+    route = (path) => {
+      if (path === 'calendars') return { value: [{ Id: 'cal1', Name: 'Calendar' }] }
+      if (path.startsWith('events/m1/instances?')) return { value: instances }
+      if (!path.startsWith(CAL)) return undefined
+      const args = new URL(OUTLOOK_BASE + path).searchParams
+      const key = args.get('$deltatoken')
+      if (key) return changes(key)
+      const a = Date.parse(args.get('startDateTime')!)
+      const b = Date.parse(args.get('endDateTime')!)
+      const from = (a - start) / day
+      const days = (b - a) / day
+      ranges.push([from, days])
+      return days > 30 ? limit() : full(from, days)
+    }
+  })
+
+  it('splits a refused range again, remembers every position and rolls the week forward', async () => {
+    full = (from, days) => from === 60 && days > 15 ? limit() : page(from === 60 ? [boundary] : [], 'part' + from)
+    await syncOutlookAccount(deps(), account)
+    expect(ranges).toContainEqual([60, 15])
+    expect(ranges).toContainEqual([75, 15])
+    expect(ranges.at(-1)).toEqual([420, 5])
+    expect(titles()).toEqual(['Lunch@26'])
+    expect(getCalendarSyncState(db, 1)!.cursor).toBeNull()
+    ranges = []
+    calls = []
+    await syncOutlookAccount(deps(), account)
+    expect(ranges).toEqual([])
+    expect(calls.filter((p) => p.startsWith(CAL))).toHaveLength(16)
+    await syncOutlookAccount({ ...deps(), now: () => NOW + 8 * day }, account)
+    expect(ranges[0]).toEqual([8, 30])
+    expect(ranges.at(-1)).toEqual([428, 5])
+  })
+
+  it('splits the refused change range even if a fresh read of that size would work', async () => {
+    await syncOutlookAccount(deps(), account)
+    ranges = []
+    changes = (key) => key === 'part60' ? limit() : page([], key)
+    full = (from) => page([], 'fresh' + from)
+    await syncOutlookAccount(deps(), account)
+    expect(ranges).toContainEqual([60, 15])
+    expect(ranges).toContainEqual([75, 15])
+    expect(ranges).not.toContainEqual([60, 30])
+    expect(titles()).toEqual([])
+  })
+
+  it('keeps a moved event through an old deletion in this read and a later read', async () => {
+    full = (from) => page(from === 90 ? [{ ...single, Start: at(57, 12), End: at(57, 13) }] : [], 'part' + from)
+    await syncOutlookAccount(deps(), account)
+    changes = (key) => {
+      if (key === 'part60') return page([boundary], 'moved')
+      if (key === 'part90') return page([removed('s1')], 'gone')
+      return page([], key)
+    }
+    await syncOutlookAccount(deps(), account)
+    expect(titles()).toEqual(['Lunch@26'])
+    changes = (key) => key === 'gone' ? page([removed('s1')], 'late') : page([], key)
+    await syncOutlookAccount(deps(), account)
+    expect(titles()).toEqual(['Lunch@26'])
+    changes = (key) => key === 'moved' ? page([removed('s1')], 'deleted') : page([], key)
+    await syncOutlookAccount(deps(), account)
+    expect(titles()).toEqual([])
+  })
+
+  it('refreshes a series once across parts and drops only the deleted occurrence', async () => {
+    full = (from) => page(from === 60 ? [master] : [], 'part' + from)
+    instances = [occ('o1', 26), occ('o2', 27)]
+    await syncOutlookAccount(deps(), account)
+    calls = []
+    instances = [{ ...occ('o1', 25), Type: 'Exception' }, occ('o3', 24)]
+    changes = (key) => {
+      if (key === 'part30') return page([{ ...sparse, Type: 'Exception', Start: at(25, 9), End: at(25, 10) }], 'new')
+      if (key === 'part60') return page([removed('o1'), removed('o3'), master], 'old')
+      return page([], key)
+    }
+    await syncOutlookAccount(deps(), account)
+    expect(calls.filter((p) => p.startsWith('events/'))).toHaveLength(1)
+    expect(listEventsInRange(db, { start, end: start + 425 * day }).map((e) => e.start)).toEqual([
+      Date.UTC(2026, 9, 24, 9), Date.UTC(2026, 9, 25, 9)
+    ])
+  })
+
+  it('commits nothing on a late failure and replaces expired positions with a complete read', async () => {
+    await syncOutlookAccount(deps(), account)
+    const before = getCalendarSyncState(db, 1)
+    changes = (key) => {
+      if (key === 'part60') return page([removed('s1')], 'deleted')
+      if (key === 'part420') return new Response('', { status: 500 })
+      return page([], key)
+    }
+    await expect(syncOutlookAccount(deps(), account)).rejects.toThrow('Outlook 500 unknown')
+    expect(getCalendarSyncState(db, 1)).toEqual(before)
+    expect(titles()).toEqual(['Lunch@26'])
+    ranges = []
+    changes = (key) => key === 'part420' ? new Response('', { status: 410 }) : page([], key)
+    full = (from) => page([], 'fresh' + from)
+    await syncOutlookAccount({ ...deps(), now: () => NOW + 6 * day }, account)
+    expect(ranges).toHaveLength(15)
+    expect(titles()).toEqual([])
+    ranges = []
+    await syncOutlookAccount({ ...deps(), now: () => NOW + 8 * day }, account)
+    expect(ranges[0]).toEqual([8, 30])
+  })
+
+  it('preserves old data and the first stale time when even a day fails, then clears it on success', async () => {
+    const before = getCalendarSyncState(db, 1)
+    const ok = full
+    full = () => limit()
+    for (const now of [NOW, NOW + H])
+      await expect(syncOutlookAccount({ ...deps(), now: () => now }, account)).rejects.toThrow('ErrorExceededFindCountLimit')
+    expect(ranges).toContainEqual([0, 1])
+    expect(getCalendarSyncState(db, 1)!.cursor).toEqual(before!.cursor)
+    expect(titles()).toEqual(['Standup@26', 'Standup@27', 'Lunch@27'])
+    const stale = (): unknown => db.prepare('SELECT outlook_stale_since FROM calendars').get()
+    expect(stale()).toEqual({ outlook_stale_since: NOW })
+    full = ok
+    await syncOutlookAccount(deps(), account)
+    expect(stale()).toEqual({ outlook_stale_since: null })
+  })
+})
+
 // The write runs inside the fake request: after the sync started reading, before it commits.
 describe('syncOutlookAccount during a local write', () => {
   it('keeps an occurrence deleted during a series refetch deleted', async () => {

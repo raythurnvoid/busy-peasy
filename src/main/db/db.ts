@@ -208,6 +208,11 @@ const migrations: string[] = [
   `
   CREATE TABLE account_sequence (last_removed INTEGER NOT NULL);
   INSERT INTO account_sequence VALUES (0);
+  `,
+  // Split Outlook calendars leave cursor null so an older reader can still do a full read.
+  `
+  ALTER TABLE calendars ADD COLUMN outlook_parts TEXT;
+  ALTER TABLE calendars ADD COLUMN outlook_stale_since INTEGER;
   `
 ]
 

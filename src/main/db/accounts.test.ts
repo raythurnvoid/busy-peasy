@@ -202,6 +202,22 @@ describe('accounts', () => {
     expect(left).toEqual({ n: 0 })
   })
 
+  it('keeps the single cursor when upgrading the 0.5.23 and 0.5.25 calendar schema', () => {
+    dir = mkdtempSync(join(tmpdir(), 'busy-peasy-'))
+    const file = join(dir, 'v10.db')
+    const old = new DatabaseSync(file)
+    old.exec(`
+      CREATE TABLE calendars (id INTEGER PRIMARY KEY, cursor TEXT);
+      INSERT INTO calendars (cursor) VALUES ('delta-link');
+      PRAGMA user_version = 10;
+    `)
+    old.close()
+    const db = openDb(file)
+    const row = db.prepare('SELECT * FROM calendars').get()
+    db.close()
+    expect(row).toMatchObject({ cursor: 'delta-link', outlook_parts: null, outlook_stale_since: null })
+  })
+
   it("lists each calendar's colors: Google labels, else the classic ones; Outlook categories with a color, main calendar only", () => {
     const db = openDb(':memory:')
     const google = upsertAccount(db, 'google', 'b@gmail.com', null, 1)

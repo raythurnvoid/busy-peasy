@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises'
 import { baseName } from '../../shared/approval'
 import type { Account } from '../../shared/api'
 import { isTwin, sameName } from '../agent'
-import { listAccounts } from '../db/accounts'
+import { listAccounts, listCalendarSyncStates } from '../db/accounts'
 import { cause, log } from '../log'
 import { emailLogin, type Logins } from './email-login'
 import type { Google, OAuthClient } from './google'
@@ -127,7 +127,14 @@ function status(store: Store, { outlook }: Logins, version: string): string {
   const accounts = listAccounts(store.db).map((a) => {
     const readOnly = a.provider === 'google' && a.status !== 'needs-sign-in' && !store.grant(a.id).editable
     const edit = readOnly ? `. Read only. To change events, run: ${loginCommand('google', a.email)}` : ''
-    return `${a.email} (${a.provider === 'outlook' ? 'Outlook' : 'Google'}): ${accountState(a)}${edit}`
+    let text = `${a.email} (${a.provider === 'outlook' ? 'Outlook' : 'Google'}): ${accountState(a)}${edit}`
+    if (a.provider === 'outlook') {
+      for (const c of listCalendarSyncStates(store.db, a.id)) {
+        if (c.outlookStaleSince !== null)
+          text += `\n    ${c.name} is out of date since ${time(c.outlookStaleSince)}. Outlook refused even one day of events.`
+      }
+    }
+    return text
   })
   if (!accounts.length)
     accounts.push(`None yet. Add one: ${command} login google, or for Outlook: ${command} login outlook`)

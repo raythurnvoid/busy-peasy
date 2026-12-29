@@ -1,6 +1,6 @@
 import { listCalendarSyncStates, saveCategories, saveCursor, syncCalendarList, type CalendarSyncState } from '../../db/accounts'
 import { tx, type Db } from '../../db/db'
-import { deleteEvents, deleteSeriesInstancesExcept, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
+import { deleteEvents, deleteSeriesInstancesExcept, getRecord, sweepEvents, upsertEvents, type EventRecord } from '../../db/events'
 import { cause, log, type SyncCount } from '../../log'
 import { localWrites, skipCommit } from '../../sync/local-writes'
 import { OUTLOOK_BASE, OutlookAuthError, OutlookHttpError, outlookRequest, type OutlookDeps } from './client'
@@ -96,57 +96,110 @@ export async function syncOutlookAccount(
   return count
 }
 
+const PART = 30 * DAY
+
+function windowQuery(start: number, end: number): string {
+  return `startDateTime=${new Date(start).toISOString()}&endDateTime=${new Date(end).toISOString()}`
+}
+
+function overLimit(error: unknown): boolean {
+  return error instanceof OutlookHttpError && error.code === 'ErrorExceededFindCountLimit'
+}
+
 async function syncCalendar(
   deps: OutlookSyncDeps,
   calendar: CalendarSyncState,
   count: SyncCount
 ): Promise<void> {
-  const due = calendar.lastFullSync === null || deps.now() - calendar.lastFullSync > REBASELINE
-  if (!calendar.cursor || due) return runSync(deps, calendar, true, count)
-  try {
-    await runSync(deps, calendar, false, count)
-  } catch (error) {
-    // The delta token expired or is no longer valid on the server.
-    if (!(error instanceof OutlookHttpError) || (error.status !== 410 && error.code !== 'SyncStateNotFound')) throw error
-    await runSync(deps, calendar, true, count)
-  }
-}
-
-async function runSync(
-  deps: OutlookSyncDeps,
-  calendar: CalendarSyncState,
-  full: boolean,
-  count: SyncCount
-): Promise<void> {
-  // Before the first request: a local write after this may be newer than what we read.
   const writesAtStart = localWrites(calendar.id)
   const now = deps.now()
   const today = Math.floor(now / DAY) * DAY
+  const due = calendar.lastFullSync === null || now - calendar.lastFullSync > REBASELINE
+  let full = due || (!calendar.cursor && !calendar.outlookParts) || calendar.outlookStaleSince !== null
   const windowStart = full ? today - WINDOW_PAST : calendar.windowStart!
   const windowEnd = full ? today + WINDOW_FUTURE : calendar.windowEnd!
-  const generation = full ? calendar.generation + 1 : calendar.generation
-  const window = `startDateTime=${new Date(windowStart).toISOString()}&endDateTime=${new Date(windowEnd).toISOString()}`
-  const url = full
-    ? `${OUTLOOK_BASE}calendars/${encodeURIComponent(calendar.remoteId)}/calendarview?${window}`
-    : calendar.cursor!
-  const { items, deltaLink } = await drain(deps, url)
-
-  // Later entries win: an event can be created and deleted between two syncs.
+  const parts: NonNullable<CalendarSyncState['outlookParts']> = []
   const latest = new Map<string, EventRecord | null>()
   const series = new Set<string>()
-  for (const item of items) {
-    if (isRemoved(item)) {
-      latest.set(removedId(item), null)
-      continue
+
+  async function subdivide(start: number, end: number, error: unknown): Promise<void> {
+    if (end - start <= DAY) {
+      deps.db.prepare('UPDATE calendars SET outlook_stale_since = coalesce(outlook_stale_since, ?) WHERE id = ?')
+        .run(now, calendar.id)
+      throw error
     }
-    const event = item as OutlookEvent
-    // Occurrences in a delta have only ids and times. Any change to a series is refetched in full below.
-    if (event.Type === 'Occurrence' || event.Type === 'Exception') {
-      if (event.SeriesMasterId) series.add(event.SeriesMasterId)
-      continue
+    const size = end - start > PART ? PART : Math.ceil((end - start) / DAY / 2) * DAY
+    for (let at = start; at < end; at += size) await read(at, Math.min(at + size, end))
+  }
+
+  async function read(start: number, end: number, cursor?: string): Promise<void> {
+    const url = cursor ?? `${OUTLOOK_BASE}calendars/${encodeURIComponent(calendar.remoteId)}/calendarview?${windowQuery(start, end)}`
+    let result
+    try {
+      result = await drain(deps, url)
+    } catch (error) {
+      if (cursor || !overLimit(error)) throw error
+      return subdivide(start, end, error)
     }
-    if (event.Type === 'SeriesMaster') series.add(event.Id)
-    latest.set(event.Id, toRecord(event))
+    parts.push({ start, end, cursor: result.deltaLink })
+
+    // Last change wins within a range. Across ranges a move can also remove the old copy.
+    const changes = new Map<string, EventRecord | null>()
+    for (const item of result.items) {
+      if (isRemoved(item)) {
+        changes.set(removedId(item), null)
+        continue
+      }
+      const event = item as OutlookEvent
+      if (event.Type === 'Occurrence' || event.Type === 'Exception') {
+        if (event.SeriesMasterId) series.add(event.SeriesMasterId)
+        continue
+      }
+      if (event.Type === 'SeriesMaster') series.add(event.Id)
+      changes.set(event.Id, toRecord(event))
+    }
+    for (const [id, event] of changes) {
+      if (!event && (start !== windowStart || end !== windowEnd)) {
+        if (latest.get(id)) continue
+        const saved = getRecord(deps.db, calendar.id, id)
+        if (saved?.seriesRemoteId) {
+          series.add(saved.seriesRemoteId)
+          continue
+        }
+        if (saved?.kind === 'master') {
+          series.add(id)
+          continue
+        }
+        // A later poll can deliver the deletion after the move already committed.
+        if (saved && (saved.start >= end || saved.end <= start)) continue
+      }
+      latest.set(id, event)
+    }
+  }
+
+  if (full) {
+    const size = calendar.outlookParts || calendar.outlookStaleSince !== null ? PART : windowEnd - windowStart
+    for (let at = windowStart; at < windowEnd; at += size) await read(at, Math.min(at + size, windowEnd))
+  } else {
+    const previous = calendar.outlookParts ?? [{ start: windowStart, end: windowEnd, cursor: calendar.cursor! }]
+    for (const part of previous) {
+      try {
+        await read(part.start, part.end, part.cursor)
+      } catch (error) {
+        const expired = error instanceof OutlookHttpError && (error.status === 410 || error.code === 'SyncStateNotFound')
+        if (!expired && !overLimit(error)) throw error
+        // Refresh the whole window before sweeping. A partial replacement would lose moves.
+        full = true
+        parts.length = 0
+        latest.clear()
+        series.clear()
+        for (const range of previous) {
+          if (range === part && overLimit(error)) await subdivide(range.start, range.end, error)
+          else await read(range.start, range.end)
+        }
+        break
+      }
+    }
   }
 
   // Deleting one occurrence gives no removal entry, only the master again. So replace the whole series.
@@ -154,7 +207,10 @@ async function runSync(
   for (const id of series) {
     if (latest.get(id) === null) continue
     try {
-      instances.set(id, await fetchInstances(deps, id, window))
+      const records = await fetchInstances(deps, id, windowQuery(windowStart, windowEnd))
+      // An occurrence can move before its first local save. Its old range may report a removal.
+      for (const record of records) latest.delete(record.remoteId)
+      instances.set(id, records)
     } catch (error) {
       if (!(error instanceof OutlookHttpError) || error.status !== 404) throw error
       latest.set(id, null)
@@ -162,6 +218,7 @@ async function runSync(
   }
 
   if (skipCommit(calendar.id, writesAtStart)) return
+  const generation = full ? calendar.generation + 1 : calendar.generation
   count.changes +=
     latest.size + [...instances.values()].reduce((n, records) => n + records.length, 0)
   if (full) count.full++
@@ -175,10 +232,12 @@ async function runSync(
     deleteEvents(db, calendar.id, [...latest].filter(([, r]) => r === null).map(([id]) => id))
     if (full) sweepEvents(db, calendar.id, generation)
     saveCursor(db, calendar.id, {
-      cursor: deltaLink,
+      cursor: parts.length === 1 ? parts[0].cursor : null,
+      outlookParts: parts.length === 1 ? null : parts,
       windowStart,
       windowEnd,
-      lastFullSync: full ? now : calendar.lastFullSync,
+      // Rebuilding an expired position in the old window must not postpone the weekly shift.
+      lastFullSync: full && windowStart === today - WINDOW_PAST ? now : calendar.lastFullSync,
       generation
     })
   })
