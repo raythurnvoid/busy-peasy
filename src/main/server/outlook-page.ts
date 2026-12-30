@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { hostname, networkInterfaces } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { logo } from '../logo'
 import type { Browser, Size } from './browser'
 import { randomToken } from './store'
 
@@ -254,6 +255,7 @@ const post = (path, body) => fetch(path, {
 })
 function stop(text) {
   ended = true
+  document.body.className = 'end'
   view.hidden = cancel.hidden = keys.hidden = true
   sessionStorage.clear()
   host.textContent = ''
@@ -422,12 +424,16 @@ button{grid-column:2;grid-row:1/3;font:inherit;color:inherit;background:white;bo
 #note:not(:empty){padding:12px}
 canvas{display:block;width:100%;touch-action:none}
 textarea{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
-[hidden]{display:none}
+[hidden],.end header,body:not(.end) .logo{display:none}
 @media(max-width:440px){#host{grid-column:1/-1}button{grid-row:1}}
 @media(min-width:700px){header{grid-template-columns:1fr auto auto}#host,button{grid-area:auto}}
+.end{display:grid;place-items:center;min-height:100vh;max-width:none;background:#f6efe3;color:#2a1e16;font:18px/1.5 Georgia,serif}
+.end main{max-width:28rem;padding:2rem}
+.end #note{padding:1rem 0}
+.logo{width:17rem;max-width:100%}
 </style>
 <header><h1>Busy Peasy · Outlook on ${hostname().replace(/[^\w.-]/g, '_')}</h1><span id="host" aria-live="polite">Opening Microsoft</span><button id="cancel">Cancel</button></header>
-<p id="note" role="status">Connecting.</p>
+<main>${logo}<p id="note" role="status">Connecting.</p></main>
 <textarea id="keys" aria-label="Keyboard for the page below" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
 <canvas id="view" aria-label="Microsoft's page on your server"></canvas>
 <script nonce="${nonce}">${script}</script></html>`

@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { cause, emailMatch, log, loginId } from '../log'
+import { logo } from '../logo'
 import { GoogleAuthError } from '../providers/google/client'
 import { begin, exchange, lifetime, renew, type OAuthClient, type Renewal } from './google'
 import { explain, Failure, randomToken, requireValid } from './store'
@@ -108,8 +109,8 @@ function page(res: ServerResponse, title: string, message: string, code = script
   })
   res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Busy Peasy · Google</title>
-<style nonce="${nonce}">body{margin:0;display:grid;place-items:center;min-height:100vh;background:#f6efe3;color:#2a1e16;font:18px/1.5 Georgia,serif}main{max-width:28rem;padding:2rem}strong{color:#985022;letter-spacing:.13em;font-size:.8rem}h1{font-size:1.75rem;line-height:1.2}button{background:#713e21;color:white;font:inherit;border:0;border-radius:.5rem;padding:.7rem 1.2rem;cursor:pointer}</style>
-<main><strong>BUSY PEASY</strong><h1>${title}</h1><p>${message}</p><button hidden>Sign in with Google</button></main>
+<style nonce="${nonce}">body{margin:0;display:grid;place-items:center;min-height:100vh;background:#f6efe3;color:#2a1e16;font:18px/1.5 Georgia,serif}main{max-width:28rem;padding:2rem}.logo{display:block;width:17rem;max-width:100%}h1{font-size:1.75rem;line-height:1.2}button{background:#713e21;color:white;font:inherit;border:0;border-radius:.5rem;padding:.7rem 1.2rem;cursor:pointer}</style>
+<main>${logo}<h1>${title}</h1><p>${message}</p><button hidden>Sign in with Google</button></main>
 <script nonce="${nonce}">${code}</script>`)
 }
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type ServerResponse } from 'node:http'
 import { emailMatch } from '../../log'
+import { logo } from '../../logo'
 import { safeSignInError, SignInError } from '../../sign-in'
 import { NeedsSignInError } from '../../sync/scheduler'
 
@@ -24,14 +25,14 @@ function resultPage(message: string, retry: boolean): string {
 <style>
 body { margin:0; min-height:100vh; display:grid; place-items:center; background:#f6efe3; color:#2a1e16; font:18px/1.5 Georgia,serif }
 main { max-width:32rem; margin:2rem; text-align:center; overflow-wrap:anywhere }
-strong { color:#b5590c; letter-spacing:.12em; text-transform:uppercase; font-size:14px }
+.logo { width:17rem; max-width:100% }
 h1 { font-size:26px; line-height:1.3; margin:1rem 0 .5rem }
 @media (prefers-color-scheme:dark) {
   body { background:#1c150f; color:#f1e6d3 }
-  strong { color:#f6a55a }
+  .logo { --logo-mark:#f1e6d3; --logo-accent:#f08b2e; --logo-tie:#1c150f }
 }
 </style>
-<main><strong>Busy Peasy</strong><h1>${text}</h1>
+<main>${logo}<h1>${text}</h1>
 ${retry ? 'Go back to Busy Peasy to try again.' : 'You can close this tab.'}</main></html>`
 }
 
